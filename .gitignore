@@ -39,3 +39,6 @@ Debug/Logs/
 # renderdoc-mcp build (Tools/RenderDocMCP/Setup-RenderDocMCP.ps1)
 Tools/RenderDocMCP/build/
 Captures/
+
+# Per-user launch arguments (Smart Command Line Arguments extension)
+*.args.json
