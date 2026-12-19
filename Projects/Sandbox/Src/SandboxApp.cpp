@@ -11,6 +11,8 @@
 
 #include "Graphics/RenderCore.h"
 #include "Core/Console.h"
+#include "Render/ImGuiRenderer.h"
+#include "Profiler/Profiler.h"
 
 RS_ADD_GLOBAL_CONSOLE_VAR(bool, "Sandbox.debug1", g_Debug1, false, "A debug bool");
 RS_ADD_GLOBAL_CONSOLE_VAR(float, "Sandbox.translation.x", g_TranslationX, 0.f, "Translation X");
@@ -46,10 +48,11 @@ void SandboxApp::Tick(const RS::FrameStats& frameStats)
     if (!m_pPipeline)
         return;
 
+    RS_PROFILE_FUNCTION();
     RHI::Device* pDevice = RHI::GetDevice();
     auto pContext = pDevice->BeginCommandContext("Sandbox");
     {
-        RS_RHI_SCOPED_EVENT(*pContext, "Meshes");
+        RS_PROFILE_GPU_SCOPE(*pContext, "Meshes");
 
         pContext->SetRenderTarget(m_pColorTarget.get(), m_pDepthTarget.get());
         pContext->ClearColor(*m_pColorTarget);
@@ -107,6 +110,11 @@ void SandboxApp::Tick(const RS::FrameStats& frameStats)
         pContext->SetVertexBuffer(0, *m_pVertexBuffer2);
         pContext->Draw(m_NumVertices2);
     }
+
+    if (RS::Console::Get()->IsEnabled())
+        RS::ImGuiRenderer::Get()->Draw([]() { RS::Console::Get()->Render(); });
+    // Draws the console and the profiler overlay (when open) on top of the scene.
+    RS::ImGuiRenderer::Get()->Render(*m_pColorTarget, pContext.get());
 
     // Present finishes the context.
     pDevice->GetSwapChain()->Present(*m_pColorTarget, pContext.get());

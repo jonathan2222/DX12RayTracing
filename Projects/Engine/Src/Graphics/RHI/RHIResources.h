@@ -10,6 +10,16 @@ namespace RS::RHI
 		Texture,
 	};
 
+	// Counts the live RHI objects that are not buffers or textures (samplers, query heaps, shaders, binding layouts
+	// and pipelines). The count is reported by ResourceTracker::GetStats.
+	class CountedObject
+	{
+	protected:
+		CountedObject();
+		CountedObject(const CountedObject&);
+		~CountedObject();
+	};
+
 	// Base class of all GPU memory resources (buffers and textures).
 	class Resource
 	{
@@ -18,6 +28,9 @@ namespace RS::RHI
 
 		virtual ResourceType GetResourceType() const = 0;
 		virtual const std::string& GetName() const = 0;
+
+		// Bytes of GPU memory the resource uses. An estimate when the backend cannot tell exactly.
+		virtual uint64 GetMemorySize() const = 0;
 
 		// The state the backend currently tracks for the resource (the state after all recorded transitions).
 		virtual ResourceState GetCurrentState() const = 0;
@@ -37,7 +50,18 @@ namespace RS::RHI
 			uint64 id = 0;			// Increases for each created resource.
 			std::string name;
 			ResourceType type = ResourceType::Buffer;
+			uint64 sizeInBytes = 0;
 			uint64 creationTimeMs = 0; // Milliseconds since the tracker was first used.
+		};
+
+		// Live object counts and bytes per kind. Cheap: kept up to date by Register/Unregister.
+		struct Stats
+		{
+			uint32 bufferCount = 0;
+			uint64 bufferBytes = 0;
+			uint32 textureCount = 0;
+			uint64 textureBytes = 0;
+			uint32 otherCount = 0;	// Samplers, query heaps, shaders, binding layouts and pipelines.
 		};
 
 		static void Register(const Resource* pResource);
@@ -45,6 +69,7 @@ namespace RS::RHI
 		static std::vector<Entry> GetSnapshot();	// Sorted by id.
 		static uint32 GetLiveCount();
 		static uint64 GetTimeMs();					// Same clock as Entry::creationTimeMs.
+		static Stats GetStats();
 	};
 
 	// ------------------------------------------------------ Buffer ------------------------------------------------------
@@ -77,6 +102,7 @@ namespace RS::RHI
 
 		const BufferDesc& GetDesc() const { return m_Desc; }
 		uint64 GetSize() const { return m_Desc.GetSizeInBytes(); }
+		uint64 GetMemorySize() const override { return GetSize(); }
 
 		// Map the buffer memory to the CPU. Only valid for Upload (write) and Readback (read) buffers.
 		// Returns nullptr on failure. Readback buffers must only be mapped after the GPU finished writing them.
@@ -144,7 +170,7 @@ namespace RS::RHI
 	// ------------------------------------------------------ Sampler ------------------------------------------------------
 	// A sampler object that can be bound in a sampler descriptor table at runtime.
 	// For samplers that never change, prefer static samplers in the BindingLayout.
-	class Sampler
+	class Sampler : public CountedObject
 	{
 	public:
 		virtual ~Sampler() = default;
@@ -163,7 +189,7 @@ namespace RS::RHI
 		uint32 count = 0;
 	};
 
-	class QueryHeap
+	class QueryHeap : public CountedObject
 	{
 	public:
 		virtual ~QueryHeap() = default;

@@ -2,6 +2,7 @@
 
 #include "Graphics/RHI/RHIDevice.h"
 #include "Graphics/RHI/RHIExperimental.h"
+#include "DX12/Final/DX12Defines.h"
 
 namespace RS::DX12
 {
@@ -39,6 +40,8 @@ namespace RS::DX12
 		bool IsFenceComplete(uint64 fenceValue) override;
 		void WaitForIdle() override;
 		uint64 GetTimestampFrequency(RHI::QueueType queueType = RHI::QueueType::Graphics) override;
+		bool GetClockCalibration(RHI::QueueType queueType, uint64& gpuTicks, uint64& cpuTicks) override;
+		RHI::MemoryInfo GetMemoryInfo() override;
 		void BeginFrame() override;
 		RHI::SwapChain* GetSwapChain() override { return m_pSwapChain.get(); }
 		void* GetNativeDevice() const override;
@@ -66,6 +69,7 @@ namespace RS::DX12
 		void QueryCapabilities();
 
 		std::unique_ptr<DXRHISwapChain> m_pSwapChain;
+		Microsoft::WRL::ComPtr<IDXGIAdapter3> m_pAdapter3; // For video memory info. Null on old systems.
 		bool m_IsInitialized = false;
 	};
 }

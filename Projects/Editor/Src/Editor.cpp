@@ -9,6 +9,7 @@
 #include "Windows/ConsoleInspector.h"
 #include "Windows/LifetimeTracker.h"
 #include "Windows/Canvas.h"
+#include "Profiler/Profiler.h"
 
 RSE::Editor* RSE::Editor::Get()
 {
@@ -74,6 +75,7 @@ void RSE::Editor::Release()
 
 void RSE::Editor::Update()
 {
+    RS_PROFILE_SCOPE_G("Editor", "Update", 0);
     for (EditorWindow* pWindow : m_EditorWindows)
         pWindow->SuperUpdate();
 }
@@ -86,6 +88,7 @@ void RSE::Editor::FixedUpdate()
 
 void RSE::Editor::Render()
 {
+    RS_PROFILE_SCOPE_G("Editor", "Render", 0);
     ImGuiWindowFlags window_flags = ImGuiWindowFlags_MenuBar | ImGuiWindowFlags_NoDocking;
 
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
@@ -133,6 +136,7 @@ void RSE::Editor::Render()
 
 void RSE::Editor::Present()
 {
+    RS_PROFILE_SCOPE_G("Editor", "Present", 0);
     RS::RHI::Device* pDevice = RS::RHI::GetDevice();
     const uint32 width = RS::Display::Get()->GetWidth();
     const uint32 height = RS::Display::Get()->GetHeight();

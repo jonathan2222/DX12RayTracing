@@ -44,6 +44,19 @@ namespace RS::RHI
 		bool enableDebugLayer = false;		// API validation. Slower, but reports misuse in the log.
 		bool enableGPUValidation = false;	// Validation on the GPU. Much slower, catches errors the debug layer cannot.
 		bool breakOnError = false;			// Break in the debugger when the debug layer reports an error.
+		// Lock the GPU clocks for repeatable timings. D3D12 needs Windows Developer Mode for this, otherwise the device
+		// is removed. Only use it for profiling.
+		bool stablePowerState = false;
+	};
+
+	// GPU memory use of this process, as reported by the OS.
+	struct MemoryInfo
+	{
+		bool valid = false;			// False if the backend or the OS cannot report it.
+		uint64 localUsage = 0;		// Bytes of dedicated video memory in use.
+		uint64 localBudget = 0;		// Bytes of dedicated video memory the OS lets the process use.
+		uint64 nonLocalUsage = 0;	// Bytes of system memory used by the GPU.
+		uint64 nonLocalBudget = 0;
 	};
 
 	struct DeviceCapabilities
@@ -104,6 +117,11 @@ namespace RS::RHI
 		virtual void WaitForIdle() = 0;
 		// Ticks per second of the timestamp queries on the given queue.
 		virtual uint64 GetTimestampFrequency(QueueType queueType = QueueType::Graphics) = 0;
+		// A GPU timestamp and the CPU time (QueryPerformanceCounter ticks on Windows) sampled at the same moment.
+		// Used to place GPU timestamps on the CPU timeline. Returns false if the queue cannot tell.
+		virtual bool GetClockCalibration(QueueType queueType, uint64& gpuTicks, uint64& cpuTicks) = 0;
+		// Video memory usage and budget. Can be called every frame, but it is not free (a few microseconds).
+		virtual MemoryInfo GetMemoryInfo() = 0;
 
 		// Call once per frame. Releases GPU memory of resources the GPU is done with.
 		virtual void BeginFrame() = 0;

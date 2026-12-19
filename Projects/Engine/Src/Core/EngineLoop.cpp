@@ -16,6 +16,7 @@
 #include "Render/ImGuiRenderer.h"
 
 #include "Audio/AudioSystem.h"
+#include "Profiler/Profiler.h"
 
 using namespace RS;
 
@@ -52,6 +53,7 @@ void EngineLoop::Init()
 #endif
     deviceDesc.enableGPUValidation = deviceDesc.enableDebugLayer && LaunchArguments::Contains(LaunchParams::gpuValidation);
     deviceDesc.breakOnError = deviceDesc.enableDebugLayer && IsDebuggerPresent();
+    deviceDesc.stablePowerState = LaunchArguments::Contains(LaunchParams::stablePowerState);
     if (!RHI::Device::Create(deviceDesc))
     {
         RS_LOG_CRITICAL("Failed to create the graphics device. See the log above for the reason.");
@@ -68,6 +70,11 @@ void EngineLoop::Init()
         RS_LOG_INFO("The application will close after {} frames (-quitAfterFrames).", m_QuitAfterFrames);
     }
 
+#if RS_PROFILER_ENABLED
+    // After the device (GPU timing) and the console (profiler.* commands).
+    Profiler::Init();
+#endif
+
     AudioSystem::Get()->Init();
 
     InitConsoleCommands();
@@ -76,6 +83,11 @@ void EngineLoop::Init()
 void EngineLoop::Release()
 {
     AudioSystem::Get()->Destroy();
+
+#if RS_PROFILER_ENABLED
+    // Before the device: the profiler owns GPU query heaps and readback buffers.
+    Profiler::Release();
+#endif
 
     if (RHI::Device::IsCreated())
         RHI::Device::Destroy();
@@ -92,11 +104,20 @@ void EngineLoop::Run()
     while (!pDisplay->ShouldClose())
     {
         m_FrameTimer.Begin();
+        RS_PROFILE_BEGIN_FRAME();
 
         m_RenderDoc.StartFrameCapture();
 
-        pDisplay->PollEvents();
-        RS::Input::Get()->PreUpdate();
+        {
+            RS_PROFILE_SCOPE_G("Engine", "PollEvents", 0);
+            pDisplay->PollEvents();
+        }
+        {
+            RS_PROFILE_SCOPE_G("Engine", "Input", 0);
+            RS::Input::Get()->PreUpdate();
+            // The profiler reads PAUSE and takes the input while its overlay is open, so the checks below see no keys then.
+            RS_PROFILE_UPDATE();
+        }
 
         // Quit by pressing ESCAPE
         {
@@ -124,13 +145,20 @@ void EngineLoop::Run()
 
         m_FrameTimer.FixedTick( [&]()
             {
+                RS_PROFILE_SCOPE_G("Engine", "FixedTick", 0);
                 FixedTick();
                 // TODO: Remove this when in Relase build!
                 //m_DebugWindowsManager.FixedTick();
             });
         // Releases resources the GPU is done with and reports graphics debug layer messages.
-        RHI::GetDevice()->BeginFrame();
-        Tick(m_FrameStats);
+        {
+            RS_PROFILE_SCOPE_G("Engine", "Device BeginFrame", 0);
+            RHI::GetDevice()->BeginFrame();
+        }
+        {
+            RS_PROFILE_SCOPE_G("Engine", "Tick", 0);
+            Tick(m_FrameStats);
+        }
 
         // TODO: Remove this when in Relase build!
         //RS::ImGuiRenderer::Get()->Draw([&]()
@@ -142,6 +170,7 @@ void EngineLoop::Run()
 
         m_RenderDoc.EndFrameCapture();
 
+        RS_PROFILE_END_FRAME();
         m_FrameTimer.End();
 
         if (m_QuitAfterFrames != 0 && m_CurrentFrameNumber >= m_QuitAfterFrames)
@@ -165,7 +194,10 @@ void EngineLoop::Tick(const RS::FrameStats& frameStats)
     if (additionalTickFunction)
         additionalTickFunction(frameStats);
 
-    AudioSystem::Get()->Update();
+    {
+        RS_PROFILE_SCOPE_G("Engine", "Audio", 0);
+        AudioSystem::Get()->Update();
+    }
 
     //DX12Core3::Get()->Render();
 }

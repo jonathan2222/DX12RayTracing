@@ -5,8 +5,61 @@
 
 #include "GUI/ImGuiAdapter.h"
 #include "Render/ImGuiRenderer.h"
+#include "Core/LaunchArguments.h"
 
 using namespace RS;
+
+namespace
+{
+    // -logInput: log every input event and where it went. Read once, the arguments do not change at runtime.
+    bool IsInputLogEnabled()
+    {
+        static const bool s_Enabled = LaunchArguments::Contains(LaunchParams::logInput);
+        return s_Enabled;
+    }
+
+    bool IsCursorLogEnabled()
+    {
+        static const bool s_Enabled = IsInputLogEnabled() && LaunchArguments::Contains(LaunchParams::logInputCursor);
+        return s_Enabled;
+    }
+
+    const char* ActionToStr(int action)
+    {
+        switch (action)
+        {
+        case GLFW_PRESS: return "PRESS";
+        case GLFW_RELEASE: return "RELEASE";
+        case GLFW_REPEAT: return "REPEAT";
+        default: return "?";
+        }
+    }
+
+    std::string ModsToStr(int mods)
+    {
+        std::string result;
+        auto add = [&](int flag, const char* pName)
+        {
+            if ((mods & flag) == 0)
+                return;
+            if (!result.empty())
+                result += "+";
+            result += pName;
+        };
+        add(GLFW_MOD_SHIFT, "Shift");
+        add(GLFW_MOD_CONTROL, "Ctrl");
+        add(GLFW_MOD_ALT, "Alt");
+        add(GLFW_MOD_SUPER, "Super");
+        add(GLFW_MOD_CAPS_LOCK, "CapsLock");
+        add(GLFW_MOD_NUM_LOCK, "NumLock");
+        return result.empty() ? "-" : result;
+    }
+
+    const char* MouseButtonToStr(int button)
+    {
+        return (button >= 0 && button < 3) ? MB_Strings[button] : "OTHER";
+    }
+}
 
 /*
  TODO:
@@ -47,7 +100,7 @@ void Input::Init()
 
 void Input::PreUpdate()
 {
-    s_MouseDelta = s_MousePos - s_MousePosPre;
+    s_MouseDelta = IsExclusivelyCaptured() ? glm::vec2(0.f) : s_MousePos - s_MousePosPre;
 }
 
 void Input::PostUpdate(float dt)
@@ -159,21 +212,126 @@ bool RS::Input::ShouldAlwaysListenToKey(const Key& key)
     return it != s_AllwaysListenedKeys.end();
 }
 
+bool Input::BeginExclusiveCapture(const char* pOwner)
+{
+    const std::string owner = pOwner ? pOwner : "";
+    if (owner.empty())
+    {
+        RS_LOG_WARNING("Input::BeginExclusiveCapture: the owner name must not be empty.");
+        return false;
+    }
+    if (!s_CaptureOwner.empty())
+    {
+        if (s_CaptureOwner != owner)
+            RS_LOG_WARNING("Input::BeginExclusiveCapture: '{}' cannot capture the input, '{}' already has it.", owner, s_CaptureOwner);
+        return s_CaptureOwner == owner;
+    }
+
+    s_CaptureOwner = owner;
+    if (IsInputLogEnabled())
+        RS_LOG_INFO("[Input] Exclusive capture begins, owner '{}'", owner);
+
+    // Release everything the game sees as held, so nothing gets stuck (W walking forever).
+    auto releaseHeld = [](KeyInfo& info)
+    {
+        if (info.State == KeyState::PRESSED || info.State == KeyState::FIRST_PRESSED)
+            info.State = KeyState::FIRST_RELEASED;
+    };
+    for (auto& [key, info] : s_KeyMap)
+    {
+        if (std::find(s_KeysAllowedDuringCapture.begin(), s_KeysAllowedDuringCapture.end(), key) == s_KeysAllowedDuringCapture.end())
+            releaseHeld(info);
+    }
+    for (auto& [button, info] : s_MBMap)
+        releaseHeld(info);
+
+    // Freeze the mouse for the game. s_RealMousePos keeps tracking the cursor.
+    s_MousePosPre = s_MousePos;
+    s_MouseDelta = glm::vec2(0.f);
+    s_ScrollDelta = glm::vec2(0.f);
+
+    s_RelockMouseAfterCapture = s_MouseLocked;
+    if (s_MouseLocked)
+        UnlockMouse();
+    return true;
+}
+
+void Input::EndExclusiveCapture(const char* pOwner)
+{
+    const std::string owner = pOwner ? pOwner : "";
+    if (s_CaptureOwner.empty())
+        return;
+    if (s_CaptureOwner != owner)
+    {
+        RS_LOG_WARNING("Input::EndExclusiveCapture: '{}' cannot end the capture of '{}'.", owner, s_CaptureOwner);
+        return;
+    }
+    s_CaptureOwner.clear();
+    if (IsInputLogEnabled())
+        RS_LOG_INFO("[Input] Exclusive capture ends, owner '{}'", owner);
+
+    // Every key starts as released. A key still held becomes pressed again on its next press.
+    for (auto& [key, info] : s_KeyMap)
+    {
+        info.State = KeyState::RELEASED;
+        info.TimeHeld = 0.f;
+    }
+    for (auto& [button, info] : s_MBMap)
+    {
+        info.State = KeyState::RELEASED;
+        info.TimeHeld = 0.f;
+    }
+
+    // Continue from where the cursor really is, without a jump in the delta.
+    s_MousePos = s_RealMousePos;
+    s_MousePosPre = s_RealMousePos;
+    s_MouseDelta = glm::vec2(0.f);
+    s_ScrollDelta = glm::vec2(0.f);
+
+    if (s_RelockMouseAfterCapture)
+        LockMouse();
+    s_RelockMouseAfterCapture = false;
+}
+
+bool Input::IsExclusivelyCaptured() const
+{
+    return !s_CaptureOwner.empty();
+}
+
+void Input::AllowDuringCapture(const Key& key)
+{
+    if (std::find(s_KeysAllowedDuringCapture.begin(), s_KeysAllowedDuringCapture.end(), key) == s_KeysAllowedDuringCapture.end())
+        s_KeysAllowedDuringCapture.push_back(key);
+}
+
 void Input::CenterMouse() const
 {
+    if (IsExclusivelyCaptured())
+        return; // The game does not own the cursor right now.
     GLFWwindow* wnd = static_cast<GLFWwindow*>(Display::Get()->GetGLFWWindow());
     s_MouseDelta = s_MousePos - s_MousePosPre;
     s_MousePos.x = (float)Display::Get()->GetWidth() * 0.5f;
     s_MousePos.y = (float)Display::Get()->GetHeight() * 0.5f;
-    glfwSetCursorPos(wnd, (double)s_MousePos.x, (double)s_MousePos.y);
+    s_RealMousePos = s_MousePos;
+    if (wnd)
+        glfwSetCursorPos(wnd, (double)s_MousePos.x, (double)s_MousePos.y);
 }
 
 void Input::LockMouse() const
 {
+    if (IsExclusivelyCaptured())
+    {
+        // Lock it when the capture ends instead.
+        s_RelockMouseAfterCapture = true;
+        return;
+    }
+
     ImGuiAdapter::DisableInput();
 
     GLFWwindow* wnd = static_cast<GLFWwindow*>(Display::Get()->GetGLFWWindow());
-    glfwSetInputMode(wnd, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+    if (wnd)
+        glfwSetInputMode(wnd, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+    s_MouseLocked = true;
     s_MousePosPre = s_MousePos;
     s_MouseDelta.x = 0.0f;
     s_MouseDelta.y = 0.0f;
@@ -184,10 +342,41 @@ void Input::UnlockMouse() const
     ImGuiAdapter::EnableInput();
 
     GLFWwindow* wnd = static_cast<GLFWwindow*>(Display::Get()->GetGLFWWindow());
-    glfwSetInputMode(wnd, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+    if (wnd)
+        glfwSetInputMode(wnd, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+    s_MouseLocked = false;
+    if (IsExclusivelyCaptured())
+        s_RelockMouseAfterCapture = false; // The game asked for an unlocked mouse.
     s_MousePosPre = s_MousePos;
     s_MouseDelta.x = 0.0f;
     s_MouseDelta.y = 0.0f;
+}
+
+void Input::SimulateKeyEvent(Key key, int action, int mods)
+{
+    KeyCallback(nullptr, (int)key, 0, action, mods);
+}
+
+void Input::SimulateMouseButtonEvent(MB button, int action, int mods)
+{
+    MouseButtonCallback(nullptr, (int)button, action, mods);
+}
+
+void Input::SimulateCursorPos(float x, float y)
+{
+    CursorPositionCallback(nullptr, (double)x, (double)y);
+}
+
+void Input::SimulateScroll(float x, float y)
+{
+    MouseScrollCallback(nullptr, (double)x, (double)y);
+}
+
+void Input::ResetState()
+{
+    s_KeyMap.clear();
+    s_MBMap.clear();
+    s_MousePos = s_MousePosPre = s_MouseDelta = s_ScrollDelta = s_RealMousePos = glm::vec2(0.f);
 }
 
 std::string Input::KeyStateToStr(KeyState state)
@@ -276,8 +465,35 @@ void Input::KeyCallback(GLFWwindow* wnd, int key, int scancode, int action, int 
     RS_UNREFERENCED_VARIABLE(wnd);
     RS_UNREFERENCED_VARIABLE(scancode);
     RS_UNREFERENCED_VARIABLE(mods);
-    if (Input::Get()->ShouldAlwaysListenToKey(rsKey)
-        || !ImGuiRenderer::Get()->WantKeyInput())
+
+    // During an exclusive capture only the allowed keys reach the game. ImGui got the event before this callback.
+    if (!s_CaptureOwner.empty())
+    {
+        if (std::find(s_KeysAllowedDuringCapture.begin(), s_KeysAllowedDuringCapture.end(), rsKey) == s_KeysAllowedDuringCapture.end())
+        {
+            if (IsInputLogEnabled())
+                RS_LOG_INFO("[Input] Key {} ({}) {} mods={}{} -> blocked, captured by '{}'", ToString(rsKey, false), key, ActionToStr(action), ModsToStr(mods), wnd ? "" : " (simulated)", s_CaptureOwner);
+            return;
+        }
+        if (IsInputLogEnabled())
+            RS_LOG_INFO("[Input] Key {} ({}) {} mods={}{} -> game, allowed during capture by '{}'", ToString(rsKey, false), key, ActionToStr(action), ModsToStr(mods), wnd ? "" : " (simulated)", s_CaptureOwner);
+        if (action == GLFW_PRESS)
+            s_KeyMap[rsKey].State = KeyState::FIRST_PRESSED;
+        if (action == GLFW_RELEASE)
+            s_KeyMap[rsKey].State = KeyState::FIRST_RELEASED;
+        s_KeyMap[rsKey].Mods = mods;
+        return;
+    }
+
+    const bool alwaysListen = Input::Get()->ShouldAlwaysListenToKey(rsKey);
+    const bool imguiWants = ImGuiRenderer::Get()->WantKeyInput();
+    if (IsInputLogEnabled())
+    {
+        const char* pRoute = !imguiWants ? "game" : (alwaysListen ? "game, always listened to (ImGui wants input)" : "blocked, ImGui wants input");
+        RS_LOG_INFO("[Input] Key {} ({}) {} mods={}{} -> {}", ToString(rsKey, false), key, ActionToStr(action), ModsToStr(mods), wnd ? "" : " (simulated)", pRoute);
+    }
+
+    if (alwaysListen || !imguiWants)
     {
         if (action == GLFW_PRESS)
             s_KeyMap[rsKey].State = KeyState::FIRST_PRESSED;
@@ -291,17 +507,25 @@ void Input::KeyCallback(GLFWwindow* wnd, int key, int scancode, int action, int 
 void Input::CursorPositionCallback(GLFWwindow* window, double xpos, double ypos)
 {
     RS_UNREFERENCED_VARIABLE(window);
-    {
-        s_MousePos.x = (float)xpos;
-        s_MousePos.y = (float)ypos;
-    }
+    s_RealMousePos.x = (float)xpos;
+    s_RealMousePos.y = (float)ypos;
+    if (IsCursorLogEnabled())
+        RS_LOG_INFO("[Input] Cursor ({:.1f}, {:.1f}){} -> {}", xpos, ypos, window ? "" : " (simulated)", s_CaptureOwner.empty() ? "game" : "frozen for the game, captured by '" + s_CaptureOwner + "'");
+    if (s_CaptureOwner.empty())
+        s_MousePos = s_RealMousePos;
 }
 
 void Input::MouseButtonCallback(GLFWwindow* window, int button, int action, int mods)
 {
     RS_UNREFERENCED_VARIABLE(window);
     RS_UNREFERENCED_VARIABLE(mods);
-    if (!ImGuiRenderer::Get()->WantKeyInput())
+    if (IsInputLogEnabled())
+    {
+        const std::string route = !s_CaptureOwner.empty() ? "blocked, captured by '" + s_CaptureOwner + "'"
+            : (ImGuiRenderer::Get()->WantKeyInput() ? std::string("blocked, ImGui wants input") : std::string("game"));
+        RS_LOG_INFO("[Input] Mouse {} ({}) {} mods={} at ({:.1f}, {:.1f}){} -> {}", MouseButtonToStr(button), button, ActionToStr(action), ModsToStr(mods), s_RealMousePos.x, s_RealMousePos.y, window ? "" : " (simulated)", route);
+    }
+    if (s_CaptureOwner.empty() && !ImGuiRenderer::Get()->WantKeyInput())
     {
         MB ymButton = (MB)button;
         if (action == GLFW_PRESS)
@@ -315,7 +539,13 @@ void Input::MouseButtonCallback(GLFWwindow* window, int button, int action, int 
 void Input::MouseScrollCallback(GLFWwindow* window, double xOffset, double yOffset)
 {
     RS_UNREFERENCED_VARIABLE(window);
-    if (!ImGuiRenderer::Get()->WantKeyInput())
+    if (IsInputLogEnabled())
+    {
+        const std::string route = !s_CaptureOwner.empty() ? "blocked, captured by '" + s_CaptureOwner + "'"
+            : (ImGuiRenderer::Get()->WantKeyInput() ? std::string("blocked, ImGui wants input") : std::string("game"));
+        RS_LOG_INFO("[Input] Scroll ({:.2f}, {:.2f}){} -> {}", xOffset, yOffset, window ? "" : " (simulated)", route);
+    }
+    if (s_CaptureOwner.empty() && !ImGuiRenderer::Get()->WantKeyInput())
     {
         s_ScrollDelta.x = (float)xOffset;
         s_ScrollDelta.y = (float)yOffset;

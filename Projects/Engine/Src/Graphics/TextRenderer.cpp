@@ -8,6 +8,7 @@
 #include "Utils/Utils.h"
 #include "Core/Console.h"
 #include "Graphics/RenderCore.h"
+#include "Profiler/Profiler.h"
 
 RS_ADD_GLOBAL_CONSOLE_VAR(float, "Core.TextRenderer.threshold", g_Threshold, 0.55f, "SDF text threshold");
 
@@ -206,7 +207,7 @@ void RS::TextRenderer::Render(RHI::CommandContext* pContext, const RHI::Ref<RHI:
     }
 
     {
-        RS_RHI_SCOPED_EVENT(*pCtx, "Text");
+        RS_PROFILE_GPU_SCOPE(*pCtx, "Text");
 
         const float width = (float)pRenderTarget->GetWidth();
         const float height = (float)pRenderTarget->GetHeight();

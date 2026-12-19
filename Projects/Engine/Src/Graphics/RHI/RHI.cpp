@@ -3,6 +3,7 @@
 #include <mutex>
 #include <unordered_map>
 #include <algorithm>
+#include <atomic>
 #include "Graphics/RHI/RHI.h"
 
 #include "Graphics/RHI/RHIValidation.h"
@@ -462,6 +463,7 @@ namespace RS::RHI
 		{
 			std::mutex mutex;
 			std::unordered_map<const Resource*, ResourceTracker::Entry> entries;
+			ResourceTracker::Stats stats;
 			uint64 nextID = 0;
 			std::chrono::steady_clock::time_point startTime = std::chrono::steady_clock::now();
 		};
@@ -471,7 +473,17 @@ namespace RS::RHI
 			static TrackerData s_Data; // Function static: safe to use from other static objects.
 			return s_Data;
 		}
+
+		std::atomic<int32>& GetOtherObjectCount()
+		{
+			static std::atomic<int32> s_Count = 0;
+			return s_Count;
+		}
 	}
+
+	CountedObject::CountedObject() { GetOtherObjectCount().fetch_add(1, std::memory_order_relaxed); }
+	CountedObject::CountedObject(const CountedObject&) { GetOtherObjectCount().fetch_add(1, std::memory_order_relaxed); }
+	CountedObject::~CountedObject() { GetOtherObjectCount().fetch_sub(1, std::memory_order_relaxed); }
 
 	Resource::~Resource()
 	{
@@ -485,18 +497,46 @@ namespace RS::RHI
 		TrackerData& data = GetTrackerData();
 		uint64 timeMs = GetTimeMs();
 		std::lock_guard<std::mutex> lock(data.mutex);
-		Entry& entry = data.entries[pResource];
+		auto [it, inserted] = data.entries.try_emplace(pResource);
+		Entry& entry = it->second;
+		if (!inserted)
+		{
+			// Registered twice: undo the old numbers first.
+			(entry.type == ResourceType::Buffer ? data.stats.bufferCount : data.stats.textureCount)--;
+			(entry.type == ResourceType::Buffer ? data.stats.bufferBytes : data.stats.textureBytes) -= entry.sizeInBytes;
+		}
 		entry.id = data.nextID++;
 		entry.name = pResource->GetName();
 		entry.type = pResource->GetResourceType();
+		entry.sizeInBytes = pResource->GetMemorySize();
 		entry.creationTimeMs = timeMs;
+		(entry.type == ResourceType::Buffer ? data.stats.bufferCount : data.stats.textureCount)++;
+		(entry.type == ResourceType::Buffer ? data.stats.bufferBytes : data.stats.textureBytes) += entry.sizeInBytes;
 	}
 
 	void ResourceTracker::Unregister(const Resource* pResource)
 	{
 		TrackerData& data = GetTrackerData();
 		std::lock_guard<std::mutex> lock(data.mutex);
-		data.entries.erase(pResource); // Not an error if missing: resources made outside the Device are not tracked.
+		auto it = data.entries.find(pResource);
+		if (it == data.entries.end())
+			return; // Not an error: resources made outside the Device are not tracked.
+		const Entry& entry = it->second;
+		(entry.type == ResourceType::Buffer ? data.stats.bufferCount : data.stats.textureCount)--;
+		(entry.type == ResourceType::Buffer ? data.stats.bufferBytes : data.stats.textureBytes) -= entry.sizeInBytes;
+		data.entries.erase(it);
+	}
+
+	ResourceTracker::Stats ResourceTracker::GetStats()
+	{
+		TrackerData& data = GetTrackerData();
+		Stats stats;
+		{
+			std::lock_guard<std::mutex> lock(data.mutex);
+			stats = data.stats;
+		}
+		stats.otherCount = (uint32)std::max(0, GetOtherObjectCount().load(std::memory_order_relaxed));
+		return stats;
 	}
 
 	std::vector<ResourceTracker::Entry> ResourceTracker::GetSnapshot()

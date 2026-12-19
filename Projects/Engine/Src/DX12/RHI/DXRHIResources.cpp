@@ -390,6 +390,11 @@ namespace RS::DX12
 		if (!m_Resource.Init(m_Desc))
 			return false;
 
+		{
+			const D3D12_RESOURCE_DESC resourceDesc = m_Resource.GetResource()->GetDesc();
+			m_MemorySize = DXCore::GetDevice()->GetResourceAllocationInfo(0, 1, &resourceDesc).SizeInBytes;
+		}
+
 		if (pInitialData && initialDataCount > 0)
 		{
 			// Fill in pitches the caller left as 0 (tightly packed).

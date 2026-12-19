@@ -43,6 +43,7 @@ namespace RS::DX12
 		DX12_FACTORY_PTR GetDXGIFactory() const { return m_pFactory; }
 		DXGIFlags GetDXGIFlags() const { return m_DxgiFlags; }
 		const AdapterInfo& GetAdapterInfo() const { return m_AdapterInfo; }
+		IDXGIAdapter1* GetAdapter() const { return m_pAdapter; }
 		bool IsDebugLayerEnabled() const { return m_DebugLayerEnabled; }
 
 		// Writes all messages stored by the D3D12 debug layer to the log. Called automatically after each submit.

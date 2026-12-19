@@ -8,6 +8,7 @@
 #include "DX12/Final/DXCore.h"
 #include "DX12/Final/DXDisplay.h"
 #include "DX12/DXFormat.h"
+#include "Profiler/Profiler.h"
 
 namespace RS::DX12
 {
@@ -26,6 +27,7 @@ namespace RS::DX12
 
 	void DXRHISwapChain::Present(RHI::Texture& source, RHI::CommandContext* pContext)
 	{
+		RS_PROFILE_SCOPE_G("Render", "Present", 0);
 		DXRHITextureResource& resource = ToDX(source).GetDXResource();
 		if (!resource.HasSRV())
 		{
@@ -110,6 +112,22 @@ namespace RS::DX12
 		if (DXCore::GetDXDisplay())
 			m_pSwapChain = std::make_unique<DXRHISwapChain>(DXCore::GetDXDisplay(), m_Desc.swapChainFormat);
 
+		if (IDXGIAdapter1* pAdapter = DXCore::GetDXDevice()->GetAdapter())
+		{
+			if (FAILED(pAdapter->QueryInterface(IID_PPV_ARGS(&m_pAdapter3))))
+				RS_LOG_WARNING("[DX12] IDXGIAdapter3 is not available. Video memory info is disabled.");
+		}
+
+		if (m_Desc.stablePowerState)
+		{
+			// Removes the device if Windows Developer Mode is off, so the caller must opt in.
+			HRESULT hr = DXCore::GetDevice()->SetStablePowerState(TRUE);
+			if (SUCCEEDED(hr))
+				RS_LOG_INFO("[DX12] Stable power state is on. GPU clocks are locked for profiling.");
+			else
+				RS_LOG_ERROR("[DX12] SetStablePowerState failed (hr: 0x{:08X}). Is Windows Developer Mode on?", (uint32)hr);
+		}
+
 		QueryCapabilities();
 		return true;
 	}
@@ -119,6 +137,7 @@ namespace RS::DX12
 		if (!m_IsInitialized)
 			return;
 		m_pSwapChain.reset();
+		m_pAdapter3.Reset();
 		DXCore::Destroy();
 		m_IsInitialized = false;
 	}
@@ -179,6 +198,40 @@ namespace RS::DX12
 		if (FAILED(hr))
 			RS_LOG_ERROR("[DX12] GetTimestampFrequency failed (hr: 0x{:08X}).", (uint32)hr);
 		return frequency;
+	}
+
+	bool DXRHIDevice::GetClockCalibration(RHI::QueueType queueType, uint64& gpuTicks, uint64& cpuTicks)
+	{
+		if (queueType == RHI::QueueType::Copy)
+			return false; // Copy queue timestamps are not used.
+		const D3D12_COMMAND_LIST_TYPE type = queueType == RHI::QueueType::Compute ? D3D12_COMMAND_LIST_TYPE_COMPUTE : D3D12_COMMAND_LIST_TYPE_DIRECT;
+		UINT64 gpu = 0, cpu = 0;
+		HRESULT hr = DXCore::GetCommandListManager()->GetQueue(type).GetCommandQueue()->GetClockCalibration(&gpu, &cpu);
+		if (FAILED(hr))
+		{
+			RS_LOG_ERROR("[DX12] GetClockCalibration failed (hr: 0x{:08X}).", (uint32)hr);
+			return false;
+		}
+		gpuTicks = gpu;
+		cpuTicks = cpu;
+		return true;
+	}
+
+	RHI::MemoryInfo DXRHIDevice::GetMemoryInfo()
+	{
+		RHI::MemoryInfo info;
+		if (!m_pAdapter3)
+			return info;
+		DXGI_QUERY_VIDEO_MEMORY_INFO local = {}, nonLocal = {};
+		if (FAILED(m_pAdapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &local)) ||
+			FAILED(m_pAdapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &nonLocal)))
+			return info;
+		info.valid = true;
+		info.localUsage = local.CurrentUsage;
+		info.localBudget = local.Budget;
+		info.nonLocalUsage = nonLocal.CurrentUsage;
+		info.nonLocalBudget = nonLocal.Budget;
+		return info;
 	}
 
 	void DXRHIDevice::BeginFrame()

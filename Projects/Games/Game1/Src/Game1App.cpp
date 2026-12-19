@@ -22,6 +22,7 @@
 
 #include "Audio/AudioSystem.h"
 #include "Audio/Filters/LowpassFilter.h"
+#include "Profiler/Profiler.h"
 
 RS_ADD_GLOBAL_CONSOLE_VAR(float, "Game1App.player.borderWidth", g_PlayerBorderWidth, 0.1f, "Player Border Width");
 RS_ADD_GLOBAL_CONSOLE_VAR(float, "Game1App.player.attackSpeed", g_PlayerAttackSpeed, 1.5f, "Player Attack Speed in Seconds");
@@ -50,6 +51,7 @@ void Game1App::FixedTick()
 
 void Game1App::Tick(const RS::FrameStats& frameStats)
 {
+    RS_PROFILE_SCOPE_G("Game1", "Tick", 0);
     static bool sCameraIsActive = false;
     if (RS::Input::Get()->IsKeyClicked(RS::Key::C))
     {
@@ -306,7 +308,7 @@ void Game1App::DrawEntites(const RS::FrameStats& frameStats, RS::RHI::CommandCon
     if (m_ActiveEntities == 0 || !m_pEntitiesPipeline)
         return;
 
-    RS_RHI_SCOPED_EVENT(context, "Entities");
+    RS_PROFILE_GPU_SCOPE(context, "Entities");
     context.SetPipeline(*m_pEntitiesPipeline);
     context.SetVertexBuffer(0, *m_pQuadVertexBuffer);
 
@@ -325,7 +327,7 @@ void Game1App::DrawPlayer(RS::RHI::CommandContext& context)
     if (!m_pPlayerPipeline)
         return;
 
-    RS_RHI_SCOPED_EVENT(context, "Player");
+    RS_PROFILE_GPU_SCOPE(context, "Player");
     context.SetPipeline(*m_pPlayerPipeline);
     context.SetVertexBuffer(0, *m_pQuadVertexBuffer);
 

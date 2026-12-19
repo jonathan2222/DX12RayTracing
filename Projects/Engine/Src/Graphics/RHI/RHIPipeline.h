@@ -17,7 +17,7 @@ namespace RS::RHI
 	};
 
 	// A set of compiled shader stages from one source file. Shaders are hot reloaded when the source changes.
-	class Shader
+	class Shader : public CountedObject
 	{
 	public:
 		virtual ~Shader() = default;
@@ -112,7 +112,7 @@ namespace RS::RHI
 		bool allowInputLayout = true; // Must be true when the pipeline uses vertex buffers with an input layout.
 	};
 
-	class BindingLayout
+	class BindingLayout : public CountedObject
 	{
 	public:
 		virtual ~BindingLayout() = default;
@@ -153,7 +153,7 @@ namespace RS::RHI
 		IndexBufferStripCutValue stripCutValue = IndexBufferStripCutValue::Disabled;
 	};
 
-	class GraphicsPipeline
+	class GraphicsPipeline : public CountedObject
 	{
 	public:
 		virtual ~GraphicsPipeline() = default;
@@ -171,7 +171,7 @@ namespace RS::RHI
 		Ref<BindingLayout> bindingLayout;
 	};
 
-	class ComputePipeline
+	class ComputePipeline : public CountedObject
 	{
 	public:
 		virtual ~ComputePipeline() = default;

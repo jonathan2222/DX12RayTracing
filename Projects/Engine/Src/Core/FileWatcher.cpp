@@ -7,6 +7,7 @@
 #include "Core/CorePlatform.h"
 #include <chrono>
 #include <string>
+#include "Profiler/Profiler.h"
 
 RS::FileWatcher::FileWatcher()
     : m_pThread(nullptr)
@@ -149,6 +150,7 @@ void RS::FileWatcher::CallListeners(const Path& filePath, FileStatus status)
 void RS::FileWatcher::ThreadFunction(const std::string& threadName)
 {
     CorePlatform::SetCurrentThreadName(threadName);
+    RS_PROFILE_THREAD(threadName.c_str());
 
     while (m_Running)
     {

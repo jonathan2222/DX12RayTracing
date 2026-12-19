@@ -2,6 +2,7 @@
 
 #include <RSEngine.h>
 #include "SandboxApp.h"
+#include "Render/ImGuiRenderer.h"
 
 int main(int argc, char* argv[])
 {
@@ -21,6 +22,7 @@ int main(int argc, char* argv[])
 
     auto pEngineLook = RS::EngineLoop::Get();
     pEngineLook->Init();
+    RS::ImGuiRenderer::Get()->Init(); // For the profiler overlay and the console.
     {
         SandboxApp app; // Need to be here such that it calls descructor before we release the engine loop.
         pEngineLook->additionalFixedTickFunction = [&]() { app.FixedTick(); };
@@ -30,6 +32,7 @@ int main(int argc, char* argv[])
         pEngineLook->Run();
         RS::Display::Get()->RemoveOnSizeChangeCallback("Sandbox SizeChangeCallback");
     }
+    RS::ImGuiRenderer::Get()->Release();
     pEngineLook->Release();
 
     RS::Display::Get()->Release();

@@ -39,6 +39,7 @@ workspace "RayTracingProjectD3D12"
 		defines
 		{
 			"RS_CONFIG_DEBUG",
+			"RS_PROFILER_ENABLED=1",
 		}
 	filter "configurations:Release"
 		symbols "on"
@@ -47,6 +48,7 @@ workspace "RayTracingProjectD3D12"
 		defines
 		{
 			"RS_CONFIG_RELEASE",
+			"RS_PROFILER_ENABLED=1",
 		}
 		-- Disable C100 Unused parameter
 		disablewarnings { "4100" }
@@ -57,6 +59,7 @@ workspace "RayTracingProjectD3D12"
 		defines
 		{
 			"RS_CONFIG_PRODUCTION",
+			"RS_PROFILER_ENABLED=0", -- The profiler compiles out in Production.
 		}
 		-- Disable C100 Unused parameter
 		disablewarnings { "4100" }

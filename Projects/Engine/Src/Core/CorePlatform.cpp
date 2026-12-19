@@ -8,6 +8,7 @@
 #include "GUI/LogNotifier.h"
 
 #include <thread>
+#include "Profiler/Profiler.h"
 
 RS::CorePlatform::CorePlatform()
 {
@@ -61,6 +62,7 @@ std::string RS::CorePlatform::GetConfigurationAsStr() const
 
 std::unique_ptr<RS::CorePlatform::Image> RS::CorePlatform::LoadImageData(const std::string& path, Format requestedFormat, ImageFlags flags, bool isInternalPath)
 {
+	RS_PROFILE_SCOPE_G("Assets", "Load Image", 0);
 	std::string texturePath = Engine::GetDataFilePath(isInternalPath) + RS_TEXTURE_PATH + path;
 	FormatInfo requestedFormatInfo = GetFormatInfo(requestedFormat);
 

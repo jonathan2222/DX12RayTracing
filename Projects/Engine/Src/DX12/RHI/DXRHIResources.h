@@ -100,12 +100,14 @@ namespace RS::DX12
 		bool Init(const RHI::TextureData* pInitialData, uint32 initialDataCount);
 
 		RHI::ResourceState GetCurrentState() const override;
+		uint64 GetMemorySize() const override { return m_MemorySize; }
 		void* GetNativeResource() const override { return (void*)m_Resource.GetResource(); }
 
 		DXRHITextureResource& GetDXResource() { return m_Resource; }
 
 	private:
 		DXRHITextureResource m_Resource;
+		uint64 m_MemorySize = 0;
 	};
 
 	// ---------------------------------------------------- Others ----------------------------------------------------

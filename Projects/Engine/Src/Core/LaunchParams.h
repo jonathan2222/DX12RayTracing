@@ -11,3 +11,7 @@ DEF_LAUNCH_PARAM(quitAfterFrames, 1, "Close the application after N frames. Usef
 DEF_LAUNCH_PARAM(gpuValidation, 0, "Enable GPU based validation in the graphics debug layer. Slow.")
 DEF_LAUNCH_PARAM(noDebugLayer, 0, "Disable the graphics API debug layer in debug builds.")
 DEF_LAUNCH_PARAM(shaderDebug, 0, "Embed debug info and reflection in compiled shaders, so RenderDoc and PIX can show HLSL source and variable names.")
+DEF_LAUNCH_PARAM(stablePowerState, 0, "Lock the GPU clocks for repeatable GPU timings (needs Windows Developer Mode).")
+DEF_LAUNCH_PARAM(profile, 1, "Open the profiler overlay with a recorded .rsprof file at startup.")
+DEF_LAUNCH_PARAM(logInput, 0, "Log every key, mouse button and scroll event, and where it went (game, ImGui or an exclusive capture).")
+DEF_LAUNCH_PARAM(logInputCursor, 0, "With logInput, also log every cursor move. Very noisy.")

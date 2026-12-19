@@ -1,5 +1,4 @@
 #pragma once
-#pragma once
 
 #include "Core/Key.h"
 #include "Utils/Maths.h"
@@ -141,9 +140,38 @@ namespace RS
 		void AlwaysListenToKey(const Key& key);
 		bool ShouldAlwaysListenToKey(const Key& key);
 
+		/*
+		* Exclusive capture: while it is active the game sees no input. This is used by tools that cover the whole window,
+		* like the profiler overlay. ImGui still gets every event, so the tool itself keeps working.
+		* - Keys, mouse buttons and the wheel are not updated, except keys passed to AllowDuringCapture.
+		*   The AlwaysListenToKey list is not let through.
+		* - GetMousePos returns the position from when the capture began and GetCursorDelta returns zero.
+		* - Keys and buttons held when the capture begins are released (FIRST_RELEASED, then RELEASED). When the capture
+		*   ends, every key starts as released. A key that is still held becomes pressed on its next press.
+		* - A locked mouse is unlocked during the capture and locked again when it ends.
+		* There is only one owner at a time. Begin from another owner is rejected with a warning.
+		*/
+		bool BeginExclusiveCapture(const char* pOwner);
+		void EndExclusiveCapture(const char* pOwner);
+		bool IsExclusivelyCaptured() const;
+		const std::string& GetExclusiveCaptureOwner() const { return s_CaptureOwner; }
+		void AllowDuringCapture(const Key& key);
+
 		void CenterMouse() const;
 		void LockMouse() const;
 		void UnlockMouse() const;
+		bool IsMouseLocked() const { return s_MouseLocked; }
+
+		/*
+		* Feed input events directly, as if they came from the window. Used by the unit tests, which have no window.
+		* 'action' uses the GLFW values (0 = release, 1 = press, 2 = repeat). 'mods' uses ModFlag.
+		*/
+		static void SimulateKeyEvent(Key key, int action, int mods = 0);
+		static void SimulateMouseButtonEvent(MB button, int action, int mods = 0);
+		static void SimulateCursorPos(float x, float y);
+		static void SimulateScroll(float x, float y);
+		// Clears all key, button and mouse state. Used by the unit tests between tests.
+		static void ResetState();
 
 		static std::string KeyStateToStr(KeyState state);
 
@@ -176,6 +204,13 @@ namespace RS
 		inline static glm::vec2 s_MousePosPre = glm::vec2(0.f);
 		inline static glm::vec2 s_MouseDelta = glm::vec2(0.f);
 		inline static glm::vec2 s_ScrollDelta = glm::vec2(0.f);
+		inline static glm::vec2 s_RealMousePos = glm::vec2(0.f);	// Tracked even during an exclusive capture.
+		inline static bool s_MouseLocked = false;
+
+		// Exclusive capture
+		inline static std::string s_CaptureOwner;					// Empty: no capture.
+		inline static bool s_RelockMouseAfterCapture = false;
+		inline static std::vector<Key> s_KeysAllowedDuringCapture = std::vector<Key>();
 
 		// Keys which will bypass the UI system.
 		// TODO: Change this to a unordered set? Or at least something that uses a hash.

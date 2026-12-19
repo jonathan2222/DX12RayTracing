@@ -4,11 +4,13 @@
 #include "Core/CorePlatform.h"
 
 #include "Loaders/openfbx/ofbx.h"
+#include "Profiler/Profiler.h"
 
 using namespace RS;
 
 Mesh* RS::FBXLoader::Load(const std::string& path, bool isInternalPath)
 {
+	RS_PROFILE_SCOPE_G("Assets", "Load FBX", 0);
 	std::string modelPath = Engine::GetDataFilePath(isInternalPath) + RS_MODEL_PATH + path;
 
 	Mesh* pMesh = new Mesh();

@@ -5,6 +5,7 @@
 #include "Core/Display.h"
 #include "Core/Console.h"
 #include "Graphics/RenderCore.h"
+#include "Profiler/Profiler.h"
 
 namespace
 {
@@ -114,7 +115,8 @@ void RS::ImGuiRenderer::Render(RHI::Texture& target, RHI::CommandContext* pConte
 	}
 
 	{
-		RS_RHI_SCOPED_EVENT(*pCtx, "ImGui");
+		RS_PROFILE_SCOPE_G("Render", "ImGui Record", 0);
+		RS_PROFILE_GPU_SCOPE(*pCtx, "ImGui");
 		pCtx->SetRenderTarget(&target);
 		RenderDrawData(ImGui::GetDrawData(), *pCtx);
 	}

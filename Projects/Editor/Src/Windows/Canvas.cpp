@@ -5,6 +5,7 @@
 #include "Core/Console.h"
 #include "Core/CorePlatform.h"
 #include "Graphics/RenderCore.h"
+#include "Profiler/Profiler.h"
 
 using namespace RS;
 
@@ -69,33 +70,36 @@ void RSE::Canvas::Update()
             return;
     }
 
+    RS_PROFILE_SCOPE_G("Editor", "Canvas", 0);
     auto pContext = RHI::GetDevice()->BeginCommandContext("Canvas");
-    pContext->SetRenderTarget(m_pRenderTarget.get());
-    const float clearColor[4] = { 0.1f, 0.7f, 0.3f, 1.0f };
-    pContext->ClearColor(*m_pRenderTarget, clearColor);
-    pContext->SetViewportAndScissor(0, 0, m_pRenderTarget->GetWidth(), m_pRenderTarget->GetHeight());
-    pContext->SetPipeline(*m_pPipeline);
-
-    struct PixelData
     {
-        float tint[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
-        uint32 texIndex[4] = { 0, 1, 1, 1 };
-    } pixelData;
-    pContext->SetPushConstants(Param::PixelData, pixelData);
+        RS_PROFILE_GPU_SCOPE_G(*pContext, "Editor", "Canvas", 0);
+        pContext->SetRenderTarget(m_pRenderTarget.get());
+        const float clearColor[4] = { 0.1f, 0.7f, 0.3f, 1.0f };
+        pContext->ClearColor(*m_pRenderTarget, clearColor);
+        pContext->SetViewportAndScissor(0, 0, m_pRenderTarget->GetWidth(), m_pRenderTarget->GetHeight());
+        pContext->SetPipeline(*m_pPipeline);
 
-    struct PixelData2
-    {
-        float tint[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
-    } pixelData2;
-    if (g_Debug1)
-        pixelData2.tint[1] = 0.f;
-    pContext->SetDynamicConstantBuffer(Param::PixelData2, pixelData2);
+        struct PixelData
+        {
+            float tint[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+            uint32 texIndex[4] = { 0, 1, 1, 1 };
+        } pixelData;
+        pContext->SetPushConstants(Param::PixelData, pixelData);
 
-    pContext->SetShaderResource(Param::Textures, 0, *m_pNormalTexture);
-    pContext->SetShaderResource(Param::Textures, 1, *m_pNullTexture);
-    pContext->SetVertexBuffer(0, *m_pVertexBuffer);
-    pContext->Draw(m_NumVertices);
+        struct PixelData2
+        {
+            float tint[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+        } pixelData2;
+        if (g_Debug1)
+            pixelData2.tint[1] = 0.f;
+        pContext->SetDynamicConstantBuffer(Param::PixelData2, pixelData2);
 
+        pContext->SetShaderResource(Param::Textures, 0, *m_pNormalTexture);
+        pContext->SetShaderResource(Param::Textures, 1, *m_pNullTexture);
+        pContext->SetVertexBuffer(0, *m_pVertexBuffer);
+        pContext->Draw(m_NumVertices);
+    }
     // The texture is read by ImGui later this frame.
     pContext->Transition(*m_pRenderTarget, RHI::ResourceState::PixelShaderResource);
     pContext->Finish();

@@ -7,6 +7,7 @@
 #include "Core/LaunchArguments.h"
 
 #include "Core/CorePlatform.h"
+#include "Profiler/Profiler.h"
 
 RS::Sound::Sound(PortAudio* pPortAudioPtr)
     : m_pPortAudioPtr(pPortAudioPtr)
@@ -256,6 +257,7 @@ bool RS::Sound::IsCreated() const
 void RS::Sound::ThreadFunction(const std::string& threadName)
 {
 	CorePlatform::SetCurrentThreadName(threadName);
+	RS_PROFILE_THREAD(threadName.c_str());
 
 	while (m_Running)
 	{
