@@ -16,7 +16,9 @@
 #include "DXPipelineState.h"
 
 #include "DX12/Final/DXCore.h"
+#include "DX12/Final/DXCommandContext.h"
 #include "Utils/Misc/HashUtils.h"
+
 
 #include <map>
 #include <thread>
@@ -24,6 +26,13 @@
 
 static std::map< size_t, ComPtr<ID3D12PipelineState> > s_GraphicsPSOHashMap;
 static std::map< size_t, ComPtr<ID3D12PipelineState> > s_ComputePSOHashMap;
+
+RS::DX12::DXPSO::~DXPSO()
+{
+    // Stop shader hot-reloading from touching this PSO.
+    if (DXCore::GetContextManager())
+        DXCore::GetContextManager()->OnPSODestroyed(m_ID);
+}
 
 void RS::DX12::DXPSO::DestroyAll(void)
 {
@@ -34,31 +43,32 @@ void RS::DX12::DXPSO::DestroyAll(void)
 void RS::DX12::DXPSO::SetShader(DXShader& shader)
 {
     uint32 shaderIndex = UINT32_MAX;
-    DXShader::TypeFlags shaderTypes = shader.GetTypes();
+    ShaderTypeFlags shaderTypes = shader.GetTypes();
     while (Utils::ForwardBitScan(shaderTypes, shaderIndex))
     {
         Utils::ClearBit(shaderTypes.Get(), shaderIndex);
-        DXShader::TypeFlags shaderType = 1 << shaderIndex;
+        ShaderTypeFlags shaderType = 1 << shaderIndex;
         SetShaderType(shaderType, shader);
     }
 }
 
-void RS::DX12::DXPSO::SetShaderTypes(DXShader::TypeFlag types, DXShader& shader)
+void RS::DX12::DXPSO::SetShaderTypes(ShaderTypeFlag types, DXShader& shader)
 {
     uint32 shaderIndex = UINT32_MAX;
-    DXShader::TypeFlags shaderTypes = types;
+    ShaderTypeFlags shaderTypes = types;
     while (Utils::ForwardBitScan(shaderTypes, shaderIndex))
     {
         Utils::ClearBit(shaderTypes.Get(), shaderIndex);
-        DXShader::TypeFlags shaderType = 1 << shaderIndex;
+        ShaderTypeFlags shaderType = 1 << shaderIndex;
         SetShaderType(shaderType, shader);
     }
 }
 
-void RS::DX12::DXPSO::SetShaderDescription(const DXShader::Description& desc, const DXShader::TypeFlags& type)
+void RS::DX12::DXPSO::SetShaderDescription(const RHI::ShaderDesc& desc, const ShaderTypeFlags& type, IDxcBlob* pShaderBlob)
 {
     RS_ASSERT(Utils::IsPowerOfTwo(type), "Cannot pass in more shader types, only one is allowed!");
-    std::string key = DXShader::GetDiskPathFromVirtualPath(desc.path, desc.isInternalPath);
+    RS_ASSERT(pShaderBlob != nullptr, "Shader '{}' has no compiled {} stage!", desc.path, type.GetName());
+    std::string key = RHI::Shader::GetDiskPath(desc.path, desc.isInternalPath);
     auto it = m_ShaderDescs.find(key);
     if (it != m_ShaderDescs.end())
         it->second.types |= type.GetConst();
@@ -66,10 +76,36 @@ void RS::DX12::DXPSO::SetShaderDescription(const DXShader::Description& desc, co
         m_ShaderDescs[key] = ShaderBundle{.description = desc, .types = type.GetConst()};
 
     const uint32 index = Utils::IndexOfPow2Bit(type.GetConst());
-    m_HashCodeShaders[index] = Utils::Hash64(desc.path);
-    m_HashCodeShaders[index] = Utils::Hash64(desc.isInternalPath, m_HashCodeShaders[index]);
+    // Hash the compiled byte code. Two pipelines can only share a PSO if the shaders are identical.
+    m_HashCodeShaders[index] = Utils::Hash64Bytes(pShaderBlob->GetBufferPointer(), pShaderBlob->GetBufferSize());
 
     m_ShaderFlags |= type;
+}
+
+void RS::DX12::DXPSO::ResetHashes()
+{
+    m_HashCodeRootSignature = 0u;
+    for (uint64& hash : m_HashCodeShaders)
+        hash = 0u;
+    m_ShaderFlags = ShaderTypeFlag::NONE;
+    m_HashCode = 0u;
+    ResetHashesInternal();
+}
+
+void RS::DX12::DXPSO::ValidateHashes()
+{
+    RS_ASSERT(m_HashCodeRootSignature != 0u, "Missing Root signature! Did you forget to call SetRootSignature?");
+    uint shaderHash = 0u;
+    for (uint8 i = 0u; i < ShaderTypeFlags::COUNT - 1u; i++)
+    {
+        uint shaderType = m_ShaderFlags & (1 << i);
+        if (shaderType != 0u)
+            RS_ASSERT(m_HashCodeShaders[i] != 0u, "Missing Shader Type ({})! Did you forget to call SetShader?", ShaderTypeFlags::GetName(shaderType));
+        shaderHash += m_HashCodeShaders[i];
+    }
+    RS_ASSERT(shaderHash != 0u, "Missing Shader! Did you forget to call SetShader?");
+
+    ValidateHashesInternal();
 }
 
 RS::DX12::DXGraphicsPSO::DXGraphicsPSO(const wchar_t* Name)
@@ -143,6 +179,8 @@ void RS::DX12::DXGraphicsPSO::SetRenderTargetFormats(UINT NumRTVs, const DXGI_FO
     m_HashCodeRenderTargetFormats = Utils::Hash64(m_PSODesc.DSVFormat, m_HashCodeRenderTargetFormats);
     m_HashCodeRenderTargetFormats = Utils::Hash64(m_PSODesc.SampleDesc.Count, m_HashCodeRenderTargetFormats);
     m_HashCodeRenderTargetFormats = Utils::Hash64(m_PSODesc.SampleDesc.Quality, m_HashCodeRenderTargetFormats);
+
+    m_HashCodeDepthTargetFormat = Utils::Hash64(m_PSODesc.DSVFormat, m_HashCodeRenderTargetFormats);
 }
 
 void RS::DX12::DXGraphicsPSO::SetInputLayout(UINT NumElements, const D3D12_INPUT_ELEMENT_DESC* pInputElementDescs)
@@ -158,7 +196,15 @@ void RS::DX12::DXGraphicsPSO::SetInputLayout(UINT NumElements, const D3D12_INPUT
     else
         m_InputLayouts = nullptr;
 
-    m_HashCodeInputLayout = Utils::Hash64State(pInputElementDescs, NumElements);
+    m_PSODesc.InputLayout.pInputElementDescs = m_InputLayouts.get();
+    // Hash the content of each element. The semantic name is a pointer, so hash the string it points to.
+    m_HashCodeInputLayout = Utils::Hash64(NumElements);
+    for (UINT i = 0; i < NumElements; ++i)
+    {
+        const D3D12_INPUT_ELEMENT_DESC& element = pInputElementDescs[i];
+        m_HashCodeInputLayout = Utils::Hash64(std::string(element.SemanticName ? element.SemanticName : ""), m_HashCodeInputLayout);
+        m_HashCodeInputLayout = Utils::Hash64State(&element.SemanticIndex, 6, m_HashCodeInputLayout); // SemanticIndex ... InstanceDataStepRate
+    }
 }
 
 void RS::DX12::DXGraphicsPSO::SetPrimitiveRestart(D3D12_INDEX_BUFFER_STRIP_CUT_VALUE IBProps)
@@ -167,18 +213,18 @@ void RS::DX12::DXGraphicsPSO::SetPrimitiveRestart(D3D12_INDEX_BUFFER_STRIP_CUT_V
     m_HashCodePrimitiveRestart = Utils::Hash64State(&IBProps);
 }
 
-void RS::DX12::DXGraphicsPSO::SetShaderType(DXShader::TypeFlag type, DXShader& shader)
+void RS::DX12::DXGraphicsPSO::SetShaderType(ShaderTypeFlag type, DXShader& shader)
 {
     RS_ASSERT(Utils::IsPowerOfTwo(type), "Cannot pass in more shader types, only one is allowed!");
-    SetShaderDescription(shader.GetDescription(), type);
     IDxcBlob* pShaderBlob = shader.GetShaderBlob(type);
+    SetShaderDescription(shader.GetDescription(), type, pShaderBlob);
     switch (type)
     {
-    case DXShader::TypeFlag::Pixel: SetPixelShader(pShaderBlob->GetBufferPointer(), pShaderBlob->GetBufferSize()); return;
-    case DXShader::TypeFlag::Vertex: SetVertexShader(pShaderBlob->GetBufferPointer(), pShaderBlob->GetBufferSize()); return;
-    case DXShader::TypeFlag::Geometry: SetGeometryShader(pShaderBlob->GetBufferPointer(), pShaderBlob->GetBufferSize()); return;
-    case DXShader::TypeFlag::Domain: SetDomainShader(pShaderBlob->GetBufferPointer(), pShaderBlob->GetBufferSize()); return;
-    case DXShader::TypeFlag::Hull: SetHullShader(pShaderBlob->GetBufferPointer(), pShaderBlob->GetBufferSize()); return;
+    case ShaderTypeFlag::Pixel: SetPixelShader(pShaderBlob->GetBufferPointer(), pShaderBlob->GetBufferSize()); return;
+    case ShaderTypeFlag::Vertex: SetVertexShader(pShaderBlob->GetBufferPointer(), pShaderBlob->GetBufferSize()); return;
+    case ShaderTypeFlag::Geometry: SetGeometryShader(pShaderBlob->GetBufferPointer(), pShaderBlob->GetBufferSize()); return;
+    case ShaderTypeFlag::Domain: SetDomainShader(pShaderBlob->GetBufferPointer(), pShaderBlob->GetBufferSize()); return;
+    case ShaderTypeFlag::Hull: SetHullShader(pShaderBlob->GetBufferPointer(), pShaderBlob->GetBufferSize()); return;
     default:
         RS_ASSERT_ALWAYS("Shader of type '{}' is not supported for DXGraphicsPSO!", type.GetName());
         break;
@@ -187,50 +233,49 @@ void RS::DX12::DXGraphicsPSO::SetShaderType(DXShader::TypeFlag type, DXShader& s
 
 void RS::DX12::DXGraphicsPSO::SetVertexShader(DXShader& shader)
 {
-    SetShaderType(DXShader::TypeFlag::Vertex, shader);
+    SetShaderType(ShaderTypeFlag::Vertex, shader);
 }
 
 void RS::DX12::DXGraphicsPSO::SetPixelShader(DXShader& shader)
 {
-    SetShaderType(DXShader::TypeFlag::Pixel, shader);
+    SetShaderType(ShaderTypeFlag::Pixel, shader);
 }
 
 void RS::DX12::DXGraphicsPSO::SetGeometryShader(DXShader& shader)
 {
-    SetShaderType(DXShader::TypeFlag::Geometry, shader);
+    SetShaderType(ShaderTypeFlag::Geometry, shader);
 }
 
 void RS::DX12::DXGraphicsPSO::SetHullShader(DXShader& shader)
 {
-    SetShaderType(DXShader::TypeFlag::Hull, shader);
+    SetShaderType(ShaderTypeFlag::Hull, shader);
 }
 
 void RS::DX12::DXGraphicsPSO::SetDomainShader(DXShader& shader)
 {
-    SetShaderType(DXShader::TypeFlag::Domain, shader);
+    SetShaderType(ShaderTypeFlag::Domain, shader);
 }
 
 ID3D12PipelineState* RS::DX12::DXGraphicsPSO::Finalize(bool detach)
 {
+    //SetRootSignature(RS::RenderCore::GetCommonRootSignature());
+
     // Make sure the root signature is finalized first
     m_PSODesc.pRootSignature = m_RootSignature->GetSignature();
     RS_ASSERT(m_PSODesc.pRootSignature != nullptr);
 
-    m_PSODesc.InputLayout.pInputElementDescs = nullptr;
-    m_HashCode = Utils::Hash64State(&m_PSODesc);
-    m_HashCode = Utils::Hash64State(m_InputLayouts.get(), m_PSODesc.InputLayout.NumElements, m_HashCode);
-    m_PSODesc.InputLayout.pInputElementDescs = m_InputLayouts.get();
+    ValidateHashes();
 
-    //m_HashCode = Utils::Hash64State(&m_HashCodeShaders[0], DXShader::TypeFlag::COUNT - 1, m_HashCodeRootSignature);
-    //m_HashCode = Utils::Hash64(m_HashCodeBlendState, m_HashCode);
-    //m_HashCode = Utils::Hash64(m_HashCodeRasterizerState, m_HashCode);
-    //m_HashCode = Utils::Hash64(m_HashCodeDepthStencilState, m_HashCode);
-    //m_HashCode = Utils::Hash64(m_HashCodeDepthTargetFormat, m_HashCode);
-    //m_HashCode = Utils::Hash64(m_HashCodeInputLayout, m_HashCode);
-    //m_HashCode = Utils::Hash64(m_HashCodePrimitiveRestart, m_HashCode);
-    //m_HashCode = Utils::Hash64(m_HashCodePrimitiveTopologyType, m_HashCode);
-    //m_HashCode = Utils::Hash64(m_HashCodeRenderTargetFormats, m_HashCode);
-    //m_HashCode = Utils::Hash64(m_HashCodeSampleMask, m_HashCode);
+    m_HashCode = Utils::Hash64State(&m_HashCodeShaders[0], ShaderTypeFlags::COUNT - 1, m_HashCodeRootSignature);
+    m_HashCode = Utils::Hash64(m_HashCodeBlendState, m_HashCode);
+    m_HashCode = Utils::Hash64(m_HashCodeRasterizerState, m_HashCode);
+    m_HashCode = Utils::Hash64(m_HashCodeDepthStencilState, m_HashCode);
+    m_HashCode = Utils::Hash64(m_HashCodeDepthTargetFormat, m_HashCode);
+    m_HashCode = Utils::Hash64(m_HashCodeInputLayout, m_HashCode);
+    m_HashCode = Utils::Hash64(m_HashCodePrimitiveRestart, m_HashCode);
+    m_HashCode = Utils::Hash64(m_HashCodePrimitiveTopologyType, m_HashCode);
+    m_HashCode = Utils::Hash64(m_HashCodeRenderTargetFormats, m_HashCode);
+    m_HashCode = Utils::Hash64(m_HashCodeSampleMask, m_HashCode);
 
     ID3D12PipelineState** PSORef = nullptr;
     bool firstCompile = false;
@@ -253,7 +298,8 @@ ID3D12PipelineState* RS::DX12::DXGraphicsPSO::Finalize(bool detach)
 
     if (firstCompile)
     {
-        RS_ASSERT(m_PSODesc.DepthStencilState.DepthEnable != (m_PSODesc.DSVFormat == DXGI_FORMAT_UNKNOWN));
+        RS_ASSERT(!(m_PSODesc.DepthStencilState.DepthEnable && m_PSODesc.DSVFormat == DXGI_FORMAT_UNKNOWN),
+            "Pipeline '{}' has depth testing enabled but no depth stencil format!", Utils::ToString(m_Name));
         DXCall(DXCore::GetDevice()->CreateGraphicsPipelineState(&m_PSODesc, IID_PPV_ARGS(&pPSO)));
         s_GraphicsPSOHashMap[m_HashCode].Attach(pPSO);
         pPSO->SetName(m_Name);
@@ -271,6 +317,32 @@ ID3D12PipelineState* RS::DX12::DXGraphicsPSO::Finalize(bool detach)
     return pPSO;
 }
 
+void RS::DX12::DXGraphicsPSO::ResetHashesInternal()
+{
+    m_HashCodeBlendState = 0u;
+    m_HashCodeRasterizerState = 0u;
+    m_HashCodeDepthStencilState = 0u;
+    m_HashCodeSampleMask = 0u;
+    m_HashCodePrimitiveTopologyType = 0u;
+    m_HashCodeDepthTargetFormat = 0u;
+    m_HashCodeRenderTargetFormats = 0u;
+    m_HashCodeInputLayout = 0u;
+    m_HashCodePrimitiveRestart = 0u;
+}
+
+void RS::DX12::DXGraphicsPSO::ValidateHashesInternal() const
+{
+    RS_ASSERT(m_HashCodeBlendState != 0u, "Missing Blend State! Did you forget to call SetBlendState?");
+    RS_ASSERT(m_HashCodeRasterizerState != 0u, "Missing Rasterizer State! Did you forget to call SetRasterizerState?");
+    RS_ASSERT(m_HashCodeDepthStencilState != 0u, "Missing Depth Stencil State! Did you forget to call SetDepthStencilState?");
+    RS_ASSERT(m_HashCodeSampleMask != 0u, "Missing Sample Mask! Did you forget to call SetSampleMask?");
+    RS_ASSERT(m_HashCodePrimitiveTopologyType != 0u, "Missing Primitive Topology Type! Did you forget to call SetPrimitiveTopologyType?");
+    RS_ASSERT(m_HashCodeDepthTargetFormat != 0u, "Missing Depth Target Format! Did you forget to call SetDepthTargetFormat?");
+    RS_ASSERT(m_HashCodeRenderTargetFormats != 0u, "Missing Render Target Format! Did you forget to call SetRenderTargetFormat?");
+    RS_ASSERT(m_HashCodeInputLayout != 0u, "Missing Input Layout! Did you forget to call SetInputLayout?");
+    RS_ASSERT(m_HashCodePrimitiveRestart != 0u, "Missing Primitive Restart! Did you forget to call SetPrimitiveRestart?");
+}
+
 RS::DX12::DXComputePSO::DXComputePSO(const wchar_t* Name)
     : DXPSO(Name)
 {
@@ -280,7 +352,7 @@ RS::DX12::DXComputePSO::DXComputePSO(const wchar_t* Name)
 
 void RS::DX12::DXComputePSO::SetComputeShader(DXShader& shader)
 {
-    SetShaderType(DXShader::TypeFlag::Compute, shader);
+    SetShaderType(ShaderTypeFlag::Compute, shader);
 }
 
 ID3D12PipelineState* RS::DX12::DXComputePSO::Finalize(bool detach)
@@ -289,8 +361,9 @@ ID3D12PipelineState* RS::DX12::DXComputePSO::Finalize(bool detach)
     m_PSODesc.pRootSignature = m_RootSignature->GetSignature();
     RS_ASSERT(m_PSODesc.pRootSignature != nullptr);
 
-    m_HashCode = Utils::Hash64State(&m_PSODesc);
-    //m_HashCode = Utils::Hash64State(&m_HashCodeShaders[0], DXShader::TypeFlag::COUNT - 1, m_HashCodeRootSignature);
+    ValidateHashes();
+
+    m_HashCode = Utils::Hash64State(&m_HashCodeShaders[0], ShaderTypeFlags::COUNT - 1, m_HashCodeRootSignature);
 
     ID3D12PipelineState** PSORef = nullptr;
     bool firstCompile = false;
@@ -329,14 +402,24 @@ ID3D12PipelineState* RS::DX12::DXComputePSO::Finalize(bool detach)
     return pPSO;
 }
 
-void RS::DX12::DXComputePSO::SetShaderType(DXShader::TypeFlag type, DXShader& shader)
+void RS::DX12::DXComputePSO::ResetHashesInternal()
+{
+    // Unused
+}
+
+void RS::DX12::DXComputePSO::ValidateHashesInternal() const
+{
+    // Unused
+}
+
+void RS::DX12::DXComputePSO::SetShaderType(ShaderTypeFlag type, DXShader& shader)
 {
     RS_ASSERT(Utils::IsPowerOfTwo(type), "Cannot pass in more shader types, only one is allowed!");
-    SetShaderDescription(shader.GetDescription(), type);
     IDxcBlob* pShaderBlob = shader.GetShaderBlob(type);
+    SetShaderDescription(shader.GetDescription(), type, pShaderBlob);
     switch (type)
     {
-    case DXShader::TypeFlag::Compute: SetComputeShader(pShaderBlob->GetBufferPointer(), pShaderBlob->GetBufferSize()); return;
+    case ShaderTypeFlag::Compute: SetComputeShader(pShaderBlob->GetBufferPointer(), pShaderBlob->GetBufferSize()); return;
     default:
         RS_ASSERT_ALWAYS("Shader of type '{}' is not supported for DXComputePSO!", type.GetName());
         break;

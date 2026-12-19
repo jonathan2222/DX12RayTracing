@@ -1,268 +1,361 @@
 #include "PreCompiled.h"
 #include "DXDevice.h"
+
 #include "Utils/Utils.h"
 
-#ifdef RS_CONFIG_DEBUG
 #include <dxgidebug.h>
-#endif
 
-void RS::DX12::DXDevice::Init(D3D_FEATURE_LEVEL minFeatureLevel, DXGIFlags dxgiFlags)
+namespace
 {
-    m_D3DMinFeatureLevel = minFeatureLevel;
-    m_DxgiFlags = dxgiFlags;
-
-    CreateFactory();
-    FetchDX12Adapter(&m_pAdapter);
-    CreateDevice();
-
-#ifdef RS_CONFIG_DEBUG
-    ID3D12InfoQueue* pInfoQueue = nullptr;
-    if (SUCCEEDED(m_pDevice->QueryInterface(IID_PPV_ARGS(&pInfoQueue))))
+    // Forwards one D3D12 debug layer message to the engine log.
+    void LogD3D12Message(D3D12_MESSAGE_SEVERITY severity, D3D12_MESSAGE_ID id, const char* pDescription)
     {
-        // Suppress whole categories of messages
-        //D3D12_MESSAGE_CATEGORY Categories[] = {};
-
-        // Suppress messages based on their severity level
-        D3D12_MESSAGE_SEVERITY Severities[] =
+        switch (severity)
         {
-            D3D12_MESSAGE_SEVERITY_INFO
-        };
-
-        // Suppress individual messages by their ID
-        D3D12_MESSAGE_ID DenyIds[] =
-        {
-            // This occurs when there are uninitialized descriptors in a descriptor table, even when a
-            // shader does not access the missing descriptors.  I find this is common when switching
-            // shader permutations and not wanting to change much code to reorder resources.
-            D3D12_MESSAGE_ID_INVALID_DESCRIPTOR_HANDLE,
-
-            // Triggered when a shader does not export all color components of a render target, such as
-            // when only writing RGB to an R10G10B10A2 buffer, ignoring alpha.
-            D3D12_MESSAGE_ID_CREATEGRAPHICSPIPELINESTATE_PS_OUTPUT_RT_OUTPUT_MISMATCH,
-
-            // This occurs when a descriptor table is unbound even when a shader does not access the missing
-            // descriptors.  This is common with a root signature shared between disparate shaders that
-            // don't all need the same types of resources.
-            D3D12_MESSAGE_ID_COMMAND_LIST_DESCRIPTOR_TABLE_NOT_SET,
-
-            // RESOURCE_BARRIER_DUPLICATE_SUBRESOURCE_TRANSITIONS
-            D3D12_MESSAGE_ID_RESOURCE_BARRIER_DUPLICATE_SUBRESOURCE_TRANSITIONS,
-
-            // Suppress errors from calling ResolveQueryData with timestamps that weren't requested on a given frame.
-            D3D12_MESSAGE_ID_RESOLVE_QUERY_INVALID_QUERY_STATE,
-
-            // Ignoring InitialState D3D12_RESOURCE_STATE_COPY_DEST. Buffers are effectively created in state D3D12_RESOURCE_STATE_COMMON.
-            //D3D12_MESSAGE_ID_CREATERESOURCE_STATE_IGNORED,
-        };
-
-        D3D12_INFO_QUEUE_FILTER NewFilter = {};
-        //NewFilter.DenyList.NumCategories = _countof(Categories);
-        //NewFilter.DenyList.pCategoryList = Categories;
-        NewFilter.DenyList.NumSeverities = _countof(Severities);
-        NewFilter.DenyList.pSeverityList = Severities;
-        NewFilter.DenyList.NumIDs = _countof(DenyIds);
-        NewFilter.DenyList.pIDList = DenyIds;
-
-        pInfoQueue->PushStorageFilter(&NewFilter);
-        pInfoQueue->Release();
+        case D3D12_MESSAGE_SEVERITY_CORRUPTION:
+            RS_LOG_CRITICAL("[D3D12 Debug Layer] CORRUPTION (id {}): {}", (int)id, pDescription);
+            LOG_FLUSH();
+            break;
+        case D3D12_MESSAGE_SEVERITY_ERROR:
+            RS_LOG_ERROR("[D3D12 Debug Layer] (id {}): {}", (int)id, pDescription);
+            break;
+        case D3D12_MESSAGE_SEVERITY_WARNING:
+            RS_LOG_WARNING("[D3D12 Debug Layer] (id {}): {}", (int)id, pDescription);
+            break;
+        default:
+            RS_LOG_DEBUG("[D3D12 Debug Layer] (id {}): {}", (int)id, pDescription);
+            break;
+        }
     }
-#endif
+
+    void __stdcall D3D12MessageCallback(D3D12_MESSAGE_CATEGORY category, D3D12_MESSAGE_SEVERITY severity, D3D12_MESSAGE_ID id, LPCSTR pDescription, void* pContext)
+    {
+        RS_UNUSED(category);
+        RS_UNUSED(pContext);
+        LogD3D12Message(severity, id, pDescription);
+    }
+}
+
+bool RS::DX12::DXDevice::Init(const Options& options)
+{
+    m_Options = options;
+    m_DxgiFlags = options.dxgiFlags;
+
+    if (!CreateFactory())
+        return false;
+    if (!FetchDX12Adapter(&m_pAdapter))
+        return false;
+    if (!CreateDevice())
+        return false;
+
+    SetupInfoQueue();
+    return true;
 }
 
 void RS::DX12::DXDevice::Release()
 {
+    FlushDebugMessages();
+
+    if (m_pInfoQueue)
+    {
+        if (m_UsesInfoQueueCallback)
+        {
+            ComPtr<ID3D12InfoQueue1> pInfoQueue1;
+            if (SUCCEEDED(m_pInfoQueue->QueryInterface(IID_PPV_ARGS(&pInfoQueue1))))
+                pInfoQueue1->UnregisterMessageCallback(m_InfoQueueCallbackCookie);
+            m_UsesInfoQueueCallback = false;
+        }
+        DX12_RELEASE(m_pInfoQueue);
+    }
+
     DX12_RELEASE(m_pFactory);
     DX12_RELEASE(m_pAdapter);
-    DX12_RELEASE(m_pDevice);
+
+    if (m_pDevice)
+    {
+        // Report live objects to find leaks. Only possible with the debug layer.
+        if (m_DebugLayerEnabled)
+        {
+            ComPtr<ID3D12DebugDevice> pDebugDevice;
+            if (SUCCEEDED(m_pDevice->QueryInterface(IID_PPV_ARGS(&pDebugDevice))))
+            {
+                const ULONG refCount = m_pDevice->Release();
+                m_pDevice = nullptr;
+                if (refCount > 1) // The debug device holds one reference.
+                {
+                    RS_LOG_WARNING("[DX12] The D3D12 device still has {} references when released. Live objects are reported to the debugger output.", refCount - 1);
+                    pDebugDevice->ReportLiveDeviceObjects(D3D12_RLDO_SUMMARY | D3D12_RLDO_IGNORE_INTERNAL);
+                }
+            }
+        }
+        DX12_RELEASE(m_pDevice);
+    }
+    m_DebugLayerEnabled = false;
 }
 
-void RS::DX12::DXDevice::CreateFactory()
+void RS::DX12::DXDevice::FlushDebugMessages()
+{
+    if (!m_pInfoQueue || m_UsesInfoQueueCallback)
+        return;
+
+    const UINT64 messageCount = m_pInfoQueue->GetNumStoredMessages();
+    for (UINT64 i = 0; i < messageCount; ++i)
+    {
+        SIZE_T messageSize = 0;
+        if (FAILED(m_pInfoQueue->GetMessage(i, nullptr, &messageSize)) || messageSize == 0)
+            continue;
+        std::vector<uint8> buffer(messageSize);
+        D3D12_MESSAGE* pMessage = (D3D12_MESSAGE*)buffer.data();
+        if (SUCCEEDED(m_pInfoQueue->GetMessage(i, pMessage, &messageSize)))
+            LogD3D12Message(pMessage->Severity, pMessage->ID, pMessage->pDescription);
+    }
+    m_pInfoQueue->ClearStoredMessages();
+}
+
+const char* RS::DX12::DXDevice::FeatureLevelToString(D3D_FEATURE_LEVEL level)
+{
+    switch (level)
+    {
+    case D3D_FEATURE_LEVEL_1_0_CORE:    return "1.0 Core";
+    case D3D_FEATURE_LEVEL_9_1:         return "9.1";
+    case D3D_FEATURE_LEVEL_9_2:         return "9.2";
+    case D3D_FEATURE_LEVEL_9_3:         return "9.3";
+    case D3D_FEATURE_LEVEL_10_0:        return "10.0";
+    case D3D_FEATURE_LEVEL_10_1:        return "10.1";
+    case D3D_FEATURE_LEVEL_11_0:        return "11.0";
+    case D3D_FEATURE_LEVEL_11_1:        return "11.1";
+    case D3D_FEATURE_LEVEL_12_0:        return "12.0";
+    case D3D_FEATURE_LEVEL_12_1:        return "12.1";
+    case D3D_FEATURE_LEVEL_12_2:        return "12.2";
+    default:                            return "Unknown";
+    }
+}
+
+bool RS::DX12::DXDevice::CreateFactory()
 {
     bool debugDXGI = false;
+    m_DebugLayerEnabled = false;
 
-#ifdef RS_CONFIG_DEBUG
-    // Enable the debug layer (requires the Graphics Tools "optional feature").
-    // NOTE: Enabling the debug layer after device creation will invalidate the active device.
+    if (m_Options.enableDebugLayer)
     {
         ComPtr<ID3D12Debug> debugInterface;
-        ComPtr<ID3D12Debug1> debugInterface1;
-        //ComPtr<ID3D12Debug5> debugInterface5;
-        //ComPtr<ID3D12DebugDevice2> debugInterfaceDevice2;
-        //ComPtr<ID3D12DebugCommandList2> debugInterfaceC2;
         if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debugInterface))))
         {
             debugInterface->EnableDebugLayer();
+            m_DebugLayerEnabled = true;
+            RS_LOG_INFO("[DX12] D3D12 debug layer enabled.");
+
+            if (m_Options.enableGPUValidation)
+            {
+                ComPtr<ID3D12Debug1> debugInterface1;
+                if (SUCCEEDED(debugInterface.As(&debugInterface1)))
+                {
+                    debugInterface1->SetEnableGPUBasedValidation(TRUE);
+                    RS_LOG_INFO("[DX12] D3D12 GPU based validation enabled. Expect lower performance.");
+                }
+                else
+                    RS_LOG_WARNING("[DX12] GPU based validation was requested but ID3D12Debug1 is not available.");
+            }
         }
         else
         {
-            LOG_WARNING("Direct3D Debug Device is not available.");
+            RS_LOG_WARNING("[DX12] The D3D12 debug layer was requested but is not available. Install the 'Graphics Tools' Windows feature to get it.");
         }
 
         ComPtr<IDXGIInfoQueue> dxgiInfoQueue;
         if (SUCCEEDED(DXGIGetDebugInterface1(0, IID_PPV_ARGS(&dxgiInfoQueue))))
         {
-            debugDXGI = true;
-
-            DXCall(CreateDXGIFactory2(DXGI_CREATE_FACTORY_DEBUG, IID_PPV_ARGS(&m_pFactory)));
-
-            DXCallVerbose(dxgiInfoQueue->SetBreakOnSeverity(DXGI_DEBUG_ALL, DXGI_INFO_QUEUE_MESSAGE_SEVERITY_ERROR, true));
-            DXCallVerbose(dxgiInfoQueue->SetBreakOnSeverity(DXGI_DEBUG_ALL, DXGI_INFO_QUEUE_MESSAGE_SEVERITY_CORRUPTION, true));
+            HRESULT hr = CreateDXGIFactory2(DXGI_CREATE_FACTORY_DEBUG, IID_PPV_ARGS(&m_pFactory));
+            if (SUCCEEDED(hr))
+            {
+                debugDXGI = true;
+                if (m_Options.breakOnError)
+                {
+                    dxgiInfoQueue->SetBreakOnSeverity(DXGI_DEBUG_ALL, DXGI_INFO_QUEUE_MESSAGE_SEVERITY_ERROR, true);
+                    dxgiInfoQueue->SetBreakOnSeverity(DXGI_DEBUG_ALL, DXGI_INFO_QUEUE_MESSAGE_SEVERITY_CORRUPTION, true);
+                }
+            }
+            else
+                RS_LOG_WARNING("[DX12] Failed to create a debug DXGI factory (hr: 0x{:08X}). Using a normal factory.", (uint32)hr);
         }
         else
         {
-            LOG_WARNING("Filed to get Direct3D debug info queue.");
+            RS_LOG_WARNING("[DX12] Failed to get the DXGI debug info queue.");
         }
     }
-#endif
 
     if (!debugDXGI)
     {
-        DXCall(CreateDXGIFactory1(IID_PPV_ARGS(&m_pFactory)));
+        HRESULT hr = CreateDXGIFactory1(IID_PPV_ARGS(&m_pFactory));
+        if (FAILED(hr))
+        {
+            RS_LOG_CRITICAL("[DX12] Failed to create the DXGI factory (hr: 0x{:08X}).", (uint32)hr);
+            return false;
+        }
     }
 
-    // If requested, determines whether tearing is supported.
+    // Check for tearing support, needed for variable refresh rate displays and for presenting without vsync in windowed mode.
     if (m_DxgiFlags & (DXGIFlag::ALLOW_TEARING | DXGIFlag::REQUIRE_TEARING_SUPPORT))
     {
         BOOL allowTearing = FALSE;
-
         ComPtr<IDXGIFactory5> factory5;
         HRESULT hr = m_pFactory->QueryInterface(IID_PPV_ARGS(&factory5));
         if (SUCCEEDED(hr))
-        {
             hr = factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &allowTearing, sizeof(allowTearing));
-        }
 
         if (FAILED(hr) || !allowTearing)
         {
-            LOG_WARNING("Variable refresh rate (tearing) displays are not supported.");
-            RS_ASSERT((m_DxgiFlags & DXGIFlag::REQUIRE_TEARING_SUPPORT) == 0, "Tearing is not supported in this device!");
+            if (m_DxgiFlags & DXGIFlag::REQUIRE_TEARING_SUPPORT)
+            {
+                RS_LOG_CRITICAL("[DX12] Tearing is required but not supported by this device!");
+                return false;
+            }
+            RS_LOG_WARNING("[DX12] Variable refresh rate (tearing) displays are not supported.");
             m_DxgiFlags &= ~DXGIFlag::ALLOW_TEARING;
         }
+        else
+        {
+            m_DxgiFlags |= DXGIFlag::ALLOW_TEARING;
+        }
     }
+    return true;
 }
 
-void RS::DX12::DXDevice::FetchDX12Adapter(IDXGIAdapter1** ppAdapter)
+bool RS::DX12::DXDevice::FetchDX12Adapter(IDXGIAdapter1** ppAdapter)
 {
     *ppAdapter = nullptr;
 
     ComPtr<IDXGIAdapter1> adapter;
     ComPtr<IDXGIFactory6> factory6;
+    if (FAILED(m_pFactory->QueryInterface(IID_PPV_ARGS(&factory6))))
     {
-        DXCall(m_pFactory->QueryInterface(IID_PPV_ARGS(&factory6)));
+        RS_LOG_CRITICAL("[DX12] IDXGIFactory6 is not supported. Update Windows to use this engine.");
+        return false;
     }
 
     for (uint32 adapterID = 0; DXGI_ERROR_NOT_FOUND != factory6->EnumAdapterByGpuPreference((UINT)adapterID, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&adapter)); ++adapterID)
     {
         DXGI_ADAPTER_DESC1 desc;
-        DXCall(adapter->GetDesc1(&desc));
+        if (FAILED(adapter->GetDesc1(&desc)))
+            continue;
 
         if (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)
         {
-            // Don't select the Basic Render Driver adapter.
+            RS_LOG_DEBUG("[DX12] Skipping software adapter {}: {}", adapterID, Utils::ToString(desc.Description));
             continue;
         }
 
-        // Check to see if the adapter supports Direct3D 12, but don't create the actual device yet.
-        if (SUCCEEDED(D3D12CreateDevice(adapter.Get(), m_D3DMinFeatureLevel, _uuidof(ID3D12Device), nullptr)))
+        if (SUCCEEDED(D3D12CreateDevice(adapter.Get(), m_Options.minFeatureLevel, _uuidof(ID3D12Device), nullptr)))
         {
-            m_AdapterID = adapterID;
-
-            LOG_INFO("Direct3D Adapter({}) : VID: {:04X}, PID : {:04X} - {}", adapterID, desc.VendorId, desc.DeviceId, Utils::ToString(desc.Description).c_str());
-
+            m_AdapterInfo.name = Utils::ToString(desc.Description);
+            m_AdapterInfo.vendorID = desc.VendorId;
+            m_AdapterInfo.deviceID = desc.DeviceId;
+            m_AdapterInfo.dedicatedVideoMemory = desc.DedicatedVideoMemory;
+            RS_LOG_INFO("[DX12] Direct3D Adapter({}): VID: {:04X}, PID: {:04X}, VRAM: {} MB - {}", adapterID, desc.VendorId, desc.DeviceId,
+                desc.DedicatedVideoMemory / (1024 * 1024), m_AdapterInfo.name);
             break;
+        }
+        adapter.Reset();
+    }
+
+    if (!adapter)
+    {
+        // Fall back to the software rasterizer (WARP). Slow, but lets tests run on machines without a GPU.
+        if (SUCCEEDED(m_pFactory->EnumWarpAdapter(IID_PPV_ARGS(&adapter))))
+        {
+            m_AdapterInfo.name = "WARP (software)";
+            RS_LOG_WARNING("[DX12] No hardware adapter supports feature level {}. Using the WARP software adapter.", FeatureLevelToString(m_Options.minFeatureLevel));
         }
     }
 
-#if !defined(NDEBUG)
     if (!adapter)
     {
-        // Try WARP12 instead
-        DXCall(m_pFactory->EnumWarpAdapter(IID_PPV_ARGS(&adapter)));
-
-        LOG_DEBUG("Direct3D Adapter - WARP12");
-    }
-#endif
-
-    if (!adapter)
-    {
-        throw std::exception("Unavailable adapter requested.");
+        RS_LOG_CRITICAL("[DX12] No Direct3D 12 adapter is available!");
+        return false;
     }
 
     *ppAdapter = adapter.Detach();
+    return true;
 }
 
-void RS::DX12::DXDevice::CreateDevice()
+bool RS::DX12::DXDevice::CreateDevice()
 {
-    // Create the DX12 API device object.
-    DXCall(D3D12CreateDevice(m_pAdapter, m_D3DMinFeatureLevel, IID_PPV_ARGS(&m_pDevice)));
+    HRESULT hr = D3D12CreateDevice(m_pAdapter, m_Options.minFeatureLevel, IID_PPV_ARGS(&m_pDevice));
+    if (FAILED(hr))
+    {
+        RS_LOG_CRITICAL("[DX12] D3D12CreateDevice failed (hr: 0x{:08X}). The device might not support {}.", (uint32)hr, "ID3D12Device8");
+        return false;
+    }
     DX12_SET_DEBUG_NAME(m_pDevice, "D3D12 Device");
 
-#ifdef RS_CONFIG_DEBUG
+    static const D3D_FEATURE_LEVEL s_FeatureLevels[] =
     {
-        // Configure debug device (if active).
-        ComPtr<ID3D12InfoQueue> d3dInfoQueue;
-        if (SUCCEEDED(m_pDevice->QueryInterface(IID_PPV_ARGS(&d3dInfoQueue))))
-        {
-            d3dInfoQueue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_CORRUPTION, true);
-            d3dInfoQueue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_ERROR, true);
-
-            D3D12_MESSAGE_ID hide[] =
-            {
-                D3D12_MESSAGE_ID_MAP_INVALID_NULLRANGE,
-                D3D12_MESSAGE_ID_UNMAP_INVALID_NULLRANGE
-            };
-            D3D12_INFO_QUEUE_FILTER filter = {};
-            filter.DenyList.NumIDs = _countof(hide);
-            filter.DenyList.pIDList = hide;
-            d3dInfoQueue->AddStorageFilterEntries(&filter);
-        }
-    }
-#endif
-
-    // Determine maximum supported feature level for this device
-    static const D3D_FEATURE_LEVEL s_featureLevels[] =
-    {
+        D3D_FEATURE_LEVEL_12_2,
         D3D_FEATURE_LEVEL_12_1,
         D3D_FEATURE_LEVEL_12_0,
         D3D_FEATURE_LEVEL_11_1,
         D3D_FEATURE_LEVEL_11_0,
     };
 
-    auto FeatureLevelToStr = [](D3D_FEATURE_LEVEL level)
-        {
-            switch (level)
-            {
-            case D3D_FEATURE_LEVEL_1_0_CORE:    return "1.0 Core";
-            case D3D_FEATURE_LEVEL_9_1:         return "9.1";
-            case D3D_FEATURE_LEVEL_9_2:         return "9.2";
-            case D3D_FEATURE_LEVEL_9_3:         return "9.3";
-            case D3D_FEATURE_LEVEL_10_0:        return "10.0";
-            case D3D_FEATURE_LEVEL_10_1:        return "10.1";
-            case D3D_FEATURE_LEVEL_11_0:        return "11.0";
-            case D3D_FEATURE_LEVEL_11_1:        return "11.1";
-            case D3D_FEATURE_LEVEL_12_0:        return "12.0";
-            case D3D_FEATURE_LEVEL_12_1:        return "12.1";
-            case D3D_FEATURE_LEVEL_12_2:        return "12.2";
-            default:
-                return "Unknown";
-                break;
-            }
-        };
+    D3D12_FEATURE_DATA_FEATURE_LEVELS featLevels = { _countof(s_FeatureLevels), s_FeatureLevels, D3D_FEATURE_LEVEL_11_0 };
+    hr = m_pDevice->CheckFeatureSupport(D3D12_FEATURE_FEATURE_LEVELS, &featLevels, sizeof(featLevels));
+    m_AdapterInfo.featureLevel = SUCCEEDED(hr) ? featLevels.MaxSupportedFeatureLevel : m_Options.minFeatureLevel;
+    RS_LOG_INFO("[DX12] Direct3D Feature Level: {}", FeatureLevelToString(m_AdapterInfo.featureLevel));
+    return true;
+}
 
-    D3D12_FEATURE_DATA_FEATURE_LEVELS featLevels =
+void RS::DX12::DXDevice::SetupInfoQueue()
+{
+    if (!m_DebugLayerEnabled)
+        return;
+
+    if (FAILED(m_pDevice->QueryInterface(IID_PPV_ARGS(&m_pInfoQueue))))
     {
-        _countof(s_featureLevels), s_featureLevels, D3D_FEATURE_LEVEL_11_0
+        RS_LOG_WARNING("[DX12] Could not get the D3D12 info queue. Debug layer messages will not be logged.");
+        return;
+    }
+
+    if (m_Options.breakOnError)
+    {
+        m_pInfoQueue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_CORRUPTION, true);
+        m_pInfoQueue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_ERROR, true);
+    }
+
+    // Messages that are noise for this engine.
+    D3D12_MESSAGE_SEVERITY denySeverities[] =
+    {
+        D3D12_MESSAGE_SEVERITY_INFO
     };
-
-    HRESULT hr = m_pDevice->CheckFeatureSupport(D3D12_FEATURE_FEATURE_LEVELS, &featLevels, sizeof(featLevels));
-    if (SUCCEEDED(hr))
+    D3D12_MESSAGE_ID denyIds[] =
     {
-        m_D3DFeatureLevel = featLevels.MaxSupportedFeatureLevel;
-    }
-    else
-    {
-        m_D3DFeatureLevel = m_D3DMinFeatureLevel;
-    }
+        // Happens when a descriptor table has unused slots, which is fine for us.
+        D3D12_MESSAGE_ID_INVALID_DESCRIPTOR_HANDLE,
+        // Shaders may write to fewer render targets than bound.
+        D3D12_MESSAGE_ID_CREATEGRAPHICSPIPELINESTATE_PS_OUTPUT_RT_OUTPUT_MISMATCH,
+        // Unused tables are left unbound.
+        D3D12_MESSAGE_ID_COMMAND_LIST_DESCRIPTOR_TABLE_NOT_SET,
+        // The state tracker can transition the same subresource twice in one batch.
+        D3D12_MESSAGE_ID_RESOURCE_BARRIER_DUPLICATE_SUBRESOURCE_TRANSITIONS,
+        D3D12_MESSAGE_ID_RESOLVE_QUERY_INVALID_QUERY_STATE,
+        D3D12_MESSAGE_ID_MAP_INVALID_NULLRANGE,
+        D3D12_MESSAGE_ID_UNMAP_INVALID_NULLRANGE,
+        // Clearing with a different color than the optimized clear value is valid, only slower.
+        D3D12_MESSAGE_ID_CLEARRENDERTARGETVIEW_MISMATCHINGCLEARVALUE,
+        D3D12_MESSAGE_ID_CLEARDEPTHSTENCILVIEW_MISMATCHINGCLEARVALUE,
+    };
+    D3D12_INFO_QUEUE_FILTER filter = {};
+    filter.DenyList.NumSeverities = _countof(denySeverities);
+    filter.DenyList.pSeverityList = denySeverities;
+    filter.DenyList.NumIDs = _countof(denyIds);
+    filter.DenyList.pIDList = denyIds;
+    m_pInfoQueue->PushStorageFilter(&filter);
 
-    LOG_INFO("Direct3D Feature Level: {}", FeatureLevelToStr(m_D3DFeatureLevel));
+    // Prefer a callback (Windows 11+) such that messages are logged the moment they happen.
+    ComPtr<ID3D12InfoQueue1> pInfoQueue1;
+    if (SUCCEEDED(m_pInfoQueue->QueryInterface(IID_PPV_ARGS(&pInfoQueue1))))
+    {
+        HRESULT hr = pInfoQueue1->RegisterMessageCallback(D3D12MessageCallback, D3D12_MESSAGE_CALLBACK_FLAG_NONE, nullptr, &m_InfoQueueCallbackCookie);
+        m_UsesInfoQueueCallback = SUCCEEDED(hr);
+    }
+    RS_LOG_INFO("[DX12] Debug layer messages are forwarded to the log ({}).", m_UsesInfoQueueCallback ? "callback" : "polled after each submit");
 }

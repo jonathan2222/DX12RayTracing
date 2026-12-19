@@ -1,7 +1,6 @@
 #include "Game1App.h"
 
 #include "Core/CorePlatform.h"
-#include "DX12/NewCore/Shader.h"
 
 #include "Maths/RSMatrix.h"
 
@@ -18,6 +17,8 @@
 #include "Core/Console.h"
 
 #include "Graphics/TextRenderer.h"
+#include "Graphics/RenderCore.h"
+#include "Render/ImGuiRenderer.h"
 
 #include "Audio/AudioSystem.h"
 #include "Audio/Filters/LowpassFilter.h"
@@ -40,6 +41,7 @@ Game1App::Game1App()
 
 Game1App::~Game1App()
 {
+    // GPU resources are released when the GPU is done with them.
 }
 
 void Game1App::FixedTick()
@@ -48,8 +50,6 @@ void Game1App::FixedTick()
 
 void Game1App::Tick(const RS::FrameStats& frameStats)
 {
-    m_RenderTarget->UpdateSize();
-
     static bool sCameraIsActive = false;
     if (RS::Input::Get()->IsKeyClicked(RS::Key::C))
     {
@@ -67,9 +67,6 @@ void Game1App::Tick(const RS::FrameStats& frameStats)
 
     g_ActiveEntities = m_ActiveEntities;
 
-    auto pCommandQueue = RS::DX12Core3::Get()->GetDirectCommandQueue();
-    auto pCommandList = pCommandQueue->GetCommandList();
-
     // Spawn new enemies
     static float time = 0.f;
     time += frameStats.frame.currentDT;
@@ -81,35 +78,20 @@ void Game1App::Tick(const RS::FrameStats& frameStats)
             type = Entity::Type::EASY_ENEMY;
         else
             type = Entity::Type::NORMAL_ENEMY;
-        SpawnEnemy(type, 4.f, pCommandList);
+        SpawnEnemy(type, 4.f);
         time = 0.f;
     }
 
     // == Render ==
-    D3D12_VIEWPORT viewport{};
-    viewport.MaxDepth = 0;
-    viewport.MinDepth = 1;
-    viewport.TopLeftX = viewport.TopLeftY = 0;
-    viewport.Width = RS::Display::Get()->GetWidth();
-    viewport.Height = RS::Display::Get()->GetHeight();
-    pCommandList->SetViewport(viewport);
+    RS::RHI::Device* pDevice = RS::RHI::GetDevice();
+    auto pContext = pDevice->BeginCommandContext("Game1");
+    pContext->SetRenderTarget(m_pColorTarget.get());
+    pContext->ClearColor(*m_pColorTarget);
+    pContext->SetViewportAndScissor(0, 0, m_pColorTarget->GetWidth(), m_pColorTarget->GetHeight());
 
-    D3D12_RECT scissorRect{};
-    scissorRect.left = scissorRect.top = 0;
-    scissorRect.right = viewport.Width;
-    scissorRect.bottom = viewport.Height;
-    pCommandList->SetScissorRect(scissorRect);
+    UpdateEntitiesInstanceData();
 
-    pCommandList->SetRenderTarget(m_RenderTarget);
-    auto pRenderTargetTexture = m_RenderTarget->GetAttachment(RS::AttachmentPoint::Color0);
-    pCommandList->ClearTexture(pRenderTargetTexture, pRenderTargetTexture->GetClearValue()->Color);
-
-    auto pRenderTargetDepthTexture = m_RenderTarget->GetAttachment(RS::AttachmentPoint::DepthStencil);
-    pCommandList->ClearDSV(pRenderTargetDepthTexture, D3D12_CLEAR_FLAG_DEPTH, pRenderTargetDepthTexture->GetClearValue()->DepthStencil.Depth, pRenderTargetDepthTexture->GetClearValue()->DepthStencil.Stencil);
-
-    UpdateEntitiesInstanceData(pCommandList);
-
-    DrawEntites(frameStats, pCommandList);
+    DrawEntites(frameStats, *pContext);
 
     static bool isAttacking = false;
     bool firstAttackFrame = false;
@@ -136,11 +118,12 @@ void Game1App::Tick(const RS::FrameStats& frameStats)
     }
 
     if (!isAttacking)
-        DrawPlayer(pCommandList);
+        DrawPlayer(*pContext);
     
     if (firstAttackFrame)
     {
-        pButtonOnSound->Play();
+        if (pButtonOnSound)
+            pButtonOnSound->Play();
         // Damage entities
         for (uint i : m_EntitiesThatOverlapPlayer)
         {
@@ -161,7 +144,7 @@ void Game1App::Tick(const RS::FrameStats& frameStats)
                 if (ent.m_Health <= 0)
                 {
                     for (uint bitIndex = 0; bitIndex < info.bitCount; bitIndex++)
-                        SpawnBit(ent.m_Position, ent.m_Velocity, pCommandList);
+                        SpawnBit(ent.m_Position, ent.m_Velocity);
                 }
             }
         }
@@ -190,13 +173,42 @@ void Game1App::Tick(const RS::FrameStats& frameStats)
     std::string bits = RS::Utils::Format("Bits: {}", g_BitCount);
     RS::TextRenderer::Get()->RenderText(bits, 50, RS::Display::Get()->GetHeight() * 0.9f - 100, 1.f, glm::vec3(0.f, 0.f, 1.f));
 
-    RS::TextRenderer::Get()->Render(pCommandList, m_RenderTarget);
+    RS::TextRenderer::Get()->Render(pContext.get(), m_pColorTarget);
 
-    // TODO: Change this to render to backbuffer instead of copy. Reason: If window gets resized this will not work.
-    auto pTexture = m_RenderTarget->GetColorTextures()[0];
-    pCommandList->CopyResource(RS::DX12Core3::Get()->GetSwapChain()->GetCurrentBackBuffer(), pTexture);
+    // Console and notifications on top.
+    if (RS::Console::Get()->IsEnabled() || ImGui::HasToastNotifications())
+    {
+        RS::ImGuiRenderer::Get()->Draw([&]()
+            {
+                RS::Console::Get()->Render();
 
-    pCommandQueue->ExecuteCommandList(pCommandList);
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 5.f);
+                ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(43.f / 255.f, 43.f / 255.f, 43.f / 255.f, 100.f / 255.f));
+                ImGui::RenderNotifications();
+                ImGui::PopStyleVar(1);
+                ImGui::PopStyleColor(1);
+            });
+    }
+    RS::ImGuiRenderer::Get()->Render(*m_pColorTarget, pContext.get());
+
+    // Present finishes the context.
+    pDevice->GetSwapChain()->Present(*m_pColorTarget, pContext.get());
+}
+
+void Game1App::OnSizeChange(uint32 width, uint32 height, bool isFullscreen, bool windowed)
+{
+    RS_UNUSED(isFullscreen);
+    RS_UNUSED(windowed);
+    if (width == 0 || height == 0)
+        return;
+    CreateRenderTargets(width, height);
+}
+
+void Game1App::CreateRenderTargets(uint32 width, uint32 height)
+{
+    m_pColorTarget = RS::RHI::GetDevice()->CreateTexture(RS::RHI::TextureDesc::RenderTarget("Game1 Color", width, height, RS::Format::RGBA8_UNORM,
+        RS::RHI::ClearValue::Color(0.02f, 0.02f, 0.02f, 1.0f)));
+    RS_ASSERT(m_pColorTarget, "Game1: failed to create the color target ({}x{}).", width, height);
 }
 
 void Game1App::Init()
@@ -205,205 +217,134 @@ void Game1App::Init()
     m_WorldSize = glm::vec2(20 * aspect, 20);
     m_Camera.Init(-m_WorldSize.x * .5f, m_WorldSize.x * .5f, -m_WorldSize.y*.5, m_WorldSize.y*.5f, -10.f, 10.f, { 0.f, 0.f, 1.f });
 
-    CreatePipelineStateEntities();
-    CreatePipelineStatePlayer();
+    CreateBindingLayout();
+    m_pEntitiesPipeline = CreatePipeline("Game/EntityShader.hlsl", "Game1 Entities Pipeline");
+    m_pPlayerPipeline = CreatePipeline("Game/PlayerShader.hlsl", "Game1 Player Pipeline");
+    RS_ASSERT(m_pEntitiesPipeline && m_pPlayerPipeline, "Game1: failed to create the pipelines. See the log for the reason.");
 
-    auto pCommandQueue = RS::DX12Core3::Get()->GetDirectCommandQueue();
-    auto pCommandList = pCommandQueue->GetCommandList();
-
+    // A quad, made of two triangles.
     struct Vertex
     {
         glm::vec3 position;
         glm::vec2 uv;
     };
-    // Unit square (-.5,-.5) to (.5,.5)
-    Vertex triangleVertices[] =
+    Vertex quadVertices[] =
     {
         { { -.5f, +.5f, 0.0f }, { 0.0f, 1.0f } }, // TL
         { { +.5f, +.5f, 0.0f }, { 1.0f, 1.0f } }, // TR
         { { -.5f, -.5f, 0.0f }, { 0.0f, 0.0f } }, // BL
-    
+
         { { +.5f, +.5f, 0.0f }, { 1.0f, 1.0f } }, // TR
         { { +.5f, -.5f, 0.0f }, { 1.0f, 0.0f } }, // BR
         { { -.5f, -.5f, 0.0f }, { 0.0f, 0.0f } }  // BL
     };
     m_NumVertices = 6;
-    const UINT vertexBufferSize2 = sizeof(triangleVertices);
-    m_pVertexBufferResource = pCommandList->CreateVertexBufferResource(vertexBufferSize2, sizeof(Vertex), "Vertex Buffer");
-    pCommandList->UploadToBuffer(m_pVertexBufferResource, vertexBufferSize2, (void*)&triangleVertices[0]);
+    m_pQuadVertexBuffer = RS::RHI::GetDevice()->CreateBuffer(RS::RHI::BufferDesc::VertexBuffer("Game1 Quad", m_NumVertices, sizeof(Vertex)), quadVertices);
 
-    // Texture
-    {
-        std::string texturePath = std::string("flyToYourDream.jpg");
-        std::unique_ptr<RS::CorePlatform::Image> pImage = RS::CorePlatform::Get()->LoadImageData(texturePath, RS::RS_FORMAT_R8G8B8A8_UNORM, RS::CorePlatform::ImageFlag::FLIP_Y);
-        m_NormalTexture = pCommandList->CreateTexture(pImage->width, pImage->height, pImage->pData, RS::DX12::GetDXGIFormat(pImage->format), "FlyToYTourDeam Texture Resource");
-    }
+    CreateRenderTargets(RS::Display::Get()->GetWidth(), RS::Display::Get()->GetHeight());
 
-    // Null Texture
-    {
-        std::string texturePath = std::string("NullTexture.png");
-        std::unique_ptr<RS::CorePlatform::Image> pImage = RS::CorePlatform::Get()->LoadImageData(texturePath, RS::RS_FORMAT_R8G8B8A8_UNORM, RS::CorePlatform::ImageFlag::FLIP_Y);
-        m_NullTexture = pCommandList->CreateTexture(pImage->width, pImage->height, pImage->pData, RS::DX12::GetDXGIFormat(pImage->format), "Null Texture Resource");
-    }
-
-    D3D12_CLEAR_VALUE clearValue;
-    clearValue.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    clearValue.Color[0] = 0.02f;
-    clearValue.Color[1] = 0.02f;
-    clearValue.Color[2] = 0.02f;
-    clearValue.Color[3] = 1.0f;
-    m_RenderTarget = std::make_shared<RS::RenderTarget>();
-    auto pRenderTexture = pCommandList->CreateTexture(
-        RS::Display::Get()->GetWidth(),
-        RS::Display::Get()->GetHeight(),
-        nullptr,
-        clearValue.Format,
-        "Canvas Texture",
-        D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, &clearValue);
-    m_RenderTarget->SetAttachment(RS::AttachmentPoint::Color0, pRenderTexture);
-
-    D3D12_CLEAR_VALUE clearValueDepth;
-    clearValueDepth.Format = DXGI_FORMAT_D32_FLOAT; // Only depth
-    clearValueDepth.DepthStencil.Depth = 0.0f;
-    clearValueDepth.DepthStencil.Stencil = 0;
-    auto pDepthTexture = pCommandList->CreateTexture(
-        RS::Display::Get()->GetWidth(),
-        RS::Display::Get()->GetHeight(),
-        nullptr,
-        clearValueDepth.Format,
-        "Canvas Depth Texture",
-        D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, &clearValueDepth);
-    m_RenderTarget->SetAttachment(RS::AttachmentPoint::DepthStencil, pDepthTexture);
-
-    RS::Display::Get()->AddOnSizeChangeCallback("Game1 RenderTarget", m_RenderTarget.get());
-
-    uint64 fenceValue = pCommandQueue->ExecuteCommandList(pCommandList);
-
-    // Wait for load to finish.
-    pCommandQueue->WaitForFenceValue(fenceValue);
-
+    // Audio
     std::string audioBasePath = RS::Engine::GetDataFilePath(false) + RS_AUDIO_PATH;
     pButtonOnSound = RS::AudioSystem::Get()->CreateSound(audioBasePath + "SoundEffects/ButtonOn.mp3");
-    pButtonOnSound->SetVolume(0.015f);
+    if (pButtonOnSound)
+        pButtonOnSound->SetVolume(0.015f);
 
     pBackgroundSound = RS::AudioSystem::Get()->CreateSound(audioBasePath + "Music/MedievalMusic.mp3");
-    pBackgroundSound->SetVolume(0.018f);
-    pBackgroundSound->SetLoop(true);
-    pBackgroundSound->AddFilter(new RS::LowpassFilter());
-    pBackgroundSound->Play();
-}
-
-void Game1App::CreatePipelineStateEntities()
-{
-    RS::Shader shader;
-    RS::Shader::Description shaderDesc{};
-    shaderDesc.path = "Game/EntityShader.hlsl";
-    shaderDesc.typeFlags = RS::Shader::TypeFlag::Pixel | RS::Shader::TypeFlag::Vertex;
-    shader.Create(shaderDesc);
-
-    CreateRootSignature();
-
-    auto pDevice = RS::DX12Core3::Get()->GetD3D12Device();
-
-    std::vector<RS::InputElementDesc> inputElementDescs;
-    // TODO: Move this, and don't hardcode it!
+    if (pBackgroundSound)
     {
-        RS::InputElementDesc inputElementDesc = {};
-        inputElementDesc.SemanticName = "SV_POSITION";
-        inputElementDesc.SemanticIndex = 0;
-        inputElementDesc.Format = DXGI_FORMAT_R32G32B32_FLOAT;
-        inputElementDesc.InputSlot = 0;
-        inputElementDesc.AlignedByteOffset = 0;
-        inputElementDesc.InputSlotClass = D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA;
-        inputElementDesc.InstanceDataStepRate = 0;
-        inputElementDescs.push_back(inputElementDesc);
-
-        inputElementDescs.push_back({ "UV", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 12, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 });
+        pBackgroundSound->SetVolume(0.018f);
+        pBackgroundSound->SetLoop(true);
+        pBackgroundSound->AddFilter(new RS::LowpassFilter());
+        pBackgroundSound->Play();
     }
-
-    m_EntitiesPSO.SetDefaults();
-    m_EntitiesPSO.SetInputLayout(inputElementDescs);
-    m_EntitiesPSO.SetRootSignature(m_pRootSignature);
-    m_EntitiesPSO.SetShader(&shader);
-    m_EntitiesPSO.SetRTVFormats({ DXGI_FORMAT_R8G8B8A8_UNORM });
-    //m_EntitiesPSO.SetDSVFormat(DXGI_FORMAT_UNKNOWN);
-    m_EntitiesPSO.SetDSVFormat(DXGI_FORMAT_D32_FLOAT);
-    D3D12_RASTERIZER_DESC rasterizerDesc = CD3DX12_RASTERIZER_DESC(D3D12_DEFAULT);
-    rasterizerDesc.CullMode = D3D12_CULL_MODE_NONE;
-    rasterizerDesc.FrontCounterClockwise = false;
-    m_EntitiesPSO.SetRasterizerState(rasterizerDesc);
-    m_EntitiesPSO.Create();
-
-    shader.Release();
 }
 
-void Game1App::CreatePipelineStatePlayer()
+void Game1App::CreateBindingLayout()
 {
-    RS::Shader shader;
-    RS::Shader::Description shaderDesc{};
-    shaderDesc.path = "Game/PlayerShader.hlsl";
-    shaderDesc.typeFlags = RS::Shader::TypeFlag::Pixel | RS::Shader::TypeFlag::Vertex;
-    shader.Create(shaderDesc);
+    // Matches the registers in EntityShader.hlsl and PlayerShader.hlsl.
+    const uint32 srvSpace = 1;
+    RS::RHI::BindingLayoutDesc layoutDesc;
+    layoutDesc.name = "Game1 Binding Layout";
+    layoutDesc.parameters.resize(2);
+    layoutDesc.parameters[RootParameter::CBVs] = RS::RHI::BindingParameter::ConstantBuffer(0);
+    layoutDesc.parameters[RootParameter::SRVs] = RS::RHI::BindingParameter::BufferSRV(0, srvSpace, RS::RHI::ShaderVisibility::Vertex);
+    m_pBindingLayout = RS::RHI::GetDevice()->CreateBindingLayout(layoutDesc);
+}
 
-    CreateRootSignature();
+RS::RHI::Ref<RS::RHI::GraphicsPipeline> Game1App::CreatePipeline(const std::string& shaderPath, const std::string& name)
+{
+    RS::RHI::Device* pDevice = RS::RHI::GetDevice();
+    if (!m_pBindingLayout)
+        return nullptr;
 
-    auto pDevice = RS::DX12Core3::Get()->GetD3D12Device();
+    RS::RHI::ShaderDesc shaderDesc;
+    shaderDesc.path = shaderPath;
+    shaderDesc.typeFlags = RS::ShaderTypeFlag::Pixel | RS::ShaderTypeFlag::Vertex;
+    RS::RHI::Ref<RS::RHI::Shader> pShader = pDevice->CreateShader(shaderDesc);
+    if (!pShader)
+        return nullptr;
 
-    std::vector<RS::InputElementDesc> inputElementDescs;
-    // TODO: Move this, and don't hardcode it!
+    RS::RHI::GraphicsPipelineDesc pipelineDesc;
+    pipelineDesc.name = name;
+    pipelineDesc.shader = pShader;
+    pipelineDesc.bindingLayout = m_pBindingLayout;
+    pipelineDesc.rasterizerState.cullMode = RS::RHI::RasterizerState::CullMode::None;
+    pipelineDesc.rasterizerState.winding = RS::RHI::RasterizerState::Winding::CW;
+    pipelineDesc.depthStencilState = RS::RenderCore::DepthStateDisabled;
+    pipelineDesc.blendState = RS::RenderCore::BlendDisable;
+    pipelineDesc.inputLayout = {
+        { "SV_POSITION", 0, RS::Format::RGB32_FLOAT, 0, 0, RS::RHI::InputClassification::PerVertex, 0 },
+        { "UV", 0, RS::Format::RG32_FLOAT, 0, 12, RS::RHI::InputClassification::PerVertex, 0 },
+    };
+    pipelineDesc.renderTargetFormats = { RS::Format::RGBA8_UNORM };
+    return pDevice->CreateGraphicsPipeline(pipelineDesc);
+}
+
+void Game1App::DrawEntites(const RS::FrameStats& frameStats, RS::RHI::CommandContext& context)
+{
+    (void)frameStats;
+    if (m_ActiveEntities == 0 || !m_pEntitiesPipeline)
+        return;
+
+    RS_RHI_SCOPED_EVENT(context, "Entities");
+    context.SetPipeline(*m_pEntitiesPipeline);
+    context.SetVertexBuffer(0, *m_pQuadVertexBuffer);
+
+    struct VertexConstantBufferData
     {
-        RS::InputElementDesc inputElementDesc = {};
-        inputElementDesc.SemanticName = "SV_POSITION";
-        inputElementDesc.SemanticIndex = 0;
-        inputElementDesc.Format = DXGI_FORMAT_R32G32B32_FLOAT;
-        inputElementDesc.InputSlot = 0;
-        inputElementDesc.AlignedByteOffset = 0;
-        inputElementDesc.InputSlotClass = D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA;
-        inputElementDesc.InstanceDataStepRate = 0;
-        inputElementDescs.push_back(inputElementDesc);
-
-        inputElementDescs.push_back({ "UV", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 12, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 });
-    }
-
-    m_PlayerPSO.SetDefaults();
-    m_PlayerPSO.SetInputLayout(inputElementDescs);
-    m_PlayerPSO.SetRootSignature(m_pRootSignature);
-    m_PlayerPSO.SetShader(&shader);
-    m_PlayerPSO.SetRTVFormats({ DXGI_FORMAT_R8G8B8A8_UNORM });
-    //m_PlayerPSO.SetDSVFormat(DXGI_FORMAT_UNKNOWN);
-    m_PlayerPSO.SetDSVFormat(DXGI_FORMAT_D32_FLOAT);
-    D3D12_RASTERIZER_DESC rasterizerDesc = CD3DX12_RASTERIZER_DESC(D3D12_DEFAULT);
-    rasterizerDesc.CullMode = D3D12_CULL_MODE_NONE;
-    rasterizerDesc.FrontCounterClockwise = false;
-    m_PlayerPSO.SetRasterizerState(rasterizerDesc);
-    m_PlayerPSO.Create();
-
-    shader.Release();
+        glm::mat4 camera;
+    } vertexViewData;
+    vertexViewData.camera = glm::transpose(m_Camera.GetProjection() * m_Camera.GetView());
+    context.SetDynamicConstantBuffer(RootParameter::CBVs, vertexViewData);
+    context.SetDynamicBufferSRV(RootParameter::SRVs, m_ActiveEntities * sizeof(InstanceData), m_InstanceData.data());
+    context.DrawInstanced(m_NumVertices, m_ActiveEntities, 0, 0);
 }
 
-void Game1App::CreateRootSignature()
+void Game1App::DrawPlayer(RS::RHI::CommandContext& context)
 {
-    // TODO: Have a main root signature for all shaders to share?
-    m_pRootSignature = std::make_shared<RS::RootSignature>(D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT);
+    if (!m_pPlayerPipeline)
+        return;
 
-    uint32 currentShaderRegisterCBV = 0;
-    uint32 currentShaderRegisterSRV = 0;
-    uint32 currentShaderRegisterUAV = 0;
-    uint32 currentShaderRegisterSampler = 0;
+    RS_RHI_SCOPED_EVENT(context, "Player");
+    context.SetPipeline(*m_pPlayerPipeline);
+    context.SetVertexBuffer(0, *m_pQuadVertexBuffer);
 
-    const uint32 cbvRegSpace = 0;
-    const uint32 srvRegSpace = 1;
-    const uint32 uavRegSpace = 2;
-    const uint32 samplerRegSpace = 0;
+    struct VertexConstantBufferData
+    {
+        glm::mat4 camera;
+        float uvBorderWidth;
+    } vertexViewData;
 
-    auto& rootSignature = *m_pRootSignature.get();
-    rootSignature[RootParameter::CBVs].CBV(currentShaderRegisterCBV++, cbvRegSpace);
+    glm::vec2 mousePos = RS::Input::Get()->GetMousePos() / RS::Display::Get()->GetSize();
+    mousePos.y = 1.f - mousePos.y;
+    mousePos *= m_WorldSize;
+    mousePos -= m_WorldSize * 0.5f;
+    m_PlayerPosition = mousePos;
 
-    // All bindless buffers, textures overlap using different spaces.
-    // TODO: Support bindless descriptors!
-    rootSignature[RootParameter::SRVs][0].SRV(1, 0, srvRegSpace);
-
-    rootSignature.Bake("Game1_RootSignature");
+    vertexViewData.camera = glm::transpose(m_Camera.GetProjection() * m_Camera.GetView() * glm::translate(glm::vec3(mousePos, 0.f)) * glm::scale(glm::vec3(m_PlayerSize, 1.f)));
+    vertexViewData.uvBorderWidth = g_PlayerBorderWidth;
+    context.SetDynamicConstantBuffer(RootParameter::CBVs, vertexViewData);
+    context.Draw(m_NumVertices);
 }
 
 void Game1App::UpdateEntities(const RS::FrameStats& frameStats)
@@ -439,7 +380,7 @@ void Game1App::UpdateEntities(const RS::FrameStats& frameStats)
         if (shouldBeRemoved)
         {
             m_ActiveEntities--;
-            if (i != m_ActiveEntities + 1)
+            if (i != (int)m_ActiveEntities)
             {
                 m_Entities[i] = m_Entities[m_ActiveEntities];
                 i--;
@@ -451,62 +392,7 @@ void Game1App::UpdateEntities(const RS::FrameStats& frameStats)
     FindOverlappingEnemiesWithPlayer();
 }
 
-void Game1App::DrawEntites(const RS::FrameStats& frameStats, std::shared_ptr<RS::CommandList> pCommandList)
-{
-    if (m_InstanceData.empty())
-        return;
-
-    pCommandList->SetRootSignature(m_pRootSignature);
-    pCommandList->SetPipelineState(m_EntitiesPSO);
-
-    pCommandList->SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    pCommandList->SetVertexBuffers(0, m_pVertexBufferResource);
-
-    struct VertexConstantBufferData
-    {
-        glm::mat4 camera;
-    } vertexViewData;
-
-    float scale = 1.0f;
-    vertexViewData.camera = glm::transpose(m_Camera.GetProjection() * m_Camera.GetView());
-    vertexViewData.camera = vertexViewData.camera;
-    pCommandList->SetGraphicsDynamicConstantBuffer(RootParameter::CBVs, sizeof(vertexViewData), (void*)&vertexViewData);
-
-    pCommandList->BindBuffer(RootParameter::SRVs, 0, m_InstanceBuffer, &m_InstanceDataSRVDesc);
-
-    pCommandList->DrawInstanced(m_NumVertices, m_ActiveEntities, 0, 0);
-}
-
-void Game1App::DrawPlayer(std::shared_ptr<RS::CommandList> pCommandList)
-{
-    pCommandList->SetRootSignature(m_pRootSignature);
-    pCommandList->SetPipelineState(m_PlayerPSO);
-
-    pCommandList->SetRenderTarget(m_RenderTarget);
-    
-    pCommandList->SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    pCommandList->SetVertexBuffers(0, m_pVertexBufferResource);
-
-    struct VertexConstantBufferData
-    {
-        glm::mat4 camera;
-        float uvBorderWidth;
-    } vertexViewData;
-
-    glm::vec2 mousePos = RS::Input::Get()->GetMousePos() / RS::Display::Get()->GetSize();
-    mousePos.y = 1.f - mousePos.y;
-    mousePos *= m_WorldSize;
-    mousePos -= m_WorldSize * 0.5f;
-    m_PlayerPosition = mousePos;
-    vertexViewData.camera = glm::transpose(m_Camera.GetProjection() * m_Camera.GetView() * glm::translate(glm::vec3(mousePos, 0.f)) * glm::scale(glm::vec3(m_PlayerSize, 1.f)));
-    vertexViewData.camera = vertexViewData.camera;
-    vertexViewData.uvBorderWidth = g_PlayerBorderWidth;
-    pCommandList->SetGraphicsDynamicConstantBuffer(RootParameter::CBVs, sizeof(vertexViewData), (void*)&vertexViewData);
-
-    pCommandList->DrawInstanced(m_NumVertices, 1, 0, 0);
-}
-
-void Game1App::SpawnEnemy(Entity::Type type, float initialSpeed, std::shared_ptr<RS::CommandList> pCommandList)
+void Game1App::SpawnEnemy(Entity::Type type, float initialSpeed)
 {
     // == Add enemy ==
     
@@ -535,10 +421,6 @@ void Game1App::SpawnEnemy(Entity::Type type, float initialSpeed, std::shared_ptr
     if (m_ActiveEntities > (uint)m_InstanceData.size())
     {
         m_InstanceData.push_back(instanceData);
-
-        // Update GPU buffer
-        uint newCount = (uint)m_InstanceData.size();
-        ResizeEntitiesInstanceData(newCount, pCommandList, true);
     }
     else
     {
@@ -546,7 +428,7 @@ void Game1App::SpawnEnemy(Entity::Type type, float initialSpeed, std::shared_ptr
     }
 }
 
-void Game1App::SpawnBit(const glm::vec2& pos, const glm::vec2& initialSpeed, std::shared_ptr<RS::CommandList> pCommandList)
+void Game1App::SpawnBit(const glm::vec2& pos, const glm::vec2& initialSpeed)
 {
     float spread = g_BitSpread; // In world space
 
@@ -570,10 +452,6 @@ void Game1App::SpawnBit(const glm::vec2& pos, const glm::vec2& initialSpeed, std
     if (m_ActiveEntities > (uint)m_InstanceData.size())
     {
         m_InstanceData.push_back(instanceData);
-
-        // Update GPU buffer
-        uint newCount = (uint)m_InstanceData.size();
-        ResizeEntitiesInstanceData(newCount, pCommandList, true);
     }
     else
     {
@@ -581,25 +459,7 @@ void Game1App::SpawnBit(const glm::vec2& pos, const glm::vec2& initialSpeed, std
     }
 }
 
-void Game1App::ResizeEntitiesInstanceData(uint newCount, std::shared_ptr<RS::CommandList> pCommandList, bool updateData)
-{
-    uint sizeInBytes = (uint)(m_InstanceData.size() * sizeof(InstanceData));
-    m_InstanceBuffer = pCommandList->CreateBufferResource(sizeInBytes, RS::Utils::Format("Instance Data Buffer {}", newCount));
-    
-    if (updateData)
-        pCommandList->UploadToBuffer(m_InstanceBuffer, sizeInBytes, (void*)&m_InstanceData[0]);
-
-    m_InstanceDataSRVDesc = {};
-    m_InstanceDataSRVDesc.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
-    m_InstanceDataSRVDesc.Format = DXGI_FORMAT_UNKNOWN;
-    m_InstanceDataSRVDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-    m_InstanceDataSRVDesc.Buffer.FirstElement = 0;
-    m_InstanceDataSRVDesc.Buffer.NumElements = newCount;
-    m_InstanceDataSRVDesc.Buffer.StructureByteStride = sizeof(InstanceData);
-    m_InstanceDataSRVDesc.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_NONE;
-}
-
-void Game1App::UpdateEntitiesInstanceData(std::shared_ptr<RS::CommandList> pCommandList)
+void Game1App::UpdateEntitiesInstanceData()
 {
     if (m_InstanceData.empty())
         return;
@@ -631,10 +491,7 @@ void Game1App::UpdateEntitiesInstanceData(std::shared_ptr<RS::CommandList> pComm
 
         instance.color = isOverlapping ? glm::vec3(1.f, 1.f, 0.f) : info.color;
     }
-
-    // Upload the new data to the GPU
-    uint sizeInBytes = (uint)(m_InstanceData.size() * sizeof(InstanceData));
-    pCommandList->UploadToBuffer(m_InstanceBuffer, sizeInBytes, (void*)&m_InstanceData[0]);
+    // The data is uploaded to the GPU when drawing (DrawEntites).
 }
 
 void Game1App::FindOverlappingEnemiesWithPlayer()

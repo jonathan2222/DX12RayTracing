@@ -1,0 +1,10 @@
+{
+    "mcpServers":  {
+                       "renderdoc-mcp":  {
+                                             "command":  "D:\\Dev\\Projects\\C++\\DirectX\\DX12Projects\\RayTracingProject\\Tools\\RenderDocMCP\\build\\install\\bin\\renderdoc-mcp.exe",
+                                             "args":  [
+
+                                                      ]
+                                         }
+                   }
+}

@@ -134,8 +134,11 @@ void RS::DX12::DXRootSignature::Finalize(const std::wstring& name, D3D12_ROOT_SI
     {
         ComPtr<ID3DBlob> pOutBlob, pErrorBlob;
 
-        DXCall(D3D12SerializeRootSignature(&RootDesc, D3D_ROOT_SIGNATURE_VERSION_1,
-            pOutBlob.GetAddressOf(), pErrorBlob.GetAddressOf()));
+        const HRESULT serializeResult = D3D12SerializeRootSignature(&RootDesc, D3D_ROOT_SIGNATURE_VERSION_1,
+            pOutBlob.GetAddressOf(), pErrorBlob.GetAddressOf());
+        if (FAILED(serializeResult) && pErrorBlob)
+            RS_LOG_ERROR("[DX12] Failed to serialize root signature '{}': {}", Utils::ToString(name), (const char*)pErrorBlob->GetBufferPointer());
+        DXCall(serializeResult);
 
         DXCall(DXCore::GetDevice()->CreateRootSignature(1, pOutBlob->GetBufferPointer(), pOutBlob->GetBufferSize(), IID_PPV_ARGS(&m_Signature)));
 

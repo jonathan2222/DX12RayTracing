@@ -2,6 +2,8 @@
 #include "GraphicsPSO.h"
 
 #include "DX12/NewCore/RootSignature.h"
+#include "GraphicsPSO.h"
+#include "GraphicsPSO.h"
 
 using namespace RS;
 

@@ -22,7 +22,20 @@ void RS::LaunchArguments::Release()
 
 bool RS::LaunchArguments::Contains(const std::string& param)
 {
-    return m_Params.find(param) != m_Params.end();
+    return m_Params.find(Utils::ToLower(param)) != m_Params.end();
+}
+
+std::vector<std::string> RS::LaunchArguments::GetArgs(const std::string& param)
+{
+    auto it = m_Params.find(Utils::ToLower(param));
+    return it != m_Params.end() ? it->second.args : std::vector<std::string>{};
+}
+
+std::vector<std::string> RS::LaunchArguments::GetArgs(ParamID paramID)
+{
+    if (paramID >= LaunchParams::_Internal::c_NumFixedParams)
+        return {};
+    return GetArgs(LaunchParams::_Internal::c_ParamNames[paramID]);
 }
 
 bool RS::LaunchArguments::Contains(ParamID paramID)
@@ -64,6 +77,7 @@ void RS::LaunchArguments::ParseArgs(int argc, char* argv[])
             AddParam(shouldAdd, param);
 
             param.name = arg+1;
+            param.args.clear();
             shouldAdd = true;
         }
         else
@@ -82,10 +96,10 @@ void RS::LaunchArguments::AddParam(bool shouldAdd, const Param& param)
     if (shouldAdd)
     {
         std::string paramNameLowercase = Utils::ToLower(param.name);
-        auto res = m_Params.insert(std::pair<std::string, Param>(param.name, param));
+        auto res = m_Params.insert(std::pair<std::string, Param>(paramNameLowercase, param));
         if (res.second == false)
         {
-            LOG_WARNING("Launch argument '-{}' has already been added.");
+            LOG_WARNING("Launch argument '-{}' has already been added.", param.name);
         }
         else if (auto it = m_FixedParamsNameToIDMap.find(paramNameLowercase); it != m_FixedParamsNameToIDMap.end())
         {

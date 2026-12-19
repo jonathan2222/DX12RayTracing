@@ -18,6 +18,7 @@
 
 #include "DX12/Final/DXCore.h"
 #include "Utils/Misc/HashUtils.h"
+#include "DX12/Final/DXConversions.h"
 
 #include <map>
 
@@ -37,6 +38,7 @@ D3D12_CPU_DESCRIPTOR_HANDLE RS::DX12::DXSamplerDesc::CreateDescriptor(void)
 
     D3D12_CPU_DESCRIPTOR_HANDLE Handle = DXCore::AllocateDescriptor(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
     DXCore::GetDevice()->CreateSampler(this, Handle);
+    s_SamplerCache[hashValue] = Handle;
     return Handle;
 }
 
@@ -44,4 +46,11 @@ void RS::DX12::DXSamplerDesc::CreateDescriptor(D3D12_CPU_DESCRIPTOR_HANDLE Handl
 {
     RS_ASSERT(Handle.ptr != 0 && Handle.ptr != -1);
     DXCore::GetDevice()->CreateSampler(this, Handle);
+}
+
+RS::DX12::DXSamplerDesc RS::DX12::DXSamplerDesc::ToDXSamplerDesc(const RHI::SamplerDesc& sampler)
+{
+    DXSamplerDesc dxSampler;
+    static_cast<D3D12_SAMPLER_DESC&>(dxSampler) = ::RS::DX12::ToDXSamplerDesc(sampler);
+    return dxSampler;
 }

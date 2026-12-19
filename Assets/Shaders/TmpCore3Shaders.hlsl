@@ -35,7 +35,7 @@ ConstantBuffer<PixelData> viewData : register(b0, NORMAL_SPACE);
 ConstantBuffer<PixelData2> viewData2 : register(b1, NORMAL_SPACE);
 
 SamplerState pointSampler : register(s0, SAMPLER_SPACE);
-Texture2D diffseTex[] : register(t0, BINDLESS_TEXTURE_SPACE);
+Texture2D diffseTex[2] : register(t0, BINDLESS_TEXTURE_SPACE); // Bounded: must match the binding layout (Canvas.cpp).
 
 float4 PixelMain(PSInput input) : SV_TARGET
 {

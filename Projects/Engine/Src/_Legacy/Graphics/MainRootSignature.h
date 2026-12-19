@@ -2,7 +2,7 @@
 
 #include "Types.h"
 
-#include "DX12/NewCore/RootSignature.h"
+//#include "DX12/NewCore/RootSignature.h"
 
 namespace RS
 {
@@ -30,6 +30,6 @@ namespace RS
 		void Init();
 		void Destroy();
 
-		std::shared_ptr<RS::RootSignature> m_pRootSignature;
+		//std::shared_ptr<RS::RootSignature> m_pRootSignature;
 	};
 }

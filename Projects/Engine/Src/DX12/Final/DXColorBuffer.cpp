@@ -18,7 +18,7 @@
 #include "DX12/Final/DXCore.h"
 #include "DX12/Final/DXCommandContext.h"
 
-#include "Graphics/RenderCore.h"
+#include "DX12/Final/DXRenderCore.h"
 
 void RS::DX12::DXColorBuffer::CreateFromSwapChain(const std::wstring& Name, ID3D12Resource* BaseResource)
 {
@@ -27,7 +27,9 @@ void RS::DX12::DXColorBuffer::CreateFromSwapChain(const std::wstring& Name, ID3D
     //m_UAVHandle[0] = Graphics::AllocateDescriptor(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     //Graphics::g_Device->CreateUnorderedAccessView(m_pResource.Get(), nullptr, nullptr, m_UAVHandle[0]);
 
-    m_RTVHandle = DXCore::AllocateDescriptor(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+    // Reuse the descriptor when the swap chain is resized.
+    if (m_RTVHandle.ptr == D3D12_GPU_VIRTUAL_ADDRESS_UNKNOWN)
+        m_RTVHandle = DXCore::AllocateDescriptor(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
     DXCore::GetDevice()->CreateRenderTargetView(m_pResource.Get(), nullptr, m_RTVHandle);
 }
 
@@ -74,7 +76,7 @@ void RS::DX12::DXColorBuffer::GenerateMipMaps(DXCommandContext& BaseContext)
 
     DXComputeContext& Context = BaseContext.GetComputeContext();
 
-    Context.SetRootSignature(RenderCore::GetCommonRootSignature());
+    Context.SetRootSignature(DXRenderCore::GetCommonRootSignature());
 
     Context.TransitionResource(*this, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     Context.SetDynamicDescriptor(1, 0, m_SRVHandle);
@@ -90,9 +92,9 @@ void RS::DX12::DXColorBuffer::GenerateMipMaps(DXCommandContext& BaseContext)
         // the source width or height is odd.
         uint32_t NonPowerOfTwo = (SrcWidth & 1) | (SrcHeight & 1) << 1;
         if (m_Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)
-            Context.SetPipelineState(RenderCore::GenerateMipsGammaPSO[NonPowerOfTwo]);
+            Context.SetPipelineState(DXRenderCore::GenerateMipsGammaPSO[NonPowerOfTwo]);
         else
-            Context.SetPipelineState(RenderCore::GenerateMipsLinearPSO[NonPowerOfTwo]);
+            Context.SetPipelineState(DXRenderCore::GenerateMipsLinearPSO[NonPowerOfTwo]);
 
         // We can downsample up to four times, but if the ratio between levels is not
         // exactly 2:1, we have to shift our blend weights, which gets complicated or
@@ -127,7 +129,7 @@ void RS::DX12::DXColorBuffer::GenerateMipMaps(DXCommandContext& BaseContext)
         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 }
 
-void RS::DX12::DXColorBuffer::CreateDerivedViews(ID3D12Device* Device, DXGI_FORMAT Format, uint32_t ArraySize, uint32_t NumMips)
+void RS::DX12::DXColorBuffer::CreateDerivedViews(ID3D12Device* pDevice, DXGI_FORMAT Format, uint32_t ArraySize, uint32_t NumMips)
 {
     RS_ASSERT(ArraySize == 1 || NumMips == 1, "We don't support auto-mips on texture arrays");
 
@@ -187,10 +189,10 @@ void RS::DX12::DXColorBuffer::CreateDerivedViews(ID3D12Device* Device, DXGI_FORM
     ID3D12Resource* Resource = m_pResource.Get();
 
     // Create the render target view
-    Device->CreateRenderTargetView(Resource, &RTVDesc, m_RTVHandle);
+    pDevice->CreateRenderTargetView(Resource, &RTVDesc, m_RTVHandle);
 
     // Create the shader resource view
-    Device->CreateShaderResourceView(Resource, &SRVDesc, m_SRVHandle);
+    pDevice->CreateShaderResourceView(Resource, &SRVDesc, m_SRVHandle);
 
     if (m_FragmentCount > 1)
         return;
@@ -201,7 +203,7 @@ void RS::DX12::DXColorBuffer::CreateDerivedViews(ID3D12Device* Device, DXGI_FORM
         if (m_UAVHandle[i].ptr == D3D12_GPU_VIRTUAL_ADDRESS_UNKNOWN)
             m_UAVHandle[i] = DXCore::AllocateDescriptor(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 
-        Device->CreateUnorderedAccessView(Resource, nullptr, &UAVDesc, m_UAVHandle[i]);
+        pDevice->CreateUnorderedAccessView(Resource, nullptr, &UAVDesc, m_UAVHandle[i]);
 
         UAVDesc.Texture2D.MipSlice++;
     }

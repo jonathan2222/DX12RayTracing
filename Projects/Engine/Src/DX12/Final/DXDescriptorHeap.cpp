@@ -58,11 +58,7 @@ void RS::DX12::DXDescriptorHeap::Create(const std::wstring& DebugHeapName, D3D12
 
     DXCall(DXCore::GetDevice()->CreateDescriptorHeap(&m_HeapDesc, IID_PPV_ARGS(m_Heap.ReleaseAndGetAddressOf())));
 
-#ifdef RS_CONFIG_DEBUG
-    m_Heap->SetName(DebugHeapName.c_str());
-#else
-    (void)Name;
-#endif
+    m_Heap->SetName(DebugHeapName.c_str()); // Named in all configurations, it helps RenderDoc captures.
 
     m_DescriptorSize = DXCore::GetDevice()->GetDescriptorHandleIncrementSize(m_HeapDesc.Type);
     m_NumFreeDescriptors = m_HeapDesc.NumDescriptors;

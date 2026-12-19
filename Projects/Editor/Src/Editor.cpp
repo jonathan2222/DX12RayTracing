@@ -68,6 +68,8 @@ void RSE::Editor::Release()
         delete pWindow;
     }
     m_EditorWindows.clear();
+
+    m_pWindowTarget.reset();
 }
 
 void RSE::Editor::Update()
@@ -127,6 +129,32 @@ void RSE::Editor::Render()
         ImGui::ShowDemoWindow(&m_ShowImGuiDemoWindow);
     if (m_ShowToastDemoWindow)
         RenderToastDemo();
+}
+
+void RSE::Editor::Present()
+{
+    RS::RHI::Device* pDevice = RS::RHI::GetDevice();
+    const uint32 width = RS::Display::Get()->GetWidth();
+    const uint32 height = RS::Display::Get()->GetHeight();
+    if (width == 0 || height == 0)
+        return; // Minimized
+
+    if (!m_pWindowTarget || m_pWindowTarget->GetWidth() != width || m_pWindowTarget->GetHeight() != height)
+    {
+        m_pWindowTarget = pDevice->CreateTexture(RS::RHI::TextureDesc::RenderTarget("Editor Window Target", width, height, RS::Format::RGBA8_UNORM,
+            RS::RHI::ClearValue::Color(0.1f, 0.1f, 0.1f, 1.0f)));
+        if (!m_pWindowTarget)
+        {
+            RS_LOG_CRITICAL("Editor: failed to create the window target ({}x{}).", width, height);
+            RS_ASSERT_ALWAYS("Editor: failed to create the window target!");
+            return;
+        }
+    }
+
+    auto pContext = pDevice->BeginCommandContext("Editor");
+    pContext->ClearColor(*m_pWindowTarget);
+    RS::ImGuiRenderer::Get()->Render(*m_pWindowTarget, pContext.get());
+    pDevice->GetSwapChain()->Present(*m_pWindowTarget, pContext.get());
 }
 
 void RSE::Editor::Resize(uint32 width, uint32 height)

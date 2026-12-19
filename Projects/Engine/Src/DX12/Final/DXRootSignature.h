@@ -28,6 +28,8 @@ namespace RS::DX12
 
         DXRootParameter()
         {
+            // Zero everything such that the root signature hash does not depend on garbage in the union.
+            ZeroMemory(&m_RootParam, sizeof(m_RootParam));
             m_RootParam.ParameterType = (D3D12_ROOT_PARAMETER_TYPE)0xFFFFFFFF;
         }
 
@@ -161,6 +163,13 @@ namespace RS::DX12
 
         void InitStaticSampler(UINT Register, const D3D12_SAMPLER_DESC& NonStaticSamplerDesc,
             D3D12_SHADER_VISIBILITY Visibility = D3D12_SHADER_VISIBILITY_ALL);
+        // Adds a fully described static sampler (register, space, visibility and border color).
+        void InitStaticSampler(const D3D12_STATIC_SAMPLER_DESC& StaticSamplerDesc)
+        {
+            RS_ASSERT(m_NumInitializedStaticSamplers < m_NumSamplers, "Too many static samplers! Increase the count passed to Reset.");
+            m_SamplerArray[m_NumInitializedStaticSamplers++] = StaticSamplerDesc;
+        }
+        UINT GetNumParameters() const { return m_NumParameters; }
 
         void Finalize(const std::wstring& name, D3D12_ROOT_SIGNATURE_FLAGS Flags = D3D12_ROOT_SIGNATURE_FLAG_NONE);
 

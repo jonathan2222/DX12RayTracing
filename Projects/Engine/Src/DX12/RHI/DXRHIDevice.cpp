@@ -1,0 +1,289 @@
+#include "PreCompiled.h"
+#include "DXRHIDevice.h"
+
+#include "DX12/RHI/DXRHIFactory.h"
+#include "DX12/RHI/DXRHIResources.h"
+#include "DX12/RHI/DXRHIPipeline.h"
+#include "DX12/RHI/DXRHICommandContext.h"
+#include "DX12/Final/DXCore.h"
+#include "DX12/Final/DXDisplay.h"
+#include "DX12/DXFormat.h"
+
+namespace RS::DX12
+{
+	std::unique_ptr<RHI::Device> CreateRHIDevice(const RHI::DeviceDesc& desc)
+	{
+		return std::make_unique<DXRHIDevice>(desc);
+	}
+
+	// ================================================== Swap chain ==================================================
+	static bool IsLinearColor(Format format)
+	{
+		// sRGB textures decode to linear when sampled, float targets hold linear (HDR) color.
+		// Other UNORM targets are expected to already hold display (sRGB) encoded values, like UI.
+		return IsSRGBFormat(format) || GetFormatInfo(format).formatType == FormatType::FLOAT;
+	}
+
+	void DXRHISwapChain::Present(RHI::Texture& source, RHI::CommandContext* pContext)
+	{
+		DXRHITextureResource& resource = ToDX(source).GetDXResource();
+		if (!resource.HasSRV())
+		{
+			RS_RHI_LOG_ERROR("SwapChain::Present: '{}' has no SRV (TextureUsage::ShaderResource) and cannot be presented.", source.GetName());
+			if (pContext)
+				pContext->Finish();
+			return;
+		}
+
+		DXDisplay::PresentSource presentSource;
+		presentSource.pResource = &resource;
+		presentSource.srv = resource.GetSRV();
+		presentSource.width = source.GetWidth();
+		presentSource.height = source.GetHeight();
+		presentSource.isLinear = IsLinearColor(source.GetFormat());
+
+		if (pContext)
+		{
+			DXRHICommandContext* pDXContext = static_cast<DXRHICommandContext*>(pContext);
+			if (pDXContext->IsFinished())
+			{
+				RS_RHI_LOG_ERROR("SwapChain::Present: context '{}' is already finished.", pContext->GetName());
+				m_pDisplay->Present(presentSource, nullptr);
+				return;
+			}
+			// The display finishes the wrapped context. Close the context's own event first.
+			DXGraphicsContext& dxContext = pDXContext->GetDXGraphicsContext();
+			dxContext.PIXEndEvent();
+			m_pDisplay->Present(presentSource, &dxContext);
+			pDXContext->MarkFinished();
+		}
+		else
+		{
+			m_pDisplay->Present(presentSource, nullptr);
+		}
+	}
+
+	void DXRHISwapChain::Resize(uint32 width, uint32 height) { m_pDisplay->Resize(width, height); }
+	void DXRHISwapChain::SetVSync(bool enabled) { m_pDisplay->SetVSync(enabled); RS_LOG_INFO("[DX12] VSync {}", enabled ? "on" : "off"); }
+	bool DXRHISwapChain::GetVSync() const { return m_pDisplay->GetVSync(); }
+	uint32 DXRHISwapChain::GetWidth() const { return m_pDisplay->GetWidth(); }
+	uint32 DXRHISwapChain::GetHeight() const { return m_pDisplay->GetHeight(); }
+	uint32 DXRHISwapChain::GetBufferCount() const { return DXDisplay::BufferCount; }
+	uint32 DXRHISwapChain::GetCurrentBufferIndex() const { return m_pDisplay->GetCurrentBufferIndex(); }
+	uint64 DXRHISwapChain::GetFrameIndex() const { return m_pDisplay->GetCurrentFrameIndex(); }
+
+	// ================================================== Device ==================================================
+	DXRHIDevice::~DXRHIDevice()
+	{
+		if (m_IsInitialized)
+		{
+			RS_LOG_WARNING("[DX12] The RHI device was destroyed without Shutdown. Shutting down now.");
+			Shutdown();
+		}
+	}
+
+	bool DXRHIDevice::Init()
+	{
+		DXCore::InitDesc coreDesc;
+		coreDesc.hWnd = (HWND)m_Desc.pNativeWindowHandle;
+		coreDesc.width = m_Desc.width;
+		coreDesc.height = m_Desc.height;
+		coreDesc.vsync = m_Desc.vsync;
+		coreDesc.swapChainFormat = ToDXFormat(m_Desc.swapChainFormat);
+		coreDesc.enableDebugLayer = m_Desc.enableDebugLayer;
+		coreDesc.enableGPUValidation = m_Desc.enableGPUValidation;
+		coreDesc.breakOnError = m_Desc.breakOnError;
+
+		if (coreDesc.hWnd && coreDesc.swapChainFormat == DXGI_FORMAT_UNKNOWN)
+		{
+			RS_LOG_CRITICAL("[DX12] The swap chain format {} is not supported.", RS::ToString(m_Desc.swapChainFormat));
+			return false;
+		}
+
+		if (!DXCore::Init(coreDesc))
+		{
+			RS_LOG_CRITICAL("[DX12] Failed to initialize the DX12 core. See the errors above.");
+			return false;
+		}
+		m_IsInitialized = true;
+
+		if (DXCore::GetDXDisplay())
+			m_pSwapChain = std::make_unique<DXRHISwapChain>(DXCore::GetDXDisplay(), m_Desc.swapChainFormat);
+
+		QueryCapabilities();
+		return true;
+	}
+
+	void DXRHIDevice::Shutdown()
+	{
+		if (!m_IsInitialized)
+			return;
+		m_pSwapChain.reset();
+		DXCore::Destroy();
+		m_IsInitialized = false;
+	}
+
+	void DXRHIDevice::QueryCapabilities()
+	{
+		const DXDevice::AdapterInfo& info = DXCore::GetDXDevice()->GetAdapterInfo();
+		m_Capabilities.apiName = "DirectX 12";
+		m_Capabilities.adapterName = info.name;
+		m_Capabilities.vendorID = info.vendorID;
+		m_Capabilities.deviceID = info.deviceID;
+		m_Capabilities.dedicatedVideoMemory = info.dedicatedVideoMemory;
+		m_Capabilities.featureLevel = DXDevice::FeatureLevelToString(info.featureLevel);
+		m_Capabilities.supportsTearing = (DXCore::GetDXDevice()->GetDXGIFlags() & DXDevice::DXGIFlag::ALLOW_TEARING) != 0;
+		m_Capabilities.maxTextureDimension2D = D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+
+		ID3D12Device* pDevice = DXCore::GetDevice();
+		D3D12_FEATURE_DATA_D3D12_OPTIONS options = {};
+		if (SUCCEEDED(pDevice->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options))))
+			m_Capabilities.supportsBindlessResources = options.ResourceBindingTier >= D3D12_RESOURCE_BINDING_TIER_3;
+
+		D3D12_FEATURE_DATA_D3D12_OPTIONS5 options5 = {};
+		if (SUCCEEDED(pDevice->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options5, sizeof(options5))))
+			m_Capabilities.supportsRaytracing = options5.RaytracingTier >= D3D12_RAYTRACING_TIER_1_0;
+
+		D3D12_FEATURE_DATA_D3D12_OPTIONS6 options6 = {};
+		if (SUCCEEDED(pDevice->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS6, &options6, sizeof(options6))))
+			m_Capabilities.supportsVariableRateShading = options6.VariableShadingRateTier >= D3D12_VARIABLE_SHADING_RATE_TIER_1;
+
+		D3D12_FEATURE_DATA_D3D12_OPTIONS7 options7 = {};
+		if (SUCCEEDED(pDevice->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, &options7, sizeof(options7))))
+			m_Capabilities.supportsMeshShaders = options7.MeshShaderTier >= D3D12_MESH_SHADER_TIER_1;
+
+		// Timestamps are always supported on the direct and compute queues.
+		m_Capabilities.supportsTimestampQueries = true;
+	}
+
+	void DXRHIDevice::WaitForFence(uint64 fenceValue)
+	{
+		DXCore::GetCommandListManager()->WaitForFence(fenceValue);
+	}
+
+	bool DXRHIDevice::IsFenceComplete(uint64 fenceValue)
+	{
+		return DXCore::GetCommandListManager()->IsFenceComplete(fenceValue);
+	}
+
+	void DXRHIDevice::WaitForIdle()
+	{
+		DXCore::IdleGPU();
+	}
+
+	uint64 DXRHIDevice::GetTimestampFrequency(RHI::QueueType queueType)
+	{
+		const D3D12_COMMAND_LIST_TYPE type = queueType == RHI::QueueType::Compute ? D3D12_COMMAND_LIST_TYPE_COMPUTE : D3D12_COMMAND_LIST_TYPE_DIRECT;
+		UINT64 frequency = 0;
+		HRESULT hr = DXCore::GetCommandListManager()->GetQueue(type).GetCommandQueue()->GetTimestampFrequency(&frequency);
+		if (FAILED(hr))
+			RS_LOG_ERROR("[DX12] GetTimestampFrequency failed (hr: 0x{:08X}).", (uint32)hr);
+		return frequency;
+	}
+
+	void DXRHIDevice::BeginFrame()
+	{
+		// Release resources the GPU is done with and report debug layer messages from the last frame.
+		DXCore::ProcessDeferredReleases();
+		DXCore::GetDXDevice()->FlushDebugMessages();
+	}
+
+	void* DXRHIDevice::GetNativeDevice() const
+	{
+		return DXCore::GetDevice();
+	}
+
+	bool DXRHIDevice::IsSupported(RHI::Experimental::Feature feature) const
+	{
+		using RHI::Experimental::Feature;
+		switch (feature)
+		{
+		case Feature::Predication:
+		case Feature::AliasingBarriers:
+		case Feature::ExecuteIndirect:
+			return true;
+		case Feature::Raytracing:			return m_Capabilities.supportsRaytracing;
+		case Feature::MeshShaders:			return m_Capabilities.supportsMeshShaders;
+		case Feature::VariableRateShading:	return m_Capabilities.supportsVariableRateShading;
+		default:							return false;
+		}
+	}
+
+	RHI::Ref<RHI::Experimental::CommandSignature> DXRHIDevice::CreateCommandSignature(const RHI::Experimental::CommandSignatureDesc& desc)
+	{
+		auto pSignature = std::make_shared<DXRHICommandSignature>(desc);
+		if (!pSignature->Init())
+			return nullptr;
+		return pSignature;
+	}
+
+	// ================================================== Creation ==================================================
+	RHI::Ref<RHI::Buffer> DXRHIDevice::CreateBufferImpl(const RHI::BufferDesc& desc, const void* pInitialData)
+	{
+		auto pBuffer = std::make_shared<DXRHIBuffer>(desc);
+		if (!pBuffer->Init(pInitialData))
+			return nullptr;
+		return pBuffer;
+	}
+
+	RHI::Ref<RHI::Texture> DXRHIDevice::CreateTextureImpl(const RHI::TextureDesc& desc, const RHI::TextureData* pInitialData, uint32 initialDataCount)
+	{
+		auto pTexture = std::make_shared<DXRHITexture>(desc);
+		if (!pTexture->Init(pInitialData, initialDataCount))
+			return nullptr;
+		return pTexture;
+	}
+
+	RHI::Ref<RHI::Sampler> DXRHIDevice::CreateSamplerImpl(const RHI::SamplerDesc& desc)
+	{
+		return std::make_shared<DXRHISampler>(desc);
+	}
+
+	RHI::Ref<RHI::Shader> DXRHIDevice::CreateShaderImpl(const RHI::ShaderDesc& desc)
+	{
+		auto pShader = std::make_shared<DXRHIShader>(desc);
+		if (!pShader->Init())
+		{
+			RS_LOG_ERROR("[DX12] Failed to compile shader '{}'. See the compile errors above.", desc.path);
+			return nullptr;
+		}
+		return pShader;
+	}
+
+	RHI::Ref<RHI::BindingLayout> DXRHIDevice::CreateBindingLayoutImpl(const RHI::BindingLayoutDesc& desc)
+	{
+		auto pLayout = std::make_shared<DXRHIBindingLayout>(desc);
+		if (!pLayout->Init())
+			return nullptr;
+		return pLayout;
+	}
+
+	RHI::Ref<RHI::GraphicsPipeline> DXRHIDevice::CreateGraphicsPipelineImpl(const RHI::GraphicsPipelineDesc& desc)
+	{
+		auto pPipeline = std::make_shared<DXRHIGraphicsPipeline>(desc);
+		if (!pPipeline->Init())
+			return nullptr;
+		return pPipeline;
+	}
+
+	RHI::Ref<RHI::ComputePipeline> DXRHIDevice::CreateComputePipelineImpl(const RHI::ComputePipelineDesc& desc)
+	{
+		auto pPipeline = std::make_shared<DXRHIComputePipeline>(desc);
+		if (!pPipeline->Init())
+			return nullptr;
+		return pPipeline;
+	}
+
+	RHI::Ref<RHI::QueryHeap> DXRHIDevice::CreateQueryHeapImpl(const RHI::QueryHeapDesc& desc)
+	{
+		auto pHeap = std::make_shared<DXRHIQueryHeap>(desc);
+		if (!pHeap->Init())
+			return nullptr;
+		return pHeap;
+	}
+
+	std::unique_ptr<RHI::CommandContext> DXRHIDevice::BeginCommandContextImpl(const std::string& name, RHI::QueueType queueType)
+	{
+		return std::make_unique<DXRHICommandContext>(name, queueType);
+	}
+}

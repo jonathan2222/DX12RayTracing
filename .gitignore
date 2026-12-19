@@ -35,3 +35,7 @@ Docs/DX12/
 # Ignore all log files
 Debug/Logs/
 **/Debug/Logs/
+
+# renderdoc-mcp build (Tools/RenderDocMCP/Setup-RenderDocMCP.ps1)
+Tools/RenderDocMCP/build/
+Captures/

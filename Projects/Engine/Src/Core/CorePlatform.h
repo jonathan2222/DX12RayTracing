@@ -25,7 +25,7 @@ namespace RS
 			RS_END_FLAGS()
 		struct Image
 		{
-			Image() : pData(nullptr), width(0u), height(0u), format(RS_FORMAT_UNKNOWN) {}
+			Image() : pData(nullptr), width(0u), height(0u), format(Format::UNKNOWN) {}
 			virtual ~Image();
 			uint8* pData;
 			uint32 width;

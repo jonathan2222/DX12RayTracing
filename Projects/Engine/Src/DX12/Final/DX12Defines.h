@@ -57,11 +57,10 @@ namespace RS::DX12::_Internal
     {
         RS_UNUSED(hr);
 
-#ifdef RS_CONFIG_DEBUG
-        __debugbreak();
-#elif
-        throw HrException(hr);
-#endif
+        // Break in the debugger (if any) such that the failing call can be inspected, then assert since this is fatal.
+        if (IsDebuggerPresent())
+            __debugbreak();
+        RS_ASSERT_ALWAYS("A DirectX 12 call failed with HRESULT 0x{:08X}. See the log above for details.", (uint32)hr);
     }
 
     template<typename StrA, typename StrB, typename StrC, typename ...Args>

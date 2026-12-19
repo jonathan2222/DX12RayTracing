@@ -35,6 +35,10 @@ namespace RS::DX12
             m_ID = ++s_Generator;
         }
 
+        virtual ~DXPSO();
+        DXPSO(const DXPSO&) = delete; // Copies would share the ID used by shader hot-reloading.
+        DXPSO& operator=(const DXPSO&) = delete;
+
         static void DestroyAll(void);
 
         void SetRootSignature(const DXRootSignature& BindMappings)
@@ -52,20 +56,24 @@ namespace RS::DX12
         ID3D12PipelineState* GetPipelineStateObject(void) const { return m_PSO; }
 
         void SetShader(DXShader& shader);
-        void SetShaderTypes(DXShader::TypeFlag types, DXShader& shader);
-        virtual void SetShaderType(DXShader::TypeFlag type, DXShader& shader) = 0;
+        void SetShaderTypes(ShaderTypeFlag types, DXShader& shader);
+        virtual void SetShaderType(ShaderTypeFlag type, DXShader& shader) = 0;
         virtual ID3D12PipelineState* Finalize(bool detach = false) = 0;
 
         uint64 GetID() const { return m_ID; }
-        DXShader::TypeFlag GetShaderFlags() const { return m_ShaderFlags; }
+        ShaderTypeFlag GetShaderFlags() const { return m_ShaderFlags; }
 
         bool IsValid() const { return m_PSO != nullptr; }
 
     protected:
-        void SetShaderDescription(const DXShader::Description& desc, const DXShader::TypeFlags& type);
+        void SetShaderDescription(const RHI::ShaderDesc& desc, const ShaderTypeFlags& type, IDxcBlob* pShaderBlob);
 
         void SetPipelineStateObject(ID3D12PipelineState* pPSO) { m_PSO = pPSO; }
 
+        void ResetHashes();
+        void ValidateHashes();
+        virtual void ResetHashesInternal() = 0;
+        virtual void ValidateHashesInternal() const = 0;
     protected:
         const wchar_t* m_Name;
 
@@ -73,16 +81,17 @@ namespace RS::DX12
 
         // Hash code for each settable state.
         uint64 m_HashCodeRootSignature = 0u;
-        uint64 m_HashCodeShaders[DXShader::TypeFlags::COUNT-1];
+        uint64 m_HashCodeShaders[ShaderTypeFlags::COUNT-1];
+
         // Main hash code
         uint64 m_HashCode = 0u;
         ID3D12PipelineState* m_PSO;
         uint64 m_ID = 0u;
-        DXShader::TypeFlag m_ShaderFlags = DXShader::TypeFlag::NONE;
+        ShaderTypeFlag m_ShaderFlags = ShaderTypeFlag::NONE;
 
         struct ShaderBundle
         {
-            DXShader::Description description;
+            RHI::ShaderDesc description;
             uint32 types;
         };
         std::unordered_map<std::string, ShaderBundle> m_ShaderDescs;
@@ -113,7 +122,7 @@ namespace RS::DX12
         void SetGeometryShader(DXShader& shader);
         void SetHullShader(DXShader& shader);
         void SetDomainShader(DXShader& shader);
-        void SetShaderType(DXShader::TypeFlag type, DXShader& shader) override;
+        void SetShaderType(ShaderTypeFlag type, DXShader& shader) override;
 
         // Perform validation and compute a hash value for fast state block comparisons
         ID3D12PipelineState* Finalize(bool detach = false) override;
@@ -125,6 +134,9 @@ namespace RS::DX12
         void SetGeometryShader(const void* Binary, size_t Size) { m_PSODesc.GS = CD3DX12_SHADER_BYTECODE(const_cast<void*>(Binary), Size); }
         void SetHullShader(const void* Binary, size_t Size) { m_PSODesc.HS = CD3DX12_SHADER_BYTECODE(const_cast<void*>(Binary), Size); }
         void SetDomainShader(const void* Binary, size_t Size) { m_PSODesc.DS = CD3DX12_SHADER_BYTECODE(const_cast<void*>(Binary), Size); }
+
+        void ResetHashesInternal() override;
+        void ValidateHashesInternal() const override;
 
     private:
 
@@ -152,12 +164,15 @@ namespace RS::DX12
         DXComputePSO(const wchar_t* Name = L"Unnamed Compute PSO");
 
         void SetComputeShader(DXShader& shader);
-        void SetShaderType(DXShader::TypeFlag type, DXShader& shader) override;
+        void SetShaderType(ShaderTypeFlag type, DXShader& shader) override;
 
         ID3D12PipelineState* Finalize(bool detatch = false) override;
 
     private:
         void SetComputeShader(const void* Binary, size_t Size) { m_PSODesc.CS = CD3DX12_SHADER_BYTECODE(const_cast<void*>(Binary), Size); }
+
+        void ResetHashesInternal() override;
+        void ValidateHashesInternal() const override;
 
     private:
         D3D12_COMPUTE_PIPELINE_STATE_DESC m_PSODesc;

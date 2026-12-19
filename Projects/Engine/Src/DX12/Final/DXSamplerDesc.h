@@ -15,6 +15,7 @@
 
 #include "DX12/Final/DX12Defines.h"
 #include "Graphics/Color.h"
+#include "Graphics/RHI/RHIStates.h"
 
 namespace RS::DX12
 {
@@ -61,5 +62,7 @@ namespace RS::DX12
 
         // Create descriptor in place (no deduplication).  Handle must be preallocated
         void CreateDescriptor(D3D12_CPU_DESCRIPTOR_HANDLE Handle);
+
+        static DXSamplerDesc ToDXSamplerDesc(const RHI::SamplerDesc& sampler);
     };
 }

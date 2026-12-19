@@ -17,6 +17,8 @@ project "Engine"
 
     -- Files to include
 	files { GetFiles("Src/") }
+	-- Old backend kept only for reference, never compiled.
+	removefiles { "Src/DX12/NewCore_DELETE_ME/**", "Src/_Legacy/**" }
 
     EngineIncludes()
 	

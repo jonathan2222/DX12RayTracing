@@ -60,6 +60,17 @@ namespace RS
 		static bool ContainsAll(std::vector<ParamID> paramIDs);
 		static bool ContainsAny(std::vector<ParamID> paramIDs);
 
+		/*
+		* The values given after a param, for example "-renderDocCaptureFrame 10" gives { "10" }. Names are case insensitive.
+		*/
+		static std::vector<std::string> GetArgs(const std::string& param);
+		static std::vector<std::string> GetArgs(ParamID paramID);
+
+		/*
+		* All launch arguments as one string, as they were given (without the program name). Empty if none were given.
+		*/
+		static const std::string& GetLaunchArgumentsString() { return m_FullLaunchArgumentsStr; }
+
 	private:
 		struct Param
 		{

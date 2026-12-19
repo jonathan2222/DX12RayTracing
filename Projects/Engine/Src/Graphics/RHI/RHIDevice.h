@@ -1,0 +1,144 @@
+#pragma once
+
+#include "Graphics/RHI/RHICommandContext.h"
+
+namespace RS::RHI
+{
+	namespace Experimental { class ExperimentalDevice; }
+
+	// --------------------------------------------------- Swap chain ---------------------------------------------------
+	class SwapChain
+	{
+	public:
+		virtual ~SwapChain() = default;
+
+		// Draws 'source' to the back buffer (scaled to fit) and presents it.
+		// If pContext is given, the commands are recorded into it and it is finished. Otherwise a new context is used.
+		virtual void Present(Texture& source, CommandContext* pContext = nullptr) = 0;
+		virtual void Resize(uint32 width, uint32 height) = 0;
+
+		virtual void SetVSync(bool enabled) = 0;
+		virtual bool GetVSync() const = 0;
+		virtual Format GetFormat() const = 0;
+		virtual uint32 GetWidth() const = 0;
+		virtual uint32 GetHeight() const = 0;
+		virtual uint32 GetBufferCount() const = 0;
+		virtual uint32 GetCurrentBufferIndex() const = 0;
+		// Number of presented frames.
+		virtual uint64 GetFrameIndex() const = 0;
+	};
+
+	// ----------------------------------------------------- Device -----------------------------------------------------
+	struct DeviceDesc
+	{
+		GraphicsAPI api = GraphicsAPI::DX12;
+
+		// Native window (HWND on Windows) to present to. Leave as nullptr to create a device without a swap chain,
+		// which is useful for tools and tests.
+		void* pNativeWindowHandle = nullptr;
+		uint32 width = 0;
+		uint32 height = 0;
+		bool vsync = true;
+		Format swapChainFormat = Format::RGB10A2_UNORM;
+
+		bool enableDebugLayer = false;		// API validation. Slower, but reports misuse in the log.
+		bool enableGPUValidation = false;	// Validation on the GPU. Much slower, catches errors the debug layer cannot.
+		bool breakOnError = false;			// Break in the debugger when the debug layer reports an error.
+	};
+
+	struct DeviceCapabilities
+	{
+		std::string apiName;
+		std::string adapterName;
+		uint32 vendorID = 0;
+		uint32 deviceID = 0;
+		uint64 dedicatedVideoMemory = 0;
+		std::string featureLevel;
+
+		bool supportsRaytracing = false;
+		bool supportsMeshShaders = false;
+		bool supportsVariableRateShading = false;
+		bool supportsBindlessResources = false;
+		bool supportsTearing = false;
+		bool supportsTimestampQueries = true;
+		uint32 maxTextureDimension2D = 0;
+	};
+
+	class Device
+	{
+	public:
+		// --------------------------------------------- Global device ---------------------------------------------
+		// Creates the global device for the API in the description. Returns false (and logs why) on failure.
+		static bool Create(const DeviceDesc& desc);
+		static void Destroy();
+		static Device* Get();
+		static bool IsCreated();
+
+	public:
+		virtual ~Device() = default;
+
+		GraphicsAPI GetAPI() const { return m_Desc.api; }
+		const DeviceDesc& GetDesc() const { return m_Desc; }
+		const DeviceCapabilities& GetCapabilities() const { return m_Capabilities; }
+
+		// ------------------------------------------------ Creation ------------------------------------------------
+		// All create functions validate the description, log errors and return nullptr on failure.
+		Ref<Buffer> CreateBuffer(const BufferDesc& desc, const void* pInitialData = nullptr);
+		Ref<Texture> CreateTexture(const TextureDesc& desc, const TextureData* pInitialData = nullptr, uint32 initialDataCount = 0);
+		// Helper: a 2D shader resource texture with tightly packed data for mip 0.
+		Ref<Texture> CreateTexture2D(const std::string& name, uint32 width, uint32 height, Format format, const void* pData);
+		Ref<Sampler> CreateSampler(const SamplerDesc& desc);
+		Ref<Shader> CreateShader(const ShaderDesc& desc);
+		Ref<BindingLayout> CreateBindingLayout(const BindingLayoutDesc& desc);
+		Ref<GraphicsPipeline> CreateGraphicsPipeline(const GraphicsPipelineDesc& desc);
+		Ref<ComputePipeline> CreateComputePipeline(const ComputePipelineDesc& desc);
+		Ref<QueryHeap> CreateQueryHeap(const QueryHeapDesc& desc);
+
+		// ------------------------------------------------ Commands ------------------------------------------------
+		std::unique_ptr<CommandContext> BeginCommandContext(const std::string& name, QueueType queueType = QueueType::Graphics);
+
+		// Wait on the CPU until the GPU reached the fence value returned by CommandContext::Finish/Flush.
+		virtual void WaitForFence(uint64 fenceValue) = 0;
+		virtual bool IsFenceComplete(uint64 fenceValue) = 0;
+		// Wait until the GPU finished all submitted work.
+		virtual void WaitForIdle() = 0;
+		// Ticks per second of the timestamp queries on the given queue.
+		virtual uint64 GetTimestampFrequency(QueueType queueType = QueueType::Graphics) = 0;
+
+		// Call once per frame. Releases GPU memory of resources the GPU is done with.
+		virtual void BeginFrame() = 0;
+
+		// nullptr if the device was created without a window.
+		virtual SwapChain* GetSwapChain() = 0;
+
+		// API specific device object (for example ID3D12Device*). Used by GPU debuggers like RenderDoc.
+		virtual void* GetNativeDevice() const = 0;
+
+		// API specific features. Returns nullptr when the backend has none.
+		virtual Experimental::ExperimentalDevice* GetExperimental() = 0;
+
+	protected:
+		explicit Device(const DeviceDesc& desc) : m_Desc(desc) {}
+
+		virtual bool Init() = 0;
+		virtual void Shutdown() = 0;
+
+		// Called after the description passed validation.
+		virtual Ref<Buffer> CreateBufferImpl(const BufferDesc& desc, const void* pInitialData) = 0;
+		virtual Ref<Texture> CreateTextureImpl(const TextureDesc& desc, const TextureData* pInitialData, uint32 initialDataCount) = 0;
+		virtual Ref<Sampler> CreateSamplerImpl(const SamplerDesc& desc) = 0;
+		virtual Ref<Shader> CreateShaderImpl(const ShaderDesc& desc) = 0;
+		virtual Ref<BindingLayout> CreateBindingLayoutImpl(const BindingLayoutDesc& desc) = 0;
+		virtual Ref<GraphicsPipeline> CreateGraphicsPipelineImpl(const GraphicsPipelineDesc& desc) = 0;
+		virtual Ref<ComputePipeline> CreateComputePipelineImpl(const ComputePipelineDesc& desc) = 0;
+		virtual Ref<QueryHeap> CreateQueryHeapImpl(const QueryHeapDesc& desc) = 0;
+		virtual std::unique_ptr<CommandContext> BeginCommandContextImpl(const std::string& name, QueueType queueType) = 0;
+
+	protected:
+		DeviceDesc m_Desc;
+		DeviceCapabilities m_Capabilities;
+	};
+
+	// Short hand for Device::Get().
+	inline Device* GetDevice() { return Device::Get(); }
+}

@@ -64,6 +64,31 @@ DXCommandContext* DXContextManager::AllocateContext(D3D12_COMMAND_LIST_TYPE Type
     return ret;
 }
 
+void DXContextManager::OnPSODestroyed(uint64 psoID)
+{
+    std::lock_guard<std::mutex> LockGuard(sm_ContextAllocationMutex);
+    for (auto& pool : sm_ContextPool)
+        for (std::unique_ptr<DXCommandContext>& pContext : pool)
+            pContext->ForgetPSO(psoID);
+}
+
+void DXCommandContext::ForgetPSO(uint64 psoID)
+{
+    std::lock_guard<std::mutex> lock(m_ShaderRecompileMutex);
+    auto it = m_IDToPSOIndexMap.find(psoID);
+    if (it == m_IDToPSOIndexMap.end())
+        return;
+    ShaderRecompileState& state = m_PSOs[it->second];
+    state.m_pPSO = nullptr;
+    state.m_pCompiledPSO = nullptr;
+    state.m_pShadersToRelease.clear();
+}
+
+D3D12_GPU_DESCRIPTOR_HANDLE DXCommandContext::UploadDescriptorDirect(D3D12_CPU_DESCRIPTOR_HANDLE Handle)
+{
+    return m_pDynamicViewDescriptorHeap->UploadDirect(Handle);
+}
+
 void DXContextManager::FreeContext(DXCommandContext* UsedContext)
 {
     RS_ASSERT(UsedContext != nullptr);
@@ -240,34 +265,45 @@ void RS::DX12::DXCommandContext::HotShaderReloading(DXPSO& pso)
         {
             DXCore::GetContextManager()->m_ShaderFileWatcher.AddFileListener(entry.first, pso.GetID(), [entry, this](std::filesystem::path, uint64 userKey, FileWatcher::FileStatus status)
                 {
-                    DXShader* pShader = new DXShader();
-                    bool succeeded = pShader->Create(entry.second.description);
-                    if (!succeeded)
+                    RS_LOG_INFO("[DX12] Shader changed on disk, recompiling: {}", entry.first);
+                    std::shared_ptr<DXShader> pShader = std::make_shared<DXShader>();
+                    if (!pShader->Create(entry.second.description))
+                    {
+                        RS_LOG_ERROR("[DX12] Hot reload of '{}' failed. Keeping the old shader. See the compile errors above.", entry.first);
+                        return;
+                    }
+
+                    if (pShader->GetTypes() != entry.second.types)
+                    {
+                        RS_LOG_ERROR("[DX12] Hot reload of '{}' produced the stages {} but {} were expected. Keeping the old shader.",
+                            entry.first, pShader->GetTypes().GetConst(), entry.second.types);
+                        return;
+                    }
+
+                    // Hold the lock while touching the PSO, such that it cannot be destroyed (see ForgetPSO) meanwhile.
+                    std::lock_guard<std::mutex> lock(m_ShaderRecompileMutex);
+                    auto it = m_IDToPSOIndexMap.find(userKey);
+                    if (it == m_IDToPSOIndexMap.end())
+                        return;
+                    ShaderRecompileState& state = m_PSOs[it->second];
+                    if (state.m_pPSO == nullptr) // The PSO was destroyed.
                         return;
 
-                    RS_ASSERT(pShader->GetTypes() == entry.second.types);
-
-                    std::unique_lock<std::mutex> lock(m_ShaderRecompileMutex);
-                    ShaderRecompileState& state = m_PSOs[m_IDToPSOIndexMap[userKey]];
                     state.m_pPSO->SetShader(*pShader);
-                    state.m_pShadersToRelease.push_back(std::shared_ptr<DXShader>(pShader));
-                    lock.unlock();
+                    state.m_pShadersToRelease.push_back(pShader);
 
                     uint64 finishedShaderTypes = state.m_FinishedShaderTypes | entry.second.types;
                     if (state.m_ShaderTypes == finishedShaderTypes)
                     {
                         // Finalize the PSO but do not set its internal PSO yet.
-                        // We do this such that we can finalize it in this thread without affecting the main thread.
+                        // It is set the next time the PSO is bound, on the thread recording commands.
                         state.m_pCompiledPSO = state.m_pPSO->Finalize(true);
                         for (std::shared_ptr<DXShader>& pShaderToRelease : state.m_pShadersToRelease)
                             pShaderToRelease->Release();
                         state.m_pShadersToRelease.clear();
+                        RS_LOG_INFO("[DX12] Hot reload of '{}' succeeded.", entry.first);
                     }
-
-                    // Updating finished state last such that next time the HotShaderReloading function is called we can assign the detached PSO to it.
-                    lock.lock();
                     state.m_FinishedShaderTypes = finishedShaderTypes;
-                    lock.unlock();
                 });
         }
     }
@@ -778,27 +814,20 @@ void DXCommandContext::InitializeBuffer(DXGPUBuffer& Dest, const DXUploadBuffer&
     InitContext.Finish(true);
 }
 
+// Events use the PIX format (metadata 0 = unicode string). PIX, RenderDoc and Nsight all show them as named regions.
 void DXCommandContext::PIXBeginEvent(const wchar_t* label)
 {
-#ifdef RS_CONFIG_DEVELOPMENT
-    //::PIXBeginEvent(m_CommandList, 0, label);
-#else
-    RS_UNUSED(lable);
-#endif
+    RS_ASSERT(label != nullptr);
+    m_CommandList->BeginEvent(0, label, (UINT)((wcslen(label) + 1) * sizeof(wchar_t)));
 }
 
 void DXCommandContext::PIXEndEvent(void)
 {
-#ifdef RS_CONFIG_DEVELOPMENT
-    //::PIXEndEvent(m_CommandList);
-#endif
+    m_CommandList->EndEvent();
 }
 
 void DXCommandContext::PIXSetMarker(const wchar_t* label)
 {
-#ifdef RS_CONFIG_DEVELOPMENT
-    //::PIXSetMarker(m_CommandList, 0, label);
-#else
-    RS_UNUSED(label);
-#endif
+    RS_ASSERT(label != nullptr);
+    m_CommandList->SetMarker(0, label, (UINT)((wcslen(label) + 1) * sizeof(wchar_t)));
 }

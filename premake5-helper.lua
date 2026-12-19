@@ -39,6 +39,7 @@ function EngineLinks()
 			"imgui",
 			"d3d12.lib",
 			"dxgi.lib",
+			"dxguid.lib", -- IIDs and DXGI_DEBUG_ALL are used in every configuration.
 			"%{libDir.dxc}dxcompiler.lib",
 			"%{libDir.freetype2}windows/x64/ReleaseStatic/freetype.lib",
 			"%{libDir.PortAudio}Release/portaudio_static_x64.lib"
@@ -50,6 +51,7 @@ function EngineLinks()
 			"imgui",
 			"d3d12.lib",
 			"dxgi.lib",
+			"dxguid.lib", -- IIDs and DXGI_DEBUG_ALL are used in every configuration.
 			"%{libDir.dxc}dxcompiler.lib",
 			"%{libDir.freetype2}windows/x64/ReleaseStatic/freetype.lib",
 			"%{libDir.PortAudio}Release/portaudio_static_x64.lib"

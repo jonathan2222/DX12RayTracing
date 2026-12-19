@@ -9,7 +9,13 @@ project "UnitTests"
     -- Files to include
 	files { GetFiles("Src/") }
 
-    --includedirs { "Src" }
+    includedirs { "Src" }
+
+	defines
+	{
+		-- Absolute path to the engine assets, so the tests do not depend on the working directory.
+		"RS_TEST_ENGINE_ASSETS_PATH=\"%{wks.location}/Assets/\""
+	}
 
 	UseEngine()
 

@@ -37,6 +37,17 @@ float3 RemoveSRGBCurve( float3 v )
     );
 }
 
+// The source is linear unless SOURCE_IS_DISPLAY_ENCODED is defined. Display encoded sources (UNORM render targets
+// the application wrote sRGB-ish values to, like UI) are copied as they are.
+float3 EncodeForDisplay(float3 color)
+{
+#ifdef SOURCE_IS_DISPLAY_ENCODED
+    return color;
+#else
+    return ApplySRGBCurve(color);
+#endif
+}
+
 #ifdef NEEDS_SCALING
     cbuffer Constants : register(b0)
     {
@@ -63,7 +74,7 @@ float3 RemoveSRGBCurve( float3 v )
     [RootSignature(Present_RootSig)]
     float3 PixelMain( float4 position : SV_Position, float2 uv : TexCoord0) : SV_Target0
     {
-        float3 MainColor = ApplySRGBCurve(ScaleBuffer(uv));
+        float3 MainColor = EncodeForDisplay(ScaleBuffer(uv));
         return MainColor;
     }
 
@@ -72,7 +83,7 @@ float3 RemoveSRGBCurve( float3 v )
     [RootSignature(Present_RootSig)]
     float3 PixelMain(float4 position : SV_Position) : SV_Target0
     {
-        return ApplySRGBCurve(MainBuffer[(int2)position.xy]);
+        return EncodeForDisplay(MainBuffer[(int2)position.xy]);
     }
 
 #endif

@@ -6,7 +6,7 @@
 
 namespace RS::DX12
 {
-    constexpr uint32 GetChannelCountFromFormat(DXGI_FORMAT format)
+    inline uint32 GetChannelCountFromFormat(DXGI_FORMAT format)
     {
         switch (format)
         {
@@ -87,9 +87,9 @@ namespace RS::DX12
         }
     }
 
-    constexpr FormatInfo GetFormatInfo(DXGI_FORMAT format)
+    inline FormatInfo GetFormatInfo(DXGI_FORMAT format)
     {
-        RS_ASSERT(format != RS_FORMAT_UNKNOWN);
+        RS_ASSERT(format != DXGI_FORMAT_UNKNOWN);
 
         auto CreateFormatIinfo = [](uint32 channelCount, uint32 bitDepth, FormatType formatType)->FormatInfo
         {
@@ -159,7 +159,7 @@ namespace RS::DX12
         }
     }
 
-    constexpr DXGI_FORMAT GetDXGIFormat(uint8 numChannels, uint8 channelSize, FormatType type)
+    inline DXGI_FORMAT GetDXGIFormat(uint8 numChannels, uint8 channelSize, FormatType type)
     {
         switch (type)
         {
@@ -426,17 +426,17 @@ namespace RS::DX12
         return DXGI_FORMAT_UNKNOWN;
     }
 
-    constexpr DXGI_FORMAT GetDXGIFormat(const FormatInfo& info)
+    inline DXGI_FORMAT GetDXGIFormat(const FormatInfo& info)
     {
         return GetDXGIFormat(info.channelCount, info.bitDepth, info.formatType);
     }
 
-    constexpr DXGI_FORMAT GetDXGIFormat(Format format)
+    inline DXGI_FORMAT GetDXGIFormat(Format format)
     {
         return GetDXGIFormat(GetFormatInfo(format));
     }
 
-    constexpr Format GetFormatFromDXGIFormat(DXGI_FORMAT format)
+    inline Format GetFormatFromDXGIFormat(DXGI_FORMAT format)
     {
         return GetFormat(GetFormatInfo(format));
     }

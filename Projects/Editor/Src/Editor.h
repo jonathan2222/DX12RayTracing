@@ -2,6 +2,7 @@
 
 #include "RSEngine.h"
 #include "Render/ImGuiRenderer.h"
+#include "Graphics/RHI/RHI.h"
 
 #include "Windows/EditorWindow.h"
 
@@ -20,7 +21,8 @@ namespace RSE
 
 		void Update();
 		void FixedUpdate();
-		void Render();
+		void Render();		// Queues the ImGui draw calls. Call inside ImGuiRenderer::Draw.
+		void Present();		// Renders ImGui to the window and presents. Call once per frame after Render.
 
 		void Resize(uint32 width, uint32 height);
 
@@ -50,6 +52,8 @@ namespace RSE
 
 		inline static const std::string m_sPersistentDataPath = RS_PROJECT_NAME "/PersistentData.cfg";
 		RS::VMap m_PersistentData;
+
+		RS::RHI::Ref<RS::RHI::Texture> m_pWindowTarget; // ImGui is drawn here, then presented. Follows the window size.
 	};
 
 	template<class T>

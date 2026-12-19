@@ -1,64 +1,58 @@
 #include "PreCompiled.h"
 #include "LifetimeTracker.h"
 
-#include "DX12/NewCore/DX12Core3.h"
+#include "Graphics/RHI/RHI.h"
 #include "Utils/Utils.h"
 
 void RSE::LifetimeTracker::Render()
 {
 	if (ImGui::Begin(m_Name.c_str()))
 	{
-		if (RS::LaunchArguments::Contains(RS::LaunchParams::logResources))
+		// Device information
+		if (RS::RHI::Device::IsCreated())
 		{
-			static ImGuiTableFlags flags = ImGuiTableFlags_Resizable | ImGuiTableFlags_Reorderable | ImGuiTableFlags_Hideable | ImGuiTableFlags_Borders | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoSavedSettings | ImGuiTableFlags_Sortable;
+			const RS::RHI::DeviceCapabilities& caps = RS::RHI::GetDevice()->GetCapabilities();
+			ImGui::Text("API: %s (%s)", caps.apiName.c_str(), caps.featureLevel.c_str());
+			ImGui::Text("Adapter: %s (%llu MB)", caps.adapterName.c_str(), (unsigned long long)(caps.dedicatedVideoMemory / (1024ull * 1024ull)));
+			ImGui::Text("Raytracing: %s, Mesh shaders: %s, VRS: %s",
+				caps.supportsRaytracing ? "yes" : "no", caps.supportsMeshShaders ? "yes" : "no", caps.supportsVariableRateShading ? "yes" : "no");
+		}
 
-			bool open = ImGui::CollapsingHeader("Resources", ImGuiTreeNodeFlags_DefaultOpen);
-			if (open && ImGui::BeginTable("Table1", 3, flags, ImVec2(0.0f, ImGui::GetTextLineHeightWithSpacing() * 5)))
+		// Live resources
+		std::vector<RS::RHI::ResourceTracker::Entry> entries = RS::RHI::ResourceTracker::GetSnapshot();
+		std::string header = std::format("Live resources ({})###Resources", entries.size());
+		bool open = ImGui::CollapsingHeader(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
+
+		static ImGuiTableFlags flags = ImGuiTableFlags_Resizable | ImGuiTableFlags_Reorderable | ImGuiTableFlags_Hideable | ImGuiTableFlags_Borders | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoSavedSettings | ImGuiTableFlags_ScrollY;
+		if (open && ImGui::BeginTable("ResourceTable", 4, flags, ImVec2(0.0f, ImGui::GetTextLineHeightWithSpacing() * 12)))
+		{
+			ImGui::TableSetupScrollFreeze(0, 1);
+			ImGui::TableSetupColumn("ID");
+			ImGui::TableSetupColumn("Type");
+			ImGui::TableSetupColumn("Name");
+			ImGui::TableSetupColumn("Alive Time (s)");
+			ImGui::TableHeadersRow();
+
+			const uint64 nowMs = RS::RHI::ResourceTracker::GetTimeMs();
+			ImGuiListClipper clipper;
+			clipper.Begin((int)entries.size());
+			while (clipper.Step())
 			{
-				ImGui::TableSetupColumn("ID", ImGuiTableColumnFlags_DefaultSort);
-				ImGui::TableSetupColumn("Name");
-				ImGui::TableSetupColumn("Alive Time");
-				ImGui::TableHeadersRow();
-				std::lock_guard<std::mutex> lock(RS::DX12Core3::s_ResourceLifetimeTrackingMutex);
-				for (auto& entry : RS::DX12Core3::s_ResourceLifetimeTrackingData)
+				for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row)
 				{
-					ImGui::TableNextColumn(); // ID
-					std::string ID = std::format("{}", entry.first);
-					ImGui::Text(ID.c_str());
-
-					ImGui::TableNextColumn(); // Name
-					ImGui::Text(entry.second.name);
-
-					ImGui::TableNextColumn(); // Alive Time
-					{
-						ImGui::BeginDisabled();
-						ImGui::PushItemWidth(-1);
-						ImGuiInputTextFlags flags = ImGuiInputTextFlags_None;
-						ImGuiDataType dataType = ImGuiDataType_U64;
-
-						const char* format = (flags & ImGuiInputTextFlags_CharsHexadecimal) ? "%08X" : "%d";
-						std::string floatLabel = std::format("##Integer-{}", entry.first);
-						ImGui::InputScalar(floatLabel.c_str(), dataType, &entry.second.startTime, NULL, NULL, format, flags);
-						ImGui::PopItemWidth();
-						ImGui::EndDisabled();
-					}
+					const RS::RHI::ResourceTracker::Entry& entry = entries[row];
+					ImGui::TableNextColumn();
+					ImGui::Text("%llu", (unsigned long long)entry.id);
+					ImGui::TableNextColumn();
+					ImGui::TextUnformatted(entry.type == RS::RHI::ResourceType::Buffer ? "Buffer" : "Texture");
+					ImGui::TableNextColumn();
+					ImGui::TextUnformatted(entry.name.c_str());
+					ImGui::TableNextColumn();
+					ImGui::Text("%.1f", (nowMs - entry.creationTimeMs) / 1000.0);
 				}
-
-				ImGui::EndTable();
 			}
-
-			// TODO: Should these be moved to another window?
-			std::array<uint32, FRAME_BUFFER_COUNT> numPendingRemovals = RS::DX12Core3::Get()->GetNumberOfPendingPremovals();
-			ImGui::Text("Penging Removals:");
-			for (uint32 i = 0; i < FRAME_BUFFER_COUNT; ++i)
-			ImGui::Text("\t[%u] -> %u", i, numPendingRemovals[i]);
-			ImGui::Text("Global resource states: %u", RS::ResourceStateTracker::GetNumberOfGlobalResources());
+			ImGui::EndTable();
 		}
-		else
-		{
-			ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), "Information not available! (use -logResources)");
-		}
-
-		ImGui::End();
 	}
+	ImGui::End();
 }

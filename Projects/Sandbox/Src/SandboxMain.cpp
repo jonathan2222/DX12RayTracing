@@ -26,7 +26,9 @@ int main(int argc, char* argv[])
         pEngineLook->additionalFixedTickFunction = [&]() { app.FixedTick(); };
         pEngineLook->additionalTickFunction = [&](const RS::FrameStats& frameStats) { app.Tick(frameStats); };
         RS::Display::Get()->AddOnSizeChangeCallback("EngineLoop SizeCahngeCallback", dynamic_cast<RS::IDisplaySizeChange*>(pEngineLook.get()));
+        RS::Display::Get()->AddOnSizeChangeCallback("Sandbox SizeChangeCallback", &app);
         pEngineLook->Run();
+        RS::Display::Get()->RemoveOnSizeChangeCallback("Sandbox SizeChangeCallback");
     }
     pEngineLook->Release();
 

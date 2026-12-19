@@ -41,53 +41,74 @@ namespace RS::Utils
 	#pragma intrinsic(_mm_crc32_u64)
 	#endif
 
+	// Hashes the 32 bit words in [pStart, pEnd). pStart must be 4 byte aligned.
 	inline uint64 Hash64(const uint32* const pStart, const uint32* const pEnd, uint64 hash)
 	{
 #if ENABLE_SSE_CRC32
-		const uint64* pStart64 = (const uint64*)AlignUp(pStart, 8);
-		const uint64* pEnd64 = (const uint64*)AlignUp(pEnd, 8);
-
-		// If not 64-bit aligned, start with a single u32
-		if ((uint32_t*)pStart64 > pStart)
-			hash = (uint64)_mm_crc32_u32((uint32)hash, *pStart);
-
-		// Iterate over consecutive u64 values
-		while (pStart64 < pEnd64)
-			hash = (uint64)_mm_crc32_u64((uint64)hash, *pStart64++);
-
-		// If there is a 32-bit remainder, accumulate that
-		if ((uint32*)pStart64 < pEnd)
-			hash = (uint64)_mm_crc32_u32((uint32)hash, *(uint32_t*)pStart64);
+		const uint32* pIter = pStart;
+		// Hash one word if needed to get 8 byte alignment.
+		if (pIter < pEnd && (((uintptr_t)pIter) & 7) != 0)
+			hash = (uint64)_mm_crc32_u32((uint32)hash, *pIter++);
+		// Hash 8 bytes at a time.
+		while (pIter + 2 <= pEnd)
+		{
+			hash = (uint64)_mm_crc32_u64((uint64)hash, *(const uint64*)pIter);
+			pIter += 2;
+		}
+		// Hash the last word, if any.
+		if (pIter < pEnd)
+			hash = (uint64)_mm_crc32_u32((uint32)hash, *pIter);
 #else
-		// An inexpensive hash for CPUs lacking SSE4.2
 		for (const uint32* pIter = pStart; pIter < pEnd; ++pIter)
 			hash = 16777619U * hash ^ *pIter;
 #endif
 		return hash;
 	}
 
+	// Hashes 'count' objects of type T as raw memory. T must not contain pointers or padding with garbage.
 	template <typename T>
 	inline uint64 Hash64State(const T* pStateDesc, size_t count = 1, uint64 hash = 2166136261U)
 	{
 		static_assert((sizeof(T) & 3) == 0 && alignof(T) >= 4, "State object is not word-aligned");
-		return Hash64((uint32*)pStateDesc, (uint32*)(pStateDesc + count), hash);
+		return Hash64((const uint32*)pStateDesc, (const uint32*)(pStateDesc + count), hash);
+	}
+
+	// Hashes raw bytes of any size.
+	inline uint64 Hash64Bytes(const void* pData, size_t size, uint64 hash = 2166136261U)
+	{
+		const size_t wordCount = size / 4;
+		if (((uintptr_t)pData & 3) == 0)
+			hash = Hash64((const uint32*)pData, (const uint32*)pData + wordCount, hash);
+		else
+		{
+			for (size_t i = 0; i < wordCount; ++i)
+			{
+				uint32 word;
+				std::memcpy(&word, (const uint8*)pData + i * 4, 4);
+				hash = Hash64(&word, &word + 1, hash);
+			}
+		}
+		const size_t remaining = size - wordCount * 4;
+		if (remaining > 0)
+		{
+			uint32 lastWord = 0;
+			std::memcpy(&lastWord, (const uint8*)pData + wordCount * 4, remaining);
+			hash = Hash64(&lastWord, &lastWord + 1, hash);
+		}
+		return hash;
 	}
 
 	inline uint64 Hash64(const std::string& str, uint64 hash = 2166136261U)
 	{
-		std::string wordAligned(str);
-		if ((wordAligned.size() & 3) == 0)
-		{
-			const uint64 bytesToAdd = wordAligned.size() & (~3);
-			wordAligned.insert(wordAligned.end(), bytesToAdd, ' ');
-		}
-		return Hash64((uint32*)wordAligned.data(), (uint32*)(wordAligned.data() + wordAligned.size()), hash);
+		hash = Hash64Bytes(str.data(), str.size(), hash);
+		const uint32 size = (uint32)str.size(); // Makes "ab" and "ab\0" different.
+		return Hash64(&size, &size + 1, hash);
 	}
 
 	template <typename T>
 	inline uint64 Hash64(const T& value, uint64 hash = 2166136261U)
 	{
-		uint64 finalValue;
+		uint64 finalValue = 0;
 		std::memcpy((void*)&finalValue, (void*)&value, std::min(sizeof(value), sizeof(uint64)));
 		return Hash64((uint32*)&finalValue, (uint32*)(&finalValue + 1), hash);
 	}

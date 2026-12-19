@@ -12,7 +12,7 @@ struct Constants
 };
 ConstantBuffer<Constants> constants : register(b0, space0);
 
-PSInput VertexMain(float4 position : SV_POSITION)
+PSInput VertexMain(float4 position : POSITION) // xy: position in pixels, zw: uv
 {
     PSInput result = (PSInput)0;
     result.position = mul(constants.projection, float4(position.xy, 0.f, 1.0f)); // Clip space.

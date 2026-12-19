@@ -29,7 +29,8 @@
 #include "DX12/Final/DXColorBuffer.h"
 #include "DX12/Final/DXDepthBuffer.h"
 
-#include "Graphics/RenderCore.h"
+#include "DX12/Final/DXRenderCore.h"
+#include "Utils/Misc/StringUtils.h"
 
 #include "Core/FileWatcher.h"
 
@@ -40,10 +41,10 @@
 #include <mutex>
 
 //class Texture;
-class RS::DX12::DXGraphicsContext;
-class RS::DX12::DXComputeContext;
 namespace RS::DX12
 {
+    class DXGraphicsContext;
+    class DXComputeContext;
     class DXUploadBuffer;
     class DXReadbackBuffer;
     class DXDynamicDescriptorHeap;
@@ -72,7 +73,6 @@ namespace RS::DX12
     | D3D12_RESOURCE_STATE_COPY_DEST \
     | D3D12_RESOURCE_STATE_COPY_SOURCE )
 
-
     class DXCommandContext;
 
     class DXContextManager
@@ -86,6 +86,9 @@ namespace RS::DX12
         DXCommandContext* AllocateContext(D3D12_COMMAND_LIST_TYPE Type);
         void FreeContext(DXCommandContext*);
         void DestroyAllContexts();
+
+        // Must be called when a PSO is destroyed, such that shader hot-reloading does not touch it anymore.
+        void OnPSODestroyed(uint64 psoID);
 
     private:
         std::vector<std::unique_ptr<DXCommandContext> > sm_ContextPool[4];
@@ -112,6 +115,7 @@ namespace RS::DX12
         void Reset(void);
 
         void HotShaderReloading(DXPSO& pso);
+        void ForgetPSO(uint64 psoID);
     public:
 
         ~DXCommandContext(void);
@@ -157,6 +161,15 @@ namespace RS::DX12
         {
             return m_CpuLinearAllocator.Allocate(SizeInBytes);
         }
+        DXDynAlloc ReserveUploadMemory(size_t SizeInBytes, size_t Alignment)
+        {
+            return m_CpuLinearAllocator.Allocate(SizeInBytes, Alignment);
+        }
+
+        // Copies a CPU descriptor into the shader visible heap. Needed for ClearUnorderedAccessView*.
+        D3D12_GPU_DESCRIPTOR_HANDLE UploadDescriptorDirect(D3D12_CPU_DESCRIPTOR_HANDLE Handle);
+
+        D3D12_COMMAND_LIST_TYPE GetType() const { return m_Type; }
 
         static void InitializeTexture(DXGPUResource& Dest, UINT NumSubresources, D3D12_SUBRESOURCE_DATA SubData[]);
         static void InitializeBuffer(DXGPUBuffer& Dest, const void* Data, size_t NumBytes, size_t DestOffset = 0);
@@ -181,6 +194,7 @@ namespace RS::DX12
         void PIXBeginEvent(const wchar_t* label);
         void PIXEndEvent(void);
         void PIXSetMarker(const wchar_t* label);
+        void SetMarker(const char* pLabel) { PIXSetMarker(Utils::ToWString(pLabel ? pLabel : "Unnamed Marker").c_str()); }
 
         void SetDescriptorHeap(D3D12_DESCRIPTOR_HEAP_TYPE Type, ID3D12DescriptorHeap* HeapPtr);
         void SetDescriptorHeaps(UINT HeapCount, D3D12_DESCRIPTOR_HEAP_TYPE Type[], ID3D12DescriptorHeap* HeapPtrs[]);
@@ -221,11 +235,11 @@ namespace RS::DX12
         {
             ID3D12PipelineState* m_pCompiledPSO = nullptr;
             DXPSO* m_pPSO = nullptr;
-            DXShader::TypeFlag m_FinishedShaderTypes = DXShader::TypeFlag::NONE;
-            DXShader::TypeFlag m_ShaderTypes = DXShader::TypeFlag::NONE;
+            ShaderTypeFlag m_FinishedShaderTypes = ShaderTypeFlag::NONE;
+            ShaderTypeFlag m_ShaderTypes = ShaderTypeFlag::NONE;
             std::vector<std::shared_ptr<DXShader>> m_pShadersToRelease;
             ShaderRecompileState() {}
-            ShaderRecompileState(DXPSO* pPSO, DXShader::TypeFlag shaderTypes) : m_pPSO(pPSO), m_ShaderTypes(shaderTypes), m_FinishedShaderTypes(0u) {}
+            ShaderRecompileState(DXPSO* pPSO, ShaderTypeFlag shaderTypes) : m_pPSO(pPSO), m_ShaderTypes(shaderTypes), m_FinishedShaderTypes(0u) {}
         };
         std::vector<ShaderRecompileState> m_PSOs;
         std::unordered_map<uint64, uint32> m_IDToPSOIndexMap;
@@ -667,12 +681,12 @@ namespace RS::DX12
 
     inline void DXGraphicsContext::DrawIndirect(DXGPUBuffer& ArgumentBuffer, uint64_t ArgumentBufferOffset)
     {
-        ExecuteIndirect(RenderCore::DrawIndirectCommandSignature, ArgumentBuffer, ArgumentBufferOffset);
+        ExecuteIndirect(DXRenderCore::DrawIndirectCommandSignature, ArgumentBuffer, ArgumentBufferOffset);
     }
 
     inline void DXComputeContext::DispatchIndirect(DXGPUBuffer& ArgumentBuffer, uint64_t ArgumentBufferOffset)
     {
-        ExecuteIndirect(RenderCore::DispatchIndirectCommandSignature, ArgumentBuffer, ArgumentBufferOffset);
+        ExecuteIndirect(DXRenderCore::DispatchIndirectCommandSignature, ArgumentBuffer, ArgumentBufferOffset);
     }
 
     inline void DXCommandContext::CopyBuffer(DXGPUResource& Dest, DXGPUResource& Src)
@@ -736,12 +750,12 @@ namespace RS::DX12
 
     inline void DXCommandContext::BeginEvent(const char* pLabel)
     {
-        m_CommandList->BeginEvent(1, pLabel, sizeof(pLabel));
+        PIXBeginEvent(Utils::ToWString(pLabel ? pLabel : "Unnamed Event").c_str());
     }
 
     inline void DXCommandContext::EndEvent()
     {
-        m_CommandList->EndEvent();
+        PIXEndEvent();
     }
 }
 

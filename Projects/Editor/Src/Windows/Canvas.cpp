@@ -1,12 +1,10 @@
 #include "PreCompiled.h"
 #include "Canvas.h"
 
-#include "DX12/NewCore/DX12Core3.h"
-#include "DX12/NewCore/Shader.h"
 #include "Core/Display.h"
-
 #include "Core/Console.h"
 #include "Core/CorePlatform.h"
+#include "Graphics/RenderCore.h"
 
 using namespace RS;
 
@@ -14,7 +12,10 @@ RS_ADD_GLOBAL_CONSOLE_VAR(bool, "Canvas.debug1", g_Debug1, false, "A debug var")
 
 void RSE::Canvas::Init()
 {
-    CreatePipelineState();
+    RHI::Device* pDevice = RHI::GetDevice();
+    RS_ASSERT(pDevice, "Canvas: the RHI device must be created before the editor windows.");
+
+    CreatePipeline();
 
     struct Vertex
     {
@@ -23,291 +24,167 @@ void RSE::Canvas::Init()
         float uv[2];
     };
 
-    float scale = 0.25f;
-    float aspectRatio = (float)RS::Display::Get()->GetWidth() / RS::Display::Get()->GetHeight();
-    Vertex triangleVertices[] =
+    const float scale = 0.5f;
+    Vertex quadVertices[] =
     {
-        { { -scale, +scale * aspectRatio, 0.0f }, { 1.0f, 0.0f, 0.0f, 1.0f }, { 0.0f, 1.0f } }, // TL
-        { { +scale, +scale * aspectRatio, 0.0f }, { 0.0f, 1.0f, 0.0f, 1.0f }, { 1.0f, 1.0f } }, // TR
-        { { -scale, -scale * aspectRatio, 0.0f }, { 1.0f, 0.0f, 1.0f, 1.0f }, { 0.0f, 0.0f } }, // BL
+        { { -scale, +scale, 0.0f }, { 1.0f, 0.0f, 0.0f, 1.0f }, { 0.0f, 1.0f } }, // TL
+        { { +scale, +scale, 0.0f }, { 0.0f, 1.0f, 0.0f, 1.0f }, { 1.0f, 1.0f } }, // TR
+        { { -scale, -scale, 0.0f }, { 1.0f, 0.0f, 1.0f, 1.0f }, { 0.0f, 0.0f } }, // BL
 
-        { { +scale, +scale * aspectRatio, 0.0f }, { 0.0f, 1.0f, 0.0f, 1.0f }, { 1.0f, 1.0f } }, // TR
-        { { +scale, -scale * aspectRatio, 0.0f }, { 0.0f, 0.0f, 1.0f, 1.0f }, { 1.0f, 0.0f } }, // BR
-        { { -scale, -scale * aspectRatio, 0.0f }, { 1.0f, 0.0f, 1.0f, 1.0f }, { 0.0f, 0.0f } }  // BL
+        { { +scale, +scale, 0.0f }, { 0.0f, 1.0f, 0.0f, 1.0f }, { 1.0f, 1.0f } }, // TR
+        { { +scale, -scale, 0.0f }, { 0.0f, 0.0f, 1.0f, 1.0f }, { 1.0f, 0.0f } }, // BR
+        { { -scale, -scale, 0.0f }, { 1.0f, 0.0f, 1.0f, 1.0f }, { 0.0f, 0.0f } }  // BL
     };
+    m_NumVertices = 6;
+    m_pVertexBuffer = pDevice->CreateBuffer(RHI::BufferDesc::VertexBuffer("Canvas Quad", m_NumVertices, sizeof(Vertex)), quadVertices);
 
-    const UINT vertexBufferSize = sizeof(triangleVertices);
+    m_pNormalTexture = LoadTexture("flyToYourDream.jpg");
+    m_pNullTexture = LoadTexture("NullTexture.png");
 
-    //struct ConstantBufferData
-    //{
-    //    float miscData[4] = { 1.0, 1.0, 1.0, 1.0 };
-    //} textIndex;
-
-    auto pCommandQueue = RS::DX12Core3::Get()->GetDirectCommandQueue();
-    auto pCommandList = pCommandQueue->GetCommandList();
-    m_pVertexBufferResource = pCommandList->CreateVertexBufferResource(vertexBufferSize, sizeof(Vertex), "Vertex Buffer");
-    pCommandList->UploadToBuffer(m_pVertexBufferResource, vertexBufferSize, (void*)&triangleVertices[0]);
-    //m_ConstantBufferResource = pCommandList->CopyBuffer(sizeof(textIndex), (void*)&textIndex, D3D12_RESOURCE_FLAG_NONE);
-
-    // Texture
-    {
-        std::string texturePath = std::string("flyToYourDream.jpg");
-        std::unique_ptr<RS::CorePlatform::Image> pImage = RS::CorePlatform::Get()->LoadImageData(texturePath, RS_FORMAT_R8G8B8A8_UNORM, RS::CorePlatform::ImageFlag::FLIP_Y, true);
-        m_NormalTexture = pCommandList->CreateTexture(pImage->width, pImage->height, pImage->pData, RS::DX12::GetDXGIFormat(pImage->format), "FlyToYTourDeam Texture Resource");
-    }
-
-    // Null Texture
-    {
-        std::string texturePath = std::string("NullTexture.png");
-        std::unique_ptr<RS::CorePlatform::Image> pImage = RS::CorePlatform::Get()->LoadImageData(texturePath, RS_FORMAT_R8G8B8A8_UNORM, RS::CorePlatform::ImageFlag::FLIP_Y, true);
-        m_NullTexture = pCommandList->CreateTexture(pImage->width, pImage->height, pImage->pData, RS::DX12::GetDXGIFormat(pImage->format), "Null Texture Resource");
-    }
-
-    m_RenderTarget = std::make_shared<RenderTarget>();
-    auto pRenderTexture = pCommandList->CreateTexture(
-        Display::Get()->GetWidth(),
-        Display::Get()->GetHeight(),
-        nullptr,
-        DXGI_FORMAT_R8G8B8A8_UNORM,
-        "Canvas Texture",
-        D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
-    m_RenderTarget->SetAttachment(AttachmentPoint::Color0, pRenderTexture);
-
-    uint64 fenceValue = pCommandQueue->ExecuteCommandList(pCommandList);
-
-    // Wait for load to finish.
-    pCommandQueue->WaitForFenceValue(fenceValue);
+    CreateRenderTarget(Display::Get()->GetWidth(), Display::Get()->GetHeight());
 }
 
 void RSE::Canvas::Release()
 {
-    m_RenderTarget->Reset();
-    m_NormalTexture.reset();
-    m_NullTexture.reset();
-    m_pVertexBufferResource.reset();
+    // The device keeps the GPU objects alive until the GPU is done with them.
+    m_pRenderTarget.reset();
+    m_pNormalTexture.reset();
+    m_pNullTexture.reset();
+    m_pVertexBuffer.reset();
+    m_pPipeline.reset();
+    m_pBindingLayout.reset();
+}
 
-    m_pRootSignature.reset();
-    if (m_pPipelineState)
+void RSE::Canvas::Update()
+{
+    if (!m_pPipeline || !m_pRenderTarget)
+        return;
+
+    // Follow the size of the window.
+    if (m_WantedWidth > 0 && m_WantedHeight > 0 &&
+        (m_WantedWidth != m_pRenderTarget->GetWidth() || m_WantedHeight != m_pRenderTarget->GetHeight()))
     {
-        m_pPipelineState->Release();
-        m_pPipelineState = nullptr;
+        CreateRenderTarget(m_WantedWidth, m_WantedHeight);
+        if (!m_pRenderTarget)
+            return;
     }
+
+    auto pContext = RHI::GetDevice()->BeginCommandContext("Canvas");
+    pContext->SetRenderTarget(m_pRenderTarget.get());
+    const float clearColor[4] = { 0.1f, 0.7f, 0.3f, 1.0f };
+    pContext->ClearColor(*m_pRenderTarget, clearColor);
+    pContext->SetViewportAndScissor(0, 0, m_pRenderTarget->GetWidth(), m_pRenderTarget->GetHeight());
+    pContext->SetPipeline(*m_pPipeline);
+
+    struct PixelData
+    {
+        float tint[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+        uint32 texIndex[4] = { 0, 1, 1, 1 };
+    } pixelData;
+    pContext->SetPushConstants(Param::PixelData, pixelData);
+
+    struct PixelData2
+    {
+        float tint[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+    } pixelData2;
+    if (g_Debug1)
+        pixelData2.tint[1] = 0.f;
+    pContext->SetDynamicConstantBuffer(Param::PixelData2, pixelData2);
+
+    pContext->SetShaderResource(Param::Textures, 0, *m_pNormalTexture);
+    pContext->SetShaderResource(Param::Textures, 1, *m_pNullTexture);
+    pContext->SetVertexBuffer(0, *m_pVertexBuffer);
+    pContext->Draw(m_NumVertices);
+
+    // The texture is read by ImGui later this frame.
+    pContext->Transition(*m_pRenderTarget, RHI::ResourceState::PixelShaderResource);
+    pContext->Finish();
 }
 
 void RSE::Canvas::Render()
 {
-    // TODO: Move this such that it does not get called in a lambda as it does now (EngineLoop::Tick()->Editor::Render()).
-    RenderDX12();
-
-	if (ImGui::Begin(m_Name.c_str()))
-	{
+    if (ImGui::Begin(m_Name.c_str()))
+    {
         // Allows us to fill the window.
         ImGui::BeginChild("Canvas Texture Child");
         ImVec2 windowSize = ImGui::GetContentRegionAvail();
+        m_WantedWidth = (uint32)std::max(windowSize.x, 0.f);
+        m_WantedHeight = (uint32)std::max(windowSize.y, 0.f);
 
-        auto pTexture = m_RenderTarget->GetAttachment(AttachmentPoint::Color0);
-        //ImTextureID textureID = ImGuiRenderer::Get()->GetImTextureID(pTexture);
-        //ImGui::Image(textureID, windowSize);
-        RS_ASSERT_ALWAYS("Change to the new backend");
+        if (m_pRenderTarget)
+            ImGui::Image(ImGuiRenderer::Get()->GetImTextureID(m_pRenderTarget), windowSize);
+        else
+            ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), "Canvas render target is missing, see the log.");
         ImGui::EndChild();
-
-		ImGui::End();
-	}
+    }
+    ImGui::End();
 }
 
-void RSE::Canvas::RenderDX12()
+void RSE::Canvas::CreatePipeline()
 {
-    auto pCommandQueue = RS::DX12Core3::Get()->GetDirectCommandQueue();
-    auto pCommandList = pCommandQueue->GetCommandList();
+    RHI::Device* pDevice = RHI::GetDevice();
 
-    pCommandList->SetRootSignature(m_pRootSignature);
-    pCommandList->SetPipelineState(m_pPipelineState);
-
-    D3D12_VIEWPORT viewport{};
-    viewport.MaxDepth = 0;
-    viewport.MinDepth = 1;
-    viewport.TopLeftX = viewport.TopLeftY = 0;
-    viewport.Width = RS::Display::Get()->GetWidth();
-    viewport.Height = RS::Display::Get()->GetHeight();
-    pCommandList->SetViewport(viewport);
-
-    D3D12_RECT scissorRect{};
-    scissorRect.left = scissorRect.top = 0;
-    scissorRect.right = viewport.Width;
-    scissorRect.bottom = viewport.Height;
-    pCommandList->SetScissorRect(scissorRect);
-
-    pCommandList->SetRenderTarget(m_RenderTarget);
-    const float clearColor[4] = { 0.1, 0.7, 0.3, 1.0 };
-    pCommandList->ClearTexture(m_RenderTarget->GetAttachment(RS::AttachmentPoint::Color0), clearColor);
-
-    pCommandList->SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    pCommandList->SetVertexBuffers(0, m_pVertexBufferResource);
-
-    struct RootConstData
+    const uint32 bindlessTextureSpace = 2;
+    RHI::BindingLayoutDesc layoutDesc;
+    layoutDesc.name = "Canvas Binding Layout";
+    layoutDesc.parameters.resize(3);
+    layoutDesc.parameters[Param::PixelData] = RHI::BindingParameter::PushConstants(0, 8, 0, RHI::ShaderVisibility::Pixel);
+    layoutDesc.parameters[Param::PixelData2] = RHI::BindingParameter::ConstantBuffer(1, 0, RHI::ShaderVisibility::Pixel);
+    layoutDesc.parameters[Param::Textures] = RHI::BindingParameter::Table({ RHI::DescriptorRange::SRV(0, 2, bindlessTextureSpace) }, RHI::ShaderVisibility::Pixel);
+    layoutDesc.staticSamplers.push_back({ RHI::SamplerDesc::Create(RHI::SamplerDesc::Filter::Point, RHI::SamplerDesc::AddressMode::Wrap), 0 });
+    m_pBindingLayout = pDevice->CreateBindingLayout(layoutDesc);
+    if (!m_pBindingLayout)
     {
-        const float tint[4] = { 1.0, 1.0, 1.0, 1.0 };
-        uint32 texIndex[4] = { (uint32)-1, (uint32)-1, (uint32)-1, (uint32)-1 };
-    } rootConstData;
-    rootConstData.texIndex[0] = 0;
-    rootConstData.texIndex[1] = rootConstData.texIndex[2] = rootConstData.texIndex[3] = 1;
-    pCommandList->SetGraphicsRoot32BitConstants(RootParameter::PixelData, 4 * 2, &rootConstData);
+        RS_LOG_ERROR("Canvas: failed to create the binding layout. The canvas will not render.");
+        return;
+    }
 
-    struct ConstantBufferData
-    {
-        float miscData[4] = { 1.0, 1.0, 1.0, 1.0 };
-    } textIndex;
-    pCommandList->SetGraphicsDynamicConstantBuffer(RootParameter::PixelData2, sizeof(textIndex), (void*)&textIndex);
-
-    pCommandList->BindTexture(RootParameter::Textures, 0, m_NormalTexture);
-    pCommandList->BindTexture(RootParameter::Textures, 1, m_NullTexture);
-
-    pCommandList->DrawInstanced(6, 1, 0, 0);
-
-    pCommandQueue->ExecuteCommandList(pCommandList);
-}
-
-void RSE::Canvas::CreatePipelineState()
-{
-    Shader shader;
-    Shader::Description shaderDesc{};
+    RHI::ShaderDesc shaderDesc;
     shaderDesc.path = "TmpCore3Shaders.hlsl";
-    shaderDesc.typeFlags = Shader::TypeFlag::Pixel | Shader::TypeFlag::Vertex;
-    shader.Create(shaderDesc);
-
-    // TODO: Remove this
-    { // Test reflection
-        ID3D12ShaderReflection* reflection = shader.GetReflection(Shader::TypeFlag::Pixel);
-
-        D3D12_SHADER_DESC d12ShaderDesc{};
-        DXCall(reflection->GetDesc(&d12ShaderDesc));
-
-        D3D12_SHADER_INPUT_BIND_DESC desc{};
-        DXCall(reflection->GetResourceBindingDesc(0, &desc));
-
-        D3D12_SHADER_INPUT_BIND_DESC desc2{};
-        DXCall(reflection->GetResourceBindingDesc(1, &desc2));
-    }
-
-    CreateRootSignature();
-
-    auto pDevice = DX12Core3::Get()->GetD3D12Device();
-
-    std::vector<D3D12_INPUT_ELEMENT_DESC> inputElementDescs;
-    // TODO: Move this, and don't hardcode it!
+    shaderDesc.isInternalPath = true;
+    shaderDesc.typeFlags = ShaderTypeFlag::Pixel | ShaderTypeFlag::Vertex;
+    RHI::Ref<RHI::Shader> pShader = pDevice->CreateShader(shaderDesc);
+    if (!pShader)
     {
-        D3D12_INPUT_ELEMENT_DESC inputElementDesc = {};
-        inputElementDesc.SemanticName = "POSITION";
-        inputElementDesc.SemanticIndex = 0;
-        inputElementDesc.Format = DXGI_FORMAT_R32G32B32_FLOAT;
-        inputElementDesc.InputSlot = 0;
-        inputElementDesc.AlignedByteOffset = 0;
-        inputElementDesc.InputSlotClass = D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA;
-        inputElementDesc.InstanceDataStepRate = 0;
-        inputElementDescs.push_back(inputElementDesc);
-
-        inputElementDescs.push_back({ "COLOR", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 12, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 });
-        inputElementDescs.push_back({ "UV", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 28, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 });
+        RS_LOG_ERROR("Canvas: failed to compile '{}'. The canvas will not render.", shaderDesc.path);
+        return;
     }
 
-    D3D12_INPUT_LAYOUT_DESC inputLayoutDesc = {};
-    inputLayoutDesc.NumElements = inputElementDescs.size();
-    inputLayoutDesc.pInputElementDescs = inputElementDescs.data();
-
-    auto GetShaderBytecode = [&](IDxcBlob* shaderObject)->CD3DX12_SHADER_BYTECODE {
-        if (shaderObject)
-            return CD3DX12_SHADER_BYTECODE(shaderObject->GetBufferPointer(), shaderObject->GetBufferSize());
-        return CD3DX12_SHADER_BYTECODE(nullptr, 0);
+    RHI::GraphicsPipelineDesc pipelineDesc;
+    pipelineDesc.name = "Canvas Pipeline";
+    pipelineDesc.shader = pShader;
+    pipelineDesc.bindingLayout = m_pBindingLayout;
+    pipelineDesc.blendState = RenderCore::BlendDisable;
+    pipelineDesc.depthStencilState = RenderCore::DepthStateDisabled;
+    pipelineDesc.rasterizerState = RenderCore::RasterizerTwoSided;
+    pipelineDesc.inputLayout = {
+        { "POSITION", 0, Format::RGB32_FLOAT, 0, 0, RHI::InputClassification::PerVertex, 0 },
+        { "COLOR", 0, Format::RGBA32_FLOAT, 0, 12, RHI::InputClassification::PerVertex, 0 },
+        { "UV", 0, Format::RG32_FLOAT, 0, 28, RHI::InputClassification::PerVertex, 0 },
     };
-
-    // TODO: Change the pipelinestate to use subobject like below (this saves memory by only passing subobjects that we need):
-    //struct
-    //{
-    //	struct alignas(void*)
-    //	{
-    //		D3D12_PIPELINE_STATE_SUBOBJECT_TYPE type{ D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_ROOT_SIGNATURE };
-    //		ID3D12RootSignature* rootSigBlob;
-    //	} rootSig;
-    //} streams;
-    //streams.rootSig.rootSigBlob = m_RootSignature;
-    //
-    //D3D12_PIPELINE_STATE_STREAM_DESC streamDesc{};
-    //streamDesc.pPipelineStateSubobjectStream = &streams;
-    //streamDesc.SizeInBytes = sizeof(streams);
-    //DXCall(pDevice->CreatePipelineState(&streamDesc, IID_PPV_ARGS(&m_PipelineState)));
-
-    D3D12_GRAPHICS_PIPELINE_STATE_DESC psoDesc{};
-    psoDesc.InputLayout = inputLayoutDesc;
-    psoDesc.pRootSignature = m_pRootSignature->GetRootSignature().Get();
-    psoDesc.VS = GetShaderBytecode(shader.GetShaderBlob(Shader::TypeFlag::Vertex, true));
-    psoDesc.PS = GetShaderBytecode(shader.GetShaderBlob(Shader::TypeFlag::Pixel, true));
-    psoDesc.DS = GetShaderBytecode(shader.GetShaderBlob(Shader::TypeFlag::Domain, true));
-    psoDesc.HS = GetShaderBytecode(shader.GetShaderBlob(Shader::TypeFlag::Hull, true));
-    psoDesc.GS = GetShaderBytecode(shader.GetShaderBlob(Shader::TypeFlag::Geometry, true));
-    psoDesc.RasterizerState = CD3DX12_RASTERIZER_DESC(D3D12_DEFAULT);
-    psoDesc.BlendState = CD3DX12_BLEND_DESC(D3D12_DEFAULT);
-    psoDesc.DepthStencilState.DepthEnable = FALSE;
-    psoDesc.DepthStencilState.StencilEnable = FALSE;
-    //psoDesc.DSVFormat
-    psoDesc.SampleMask = UINT_MAX;
-    psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-    psoDesc.NumRenderTargets = 1;
-    psoDesc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM; // TODO: Get this format from the render target
-    psoDesc.SampleDesc.Count = 1;
-    //psoDesc.CachedPSO
-    psoDesc.IBStripCutValue = D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED;
-    psoDesc.NodeMask = 0; // Single GPU -> Set to 0.
-    //psoDesc.StreamOutput;
-    psoDesc.Flags = D3D12_PIPELINE_STATE_FLAG_NONE;
-//#ifdef RS_CONFIG_DEBUG
-//    psoDesc.Flags = D3D12_PIPELINE_STATE_FLAG_TOOL_DEBUG;
-//#endif
-    DXCall(pDevice->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&m_pPipelineState)));
-
-    shader.Release();
+    pipelineDesc.renderTargetFormats = { Format::RGBA8_UNORM };
+    m_pPipeline = pDevice->CreateGraphicsPipeline(pipelineDesc);
+    if (!m_pPipeline)
+        RS_LOG_ERROR("Canvas: failed to create the pipeline. The canvas will not render.");
 }
 
-void RSE::Canvas::CreateRootSignature()
+void RSE::Canvas::CreateRenderTarget(uint32 width, uint32 height)
 {
-    m_pRootSignature = std::make_shared<RootSignature>(D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT);
+    m_pRenderTarget = RHI::GetDevice()->CreateTexture(RHI::TextureDesc::RenderTarget("Canvas Texture", width, height, Format::RGBA8_UNORM,
+        RHI::ClearValue::Color(0.1f, 0.7f, 0.3f, 1.0f)));
+    if (!m_pRenderTarget)
+        RS_LOG_ERROR("Canvas: failed to create the render target ({}x{}).", width, height);
+}
 
-    uint32 registerSpace = 0;
-    uint32 currentShaderRegisterCBV = 0;
-    uint32 currentShaderRegisterSRV = 0;
-    uint32 currentShaderRegisterUAV = 0;
-    uint32 currentShaderRegisterSampler = 0;
-
-    const uint32 cbvRegSpace = 1;
-    const uint32 srvRegSpace = 2;
-    const uint32 uavRegSpace = 3;
-
-    auto& rootSignature = *m_pRootSignature.get();
-    rootSignature[RootParameter::PixelData].Constants(4 * 2, currentShaderRegisterCBV++, registerSpace);
-    rootSignature[RootParameter::PixelData2].CBV(currentShaderRegisterCBV++, registerSpace);
-
-    // All bindless buffers, textures overlap using different spaces.
-    // TODO: DynamicDescriptorHeap does not like when we have empty descriptors (not set) and not bindless too.
-    rootSignature[RootParameter::Textures][0].SRV(2, 0, srvRegSpace);
-    //rootSignature[RootParameter::ConstantBufferViews][0].CBV(1, 0, cbvRegSpace);
-    //rootSignature[RootParameter::UnordedAccessViews][0].UAV(1, 0, uavRegSpace);
-
+RHI::Ref<RHI::Texture> RSE::Canvas::LoadTexture(const std::string& path)
+{
+    RHI::Device* pDevice = RHI::GetDevice();
+    std::unique_ptr<CorePlatform::Image> pImage = CorePlatform::Get()->LoadImageData(path, Format::RGBA8_UNORM, CorePlatform::ImageFlag::FLIP_Y, true);
+    if (!pImage || !pImage->pData)
     {
-        CD3DX12_STATIC_SAMPLER_DESC samplerDesc{};
-        samplerDesc.AddressU = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
-        samplerDesc.AddressV = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
-        samplerDesc.AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
-        samplerDesc.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
-        samplerDesc.Filter = D3D12_FILTER_MAXIMUM_MIN_MAG_MIP_POINT; // Point sample for min, max, mag, mip.
-        samplerDesc.BorderColor = D3D12_STATIC_BORDER_COLOR_OPAQUE_BLACK;
-        samplerDesc.MaxAnisotropy = 16;
-        samplerDesc.RegisterSpace = registerSpace;
-        samplerDesc.ShaderRegister = currentShaderRegisterSampler++;
-        samplerDesc.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
-        samplerDesc.MipLODBias = 0;
-        samplerDesc.MinLOD = 0.0f;
-        samplerDesc.MaxLOD = D3D12_FLOAT32_MAX;
-        rootSignature.AddStaticSampler(samplerDesc);
+        RS_LOG_WARNING("Canvas: could not load '{}', using a magenta texture instead.", path);
+        const uint32 magenta = 0xFFFF00FF;
+        return pDevice->CreateTexture2D(path + " (missing)", 1, 1, Format::RGBA8_UNORM, &magenta);
     }
-
-    rootSignature.Bake("Canvas_RootSignature");
+    return pDevice->CreateTexture2D(path, pImage->width, pImage->height, pImage->format, pImage->pData);
 }

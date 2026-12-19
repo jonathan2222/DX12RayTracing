@@ -1,5 +1,7 @@
 #pragma once
 
+#include <filesystem>
+
 namespace RS
 {
 	class Engine
@@ -36,6 +38,11 @@ namespace RS
 		static const std::string& GetTempFilePath()
 		{
 			return s_TempFilePath;
+		}
+
+		static inline const std::string& GetCurrentWorkingDirectory()
+		{
+			return std::filesystem::current_path().string();
 		}
 
 	private:

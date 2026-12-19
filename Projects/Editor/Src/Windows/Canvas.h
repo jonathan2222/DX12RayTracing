@@ -1,13 +1,16 @@
 #pragma once
 
-#include "DX12/NewCore/RootSignature.h"
-#include "DX12/NewCore/Resources.h"
-#include "DX12/NewCore/RenderTarget.h"
+#include "Graphics/RHI/RHI.h"
 
 #include "EditorWindow.h"
 
 namespace RSE
 {
+	/*
+		Renders a small test scene into an offscreen texture and shows it in an ImGui window.
+		The scene is rendered in Update() and the texture is shown in Render().
+		The texture follows the size of the window.
+	*/
 	class Canvas : public EditorWindow
 	{
 	public:
@@ -15,33 +18,34 @@ namespace RSE
 
 		virtual void Init() override;
 		virtual void Release() override;
+
+	protected:
+		virtual void Update() override;
 		virtual void Render() override;
 
 	private:
-		void RenderDX12();
-
-		void CreatePipelineState();
-		void CreateRootSignature();
+		void CreatePipeline();
+		void CreateRenderTarget(uint32 width, uint32 height);
+		RS::RHI::Ref<RS::RHI::Texture> LoadTexture(const std::string& path);
 
 	private:
-		std::shared_ptr<RS::RootSignature> m_pRootSignature;
-		ID3D12PipelineState* m_pPipelineState = nullptr;
-		std::shared_ptr<RS::VertexBuffer> m_pVertexBufferResource;
-		Microsoft::WRL::ComPtr<ID3D12Resource> m_ConstantBufferResource;
-		std::shared_ptr<RS::Texture> m_NullTexture;
-		std::shared_ptr<RS::Texture> m_NormalTexture;
+		RS::RHI::Ref<RS::RHI::BindingLayout>	m_pBindingLayout;
+		RS::RHI::Ref<RS::RHI::GraphicsPipeline>	m_pPipeline;
+		RS::RHI::Ref<RS::RHI::Buffer>			m_pVertexBuffer;
+		RS::RHI::Ref<RS::RHI::Texture>			m_pNullTexture;
+		RS::RHI::Ref<RS::RHI::Texture>			m_pNormalTexture;
+		RS::RHI::Ref<RS::RHI::Texture>			m_pRenderTarget;
+		uint32									m_NumVertices = 0;
 
-		std::shared_ptr<RS::RenderTarget> m_RenderTarget;
+		// Size of the ImGui window content, the render target is resized to it in Update().
+		uint32									m_WantedWidth = 0;
+		uint32									m_WantedHeight = 0;
 
-		struct RootParameter
+		struct Param
 		{
-			static const uint32 PixelData = 0;
-			static const uint32 PixelData2 = 1;
-
-			// TODO: Same Table
-			static const uint32 Textures = 2;
-			static const uint32 ConstantBufferViews = 3;
-			static const uint32 UnordedAccessViews = 4;
+			static const uint32 PixelData = 0;	// Push constants b0
+			static const uint32 PixelData2 = 1; // Constant buffer b1
+			static const uint32 Textures = 2;	// SRV table t0-t1, space2
 		};
 	};
 }

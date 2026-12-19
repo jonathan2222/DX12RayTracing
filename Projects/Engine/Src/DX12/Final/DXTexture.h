@@ -24,8 +24,8 @@ namespace RS::DX12
 
     public:
 
-        DXTexture() { m_hCpuDescriptorHandle.ptr = D3D12_GPU_VIRTUAL_ADDRESS_UNKNOWN; }
-        DXTexture(D3D12_CPU_DESCRIPTOR_HANDLE Handle) : m_hCpuDescriptorHandle(Handle) {}
+        DXTexture() /*: DXGPUResource()*/ { m_hCpuDescriptorHandle.ptr = D3D12_GPU_VIRTUAL_ADDRESS_UNKNOWN; }
+        DXTexture(D3D12_CPU_DESCRIPTOR_HANDLE Handle) : /*DXGPUResource(), */ m_hCpuDescriptorHandle(Handle) {}
         ~DXTexture() { Destroy(); }
 
         // Create a 1-level textures

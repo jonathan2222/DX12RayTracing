@@ -3,18 +3,8 @@
 #include <RSEngine.h>
 #include "Game1App.h"
 
-#include "Utils/EnumDefines.h"
-
-#include "DX12/Final/DXCore.h"
 #include "Core/Console.h"
-#include "DX12/Final/DXDisplay.h"
-
-#include "DX12/Final/DXTexture.h"
-#include "Core/CorePlatform.h"
-#include "DX12/Final/DXShader.h"
-#include "Graphics/RenderCore.h"
-#include "DX12/Final/DXCommandContext.h"
-
+#include "Graphics/TextRenderer.h"
 #include "Render/ImGuiRenderer.h"
 
 int main(int argc, char* argv[])
@@ -38,154 +28,31 @@ int main(int argc, char* argv[])
     RS::Display::Get()->Init(displayDesc);
     RS::Input::Get()->Init();
 
-    RS::DX12::DXShader::TypeFlag flag = 1;
-    flag = flag << 1;
-
-    RS::RenderDoc renderDoc;
-    renderDoc.Init();
-
-    RS::DX12::DXCore::Init();
-    std::shared_ptr<RS::Display> pDisplay = RS::Display::Get();
-
-    RS::DX12::DXColorBuffer buffer(RS::Color::ToColor32(1.f, 0.f, 0.f, 1.f));
-    buffer.Create(L"Main Color Buffer", pDisplay->GetWidth(), pDisplay->GetHeight(), 1, DXGI_FORMAT_R8G8B8A8_UNORM);
+    // Creates the graphics device (and loads RenderDoc when launched with -injectRenderDoc).
+    auto pEngineLoop = RS::EngineLoop::Get();
+    pEngineLoop->Init();
 
     RS::ImGuiRenderer::Get()->Init();
+    RS::TextRenderer::Get()->Init();
 
-    auto pImage = RS::CorePlatform::LoadImageData("flyToYourDream.jpg", RS::Format::RS_FORMAT_R8G8B8A8_UNORM, RS::CorePlatform::ImageFlag::FLIP_Y, true);
-    RS::DX12::DXTexture texture;
-    texture.Create2D(pImage->width * 4, pImage->width, pImage->height, DXGI_FORMAT_R8G8B8A8_UNORM, pImage->pData);
-
-    RS::DX12::DXGraphicsPSO graphicsPSO;
     {
-        using namespace RS::DX12;
-        DXShader::Description shaderDesc{};
-        shaderDesc.isInternalPath = true;
-        shaderDesc.path = "Core/TestShaderPS.hlsl";
-        shaderDesc.typeFlags = DXShader::TypeFlag::Auto;
-        shaderDesc.defines = { };
-        DXShader shader;
-        shader.Create(shaderDesc);
-
-        graphicsPSO.SetRootSignature(RS::RenderCore::GetCommonRootSignature());
-        graphicsPSO.SetRasterizerState(RS::RenderCore::RasterizerTwoSided);
-        graphicsPSO.SetBlendState(RS::RenderCore::BlendDisable);
-        graphicsPSO.SetDepthStencilState(RS::RenderCore::DepthStateDisabled);
-        graphicsPSO.SetSampleMask(0xFFFFFFFF);
-        graphicsPSO.SetInputLayout(0, nullptr);
-        graphicsPSO.SetPrimitiveTopologyType(D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE);
-        graphicsPSO.SetShader(shader);
-        graphicsPSO.SetRenderTargetFormat(DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_UNKNOWN);
-        graphicsPSO.Finalize(false);
-        shader.Release();
+        Game1App app; // Must be destroyed before the engine loop is released.
+        pEngineLoop->additionalFixedTickFunction = [&]() { app.FixedTick(); };
+        pEngineLoop->additionalTickFunction = [&](const RS::FrameStats& frameStats) { app.Tick(frameStats); };
+        RS::Display::Get()->AddOnSizeChangeCallback("EngineLoop SizeChangeCallback", pEngineLoop.get());
+        RS::Display::Get()->AddOnSizeChangeCallback("Game1 SizeChangeCallback", &app);
+        pEngineLoop->Run();
+        RS::Display::Get()->RemoveOnSizeChangeCallback("Game1 SizeChangeCallback");
+        RS::Display::Get()->RemoveOnSizeChangeCallback("EngineLoop SizeChangeCallback");
+        pEngineLoop->additionalFixedTickFunction = nullptr;
+        pEngineLoop->additionalTickFunction = nullptr;
     }
 
-    RS::Console::Get()->Init();
-    RS::Input::Get()->AlwaysListenToKey(RS::Key::MICRO); // For console.
-    RS::FrameStats frameStats;
-    RS::FrameTimer frameTimer;
-    frameTimer.Init(&frameStats, 0.25f);
-    while (!pDisplay->ShouldClose())
-    {
-        frameTimer.Begin();
-
-        renderDoc.StartFrameCapture();
-
-        pDisplay->PollEvents();
-        RS::Input::Get()->PreUpdate();
-
-        // Quit by pressing ESCAPE
-        {
-            if (RS::Input::Get()->IsKeyPressed(RS::Key::ESCAPE))
-                pDisplay->Close();
-        }
-
-        // Toggle fullscreen by pressing F11
-        {
-            if (RS::Input::Get()->IsKeyClicked(RS::Key::F11))
-                pDisplay->ToggleFullscreen();
-        }
-
-        // Toggle console by pressing §
-        {
-            if (RS::Input::Get()->IsKeyClicked(RS::Key::MICRO))
-            {
-                RS::Console* pConsole = RS::Console::Get();
-                if (pConsole->IsEnabled())
-                    pConsole->Disable();
-                else
-                    pConsole->Enable();
-            }
-        }
-
-        //frameTimer.FixedTick([&]()
-        //    {
-        //        FixedTick();
-        //        // TODO: Remove this when in Relase build!
-        //        m_DebugWindowsManager.FixedTick();
-        //    });
-
-        RS::DX12::DXGraphicsContext& context = RS::DX12::DXGraphicsContext::Begin(L"Color");
-
-        context.BeginEvent("Texture buffer");
-
-        context.SetRootSignature(RS::RenderCore::GetCommonRootSignature());
-        context.SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-
-        context.SetPipelineState(graphicsPSO);
-        context.SetConstant(0, 0, RS::DX12::DXDWParam(1.0f));
-        context.TransitionResource(texture, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-        context.SetDynamicDescriptor(1, 0, texture.GetSRV());
-        context.TransitionResource(buffer, D3D12_RESOURCE_STATE_RENDER_TARGET);
-        context.SetRenderTarget(buffer.GetRTV());
-        context.SetViewportAndScissor(0, 0, buffer.GetWidth(), buffer.GetHeight());
-        context.Draw(3);
-
-        context.EndEvent();
-
-        if (RS::Console::Get()->IsEnabled() || ImGui::HasToastNotifications())
-        {
-            RS::ImGuiRenderer::Get()->Draw([&]() {
-                RS::Console::Get()->Render();
-
-                // Render toasts on top of everything, at the end of your code!
-                // You should push style vars here
-                ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 5.f); // Round borders
-                ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(43.f / 255.f, 43.f / 255.f, 43.f / 255.f, 100.f / 255.f)); // Background color
-                ImGui::RenderNotifications(); // <-- Here we render all notifications
-                ImGui::PopStyleVar(1); // Don't forget to Pop()
-                ImGui::PopStyleColor(1);
-            });
-        }
-        RS::ImGuiRenderer::Get()->Render(buffer, &context);
-
-        RS::DX12::DXCore::GetDXDisplay()->Present(&buffer, &context);
-
-        RS::Input::Get()->PostUpdate(frameStats.frame.currentDT);
-
-        renderDoc.EndFrameCapture();
-
-        frameTimer.End();
-    }
-
+    RS::TextRenderer::Get()->Destory();
     RS::ImGuiRenderer::Get()->Release();
-    buffer.Destroy();
-    RS::Console::Get()->Release();
+    pEngineLoop->Release();
 
-    texture.Destroy();
-    RS::DX12::DXCore::Destroy();
-
-    //auto pEngineLoop = RS::EngineLoop::Get();
-    //pEngineLoop->Init();
-    //{
-    //    Game1App app; // Need to be here such that it calls descructor before we release the engine loop.
-    //    pEngineLoop->additionalFixedTickFunction = [&]() { app.FixedTick(); };
-    //    pEngineLoop->additionalTickFunction = [&](const RS::FrameStats& frameStats) { app.Tick(frameStats); };
-    //    RS::Display::Get()->AddOnSizeChangeCallback("EngineLoop SizeChangeCallback", dynamic_cast<RS::IDisplaySizeChange*>(pEngineLoop.get()));
-    //    pEngineLoop->Run();
-    //}
-    //pEngineLoop->Release();
-
+    // Save display settings
     displayDesc = RS::Display::Get()->GetDescription();
     RS::Config::Map["Display/InitialState/Title"] = displayDesc.Title;
     RS::Config::Map["Display/InitialState/DefaultWidth"] = displayDesc.Width;
@@ -197,5 +64,6 @@ int main(int argc, char* argv[])
     RS::Display::Get()->Release();
     RS::Config::Get()->Destroy();
     RS::LaunchArguments::Release();
+
     return 0;
 }

@@ -70,8 +70,9 @@ std::unique_ptr<RS::CorePlatform::Image> RS::CorePlatform::LoadImageData(const s
 	pImage->pData = stbi_load(texturePath.c_str(), &width, &height, &channelCount, requestedChannelCount);
 	if (pImage->pData == nullptr)
 	{
-		LOG_ERROR("Could not load texture!Reason: {}", stbi_failure_reason());
-		RS_NOTIFY_ERROR("Could not load texture!Reason: {}", stbi_failure_reason());
+		const std::string currentWorkingDirectory = RS::Engine::GetCurrentWorkingDirectory();
+		LOG_ERROR("Could not load texture {} from current working directory {}! Reason: {}", texturePath, currentWorkingDirectory, stbi_failure_reason());
+		RS_NOTIFY_ERROR("Could not load texture {} from current working directory {}! Reason: {}", texturePath, currentWorkingDirectory, stbi_failure_reason());
 		return nullptr;
 	}
 
@@ -100,7 +101,7 @@ RS::CorePlatform::Image::~Image()
 	pData = nullptr;
 	width = 0;
 	height = 0;
-	format = RS_FORMAT_UNKNOWN;
+	format = Format::UNKNOWN;
 }
 
 RS::CorePlatform::BinaryFile RS::CorePlatform::LoadBinaryFile(const std::string& path, uint32 offset)

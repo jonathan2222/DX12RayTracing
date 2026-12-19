@@ -4,57 +4,162 @@
 #include "DXCommandContext.h"
 #include "DXRootSignature.h"
 #include "DXDescriptorHeap.h"
-
+#include "DXDynamicDescriptorHeap.h"
+#include "DXLinearAllocator.h"
 #include "DX12/Final/DXDisplay.h"
-#include "Graphics/RenderCore.h"
-#include "Core/Display.h"
+#include "DX12/Final/DXRenderCore.h"
 
-void RS::DX12::DXCore::Init()
+namespace
 {
-	m_spContextManager = new DXContextManager();
+    // Many MiniEngine based systems keep static state (descriptor allocators, sampler and PSO caches) that
+    // point into the device. They cannot be safely reset, so the core can only be initialized once per process.
+    bool s_HasBeenDestroyed = false;
+}
 
-	const D3D_FEATURE_LEVEL d3dMinFeatureLevel = D3D_FEATURE_LEVEL_11_0;
-	const DX12::DXDevice::DXGIFlags dxgiFlags = DX12::DXDevice::DXGIFlag::REQUIRE_TEARING_SUPPORT;
-	m_sDevice.Init(d3dMinFeatureLevel, dxgiFlags);
+bool RS::DX12::DXCore::Init(const InitDesc& desc)
+{
+    if (IsInitialized())
+    {
+        RS_LOG_ERROR("[DX12] DXCore::Init called twice!");
+        return false;
+    }
+    if (s_HasBeenDestroyed)
+    {
+        RS_LOG_CRITICAL("[DX12] DXCore cannot be initialized again after it was destroyed in the same process.");
+        return false;
+    }
 
-	m_sCommandListManager.Create(GetDevice());
-	RenderCore::InitCommonStates();
+    RS_LOG_INFO("[DX12] Initializing DirectX 12 core ({}).", desc.hWnd ? "with window" : "headless");
 
-	if (!m_pDisplay)
-		m_pDisplay = new DXDisplay();
+    m_spContextManager = new DXContextManager();
 
-	std::shared_ptr<RS::Display> pDisplay = RS::Display::Get();
-	m_pDisplay->Init(pDisplay->GetHWND(), pDisplay->GetWidth(), pDisplay->GetHeight());
-	pDisplay->AddOnSizeChangeCallback("Display SizeChangeCallback", dynamic_cast<RS::IDisplaySizeChange*>(m_pDisplay));
+    DXDevice::Options options;
+    options.minFeatureLevel = D3D_FEATURE_LEVEL_11_0;
+    options.dxgiFlags = DXDevice::DXGIFlag::ALLOW_TEARING;
+    options.enableDebugLayer = desc.enableDebugLayer;
+    options.enableGPUValidation = desc.enableGPUValidation;
+    options.breakOnError = desc.breakOnError;
+    if (!m_sDevice.Init(options))
+    {
+        RS_LOG_CRITICAL("[DX12] Failed to create the D3D12 device!");
+        return false;
+    }
+
+    m_sCommandListManager.Create(GetDevice());
+
+    DXRenderCore::Init();
+
+    if (desc.hWnd)
+    {
+        m_spDisplay = new DXDisplay();
+        if (!m_spDisplay->Init(desc.hWnd, desc.width, desc.height, desc.swapChainFormat))
+        {
+            RS_LOG_CRITICAL("[DX12] Failed to create the swap chain!");
+            return false;
+        }
+        m_spDisplay->SetVSync(desc.vsync);
+    }
+
+    m_sDevice.FlushDebugMessages();
+    RS_LOG_INFO("[DX12] DirectX 12 core initialized.");
+    return true;
 }
 
 void RS::DX12::DXCore::FreeResource(Microsoft::WRL::ComPtr<ID3D12Resource> pResource)
 {
-	RS_ASSERT(m_spContextManager != nullptr, "Cannot free resource. The core is already destroyed!");
-	m_pDisplay->FreeResource(pResource);
+    if (!pResource)
+        return;
+    FreeObject(Microsoft::WRL::ComPtr<ID3D12Pageable>(pResource));
+}
+
+void RS::DX12::DXCore::FreeObject(Microsoft::WRL::ComPtr<ID3D12Pageable> pObject)
+{
+    if (!pObject)
+        return;
+
+    if (!IsInitialized())
+    {
+        // The core is gone, so the GPU cannot use it anymore. Release it right away.
+        return;
+    }
+
+    PendingRelease release;
+    release.pObject = pObject;
+    // The graphics queue gets new work every frame, so wait for the next signal to also cover work being recorded now.
+    // The other queues only need to finish what is already submitted.
+    release.graphicsFence = m_sCommandListManager.GetGraphicsQueue().GetNextFenceValue();
+    release.computeFence = m_sCommandListManager.GetComputeQueue().GetNextFenceValue() - 1;
+    release.copyFence = m_sCommandListManager.GetCopyQueue().GetNextFenceValue() - 1;
+
+    std::lock_guard<std::mutex> lock(m_sPendingReleasesMutex);
+    m_sPendingReleases.push_back(std::move(release));
+}
+
+void RS::DX12::DXCore::ProcessDeferredReleases()
+{
+    if (!IsInitialized())
+        return;
+
+    std::lock_guard<std::mutex> lock(m_sPendingReleasesMutex);
+    auto it = std::remove_if(m_sPendingReleases.begin(), m_sPendingReleases.end(), [](const PendingRelease& release)
+        {
+            return m_sCommandListManager.GetGraphicsQueue().IsFenceComplete(release.graphicsFence)
+                && m_sCommandListManager.GetComputeQueue().IsFenceComplete(release.computeFence)
+                && m_sCommandListManager.GetCopyQueue().IsFenceComplete(release.copyFence);
+        });
+    m_sPendingReleases.erase(it, m_sPendingReleases.end());
+}
+
+void RS::DX12::DXCore::IdleGPU()
+{
+    if (!IsInitialized() || !m_sCommandListManager.GetGraphicsQueue().IsReady())
+        return;
+    m_sCommandListManager.IdleGPU();
+    {
+        std::lock_guard<std::mutex> lock(m_sPendingReleasesMutex);
+        m_sPendingReleases.clear();
+    }
+    m_sDevice.FlushDebugMessages();
 }
 
 void RS::DX12::DXCore::Destroy()
 {
-	if (m_spContextManager == nullptr)
-	{
-		RS_ASSERT("Trying to destory an already destroyed core!");
-		return;
-	}
+    if (m_spContextManager == nullptr)
+    {
+        RS_LOG_WARNING("[DX12] Trying to destroy an already destroyed core!");
+        return;
+    }
 
-	m_sCommandListManager.IdleGPU();
+    RS_LOG_INFO("[DX12] Destroying DirectX 12 core.");
 
-	DXCommandContext::DestroyAllContexts();
-	m_sCommandListManager.Shutdown();
-	DXRootSignature::DestroyAll();
-	DXDescriptorAllocator::DestroyAll();
+    if (m_sDevice.GetD3D12Device() && m_sCommandListManager.GetGraphicsQueue().IsReady())
+    {
+        m_sCommandListManager.IdleGPU();
 
-	m_pDisplay->Remove();
-	delete m_pDisplay;
-	m_pDisplay = nullptr;
+        if (m_spDisplay)
+        {
+            m_spDisplay->Remove();
+            delete m_spDisplay;
+            m_spDisplay = nullptr;
+        }
 
-	m_sDevice.Release();
+        DXRenderCore::Destroy();
+        DXCommandContext::DestroyAllContexts();
+        m_sCommandListManager.Shutdown();
+        DXPSO::DestroyAll();
+        DXRootSignature::DestroyAll();
+        DXDynamicDescriptorHeap::DestroyAll();
+        DXLinearAllocator::DestroyAll();
+        DXDescriptorAllocator::DestroyAll();
+        {
+            std::lock_guard<std::mutex> lock(m_sPendingReleasesMutex);
+            m_sPendingReleases.clear();
+        }
+    }
 
-	delete m_spContextManager;
-	m_spContextManager = nullptr;
+    m_sDevice.Release();
+
+    delete m_spContextManager;
+    m_spContextManager = nullptr;
+    s_HasBeenDestroyed = true;
 }

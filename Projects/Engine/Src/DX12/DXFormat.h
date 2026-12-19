@@ -1,9 +1,10 @@
 #pragma once
 
-#include "Graphics/Format.h"
+#include "Core/Format.h"
 #include "dxgiformat.h"
 
-namespace RS
+namespace RS::DX12
 {
-	static Format ToDXFormat(DXGI_FORMAT format);
+	Format ToFormat(DXGI_FORMAT format);
+	DXGI_FORMAT ToDXFormat(Format format);
 }

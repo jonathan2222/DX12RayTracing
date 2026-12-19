@@ -12,7 +12,7 @@ namespace RS::DX12::_ShaderInternal
 {
 	struct ShaderTypeInfo
 	{
-		DXShader::TypeFlags type;
+		ShaderTypeFlags type;
 		const char* name;
 		const char* defaultEntryPoint;
 		const char* typeStr; // e.g vs gs ps etc.
@@ -61,18 +61,13 @@ RS::DX12::DXShader::~DXShader()
 	}
 }
 
-std::string RS::DX12::DXShader::GetDiskPathFromVirtualPath(const std::string& virtualPath, bool isInternal)
-{
-	return Engine::GetDataFilePath(isInternal) + RS_SHADER_PATH + virtualPath;
-}
-
-bool RS::DX12::DXShader::Create(const Description& description)
+bool RS::DX12::DXShader::Create(const RHI::ShaderDesc& description)
 {
 	if (!ValidateShaderTypes(description.typeFlags))
 		return false;
 
 	std::string shaderVirtualPath = description.path;
-	std::string shaderPath = GetDiskPathFromVirtualPath(shaderVirtualPath, description.isInternalPath);
+	std::string shaderPath = RS::RHI::Shader::GetDiskPath(shaderVirtualPath, description.isInternalPath);
 
 	if (LaunchArguments::Contains(LaunchParams::logShaderDebug))
 		LOG_INFO("Compiling shader with types: {}, Path: {}", TypesToString(description.typeFlags), shaderPath);
@@ -84,9 +79,9 @@ bool RS::DX12::DXShader::Create(const Description& description)
 	// In this case 'coolShaderPass' migh be a folder, or it might be the name of the shader files, all of which uses the same name.
 	// It might also be that the shader only has one file, but has different entry points within it for the different shader types.
 
-	TypeFlags remainingTypesToCompile = description.typeFlags;
-	TypeFlags totalTypesSeen = TypeFlag::NONE;
-	TypeFlags types = TypeFlag::NONE;
+	ShaderTypeFlags remainingTypesToCompile = description.typeFlags;
+	ShaderTypeFlags totalTypesSeen = ShaderTypeFlag::NONE;
+	ShaderTypeFlags types = ShaderTypeFlag::NONE;
 
 	std::vector<PartData> shaderParts;
 
@@ -119,7 +114,8 @@ bool RS::DX12::DXShader::Create(const Description& description)
 		}
 		else
 		{
-			LOG_ERROR("Could not find shader file! Path: {}", shaderPath.c_str());
+			const auto currentWorkingDirPath = std::filesystem::current_path().string();
+			LOG_ERROR("Could not find shader file! Path: {} from current working directory {}", shaderPath.c_str(), currentWorkingDirPath.c_str());
 			return false;
 		}
 	}
@@ -168,7 +164,7 @@ void RS::DX12::DXShader::Release()
 		DX12_RELEASE(part.pPDBPathFromCompiler);
 		DX12_RELEASE(part.pReflection);
 		DX12_RELEASE(part.pShaderObject);
-		part.type = TypeFlag::NONE;
+		part.type = ShaderTypeFlag::NONE;
 	}
 	m_ShaderPath = "";
 }
@@ -182,7 +178,7 @@ void RS::DX12::DXShader::Invalidate()
 		part.pPDBPathFromCompiler = nullptr;;
 		part.pReflection = nullptr;
 		part.pShaderObject = nullptr;
-		part.type = TypeFlag::NONE;
+		part.type = ShaderTypeFlag::NONE;
 	}
 	m_ShaderPath = "";
 }
@@ -191,7 +187,7 @@ bool RS::DX12::DXShader::Combine(DXShader& other)
 {
 	std::lock_guard<std::mutex> lock(m_Mutex);
 
-	TypeFlags overlappingTypes = m_Types & other.m_Types;
+	ShaderTypeFlags overlappingTypes = m_Types & other.m_Types;
 	if (overlappingTypes)
 	{
 		LOG_ERROR("Failed to combine shaders! Types overlap!");
@@ -211,7 +207,7 @@ bool RS::DX12::DXShader::Combine(DXShader& other)
 	return true;
 }
 
-D3D12_SHADER_BYTECODE RS::DX12::DXShader::GetShaderByteCode(TypeFlags type, bool supressWarnings)
+D3D12_SHADER_BYTECODE RS::DX12::DXShader::GetShaderByteCode(ShaderTypeFlag type, bool supressWarnings)
 {
 	IDxcBlob* pShaderObject = GetShaderBlob(type, supressWarnings);
 	if (pShaderObject)
@@ -219,7 +215,7 @@ D3D12_SHADER_BYTECODE RS::DX12::DXShader::GetShaderByteCode(TypeFlags type, bool
 	return CD3DX12_SHADER_BYTECODE(nullptr, 0);
 }
 
-IDxcBlob* RS::DX12::DXShader::GetShaderBlob(TypeFlags type, bool supressWarnings)
+IDxcBlob* RS::DX12::DXShader::GetShaderBlob(ShaderTypeFlag type, bool supressWarnings)
 {
 	std::lock_guard<std::mutex> lock(m_Mutex);
 	if (!Utils::IsPowerOfTwo(type))
@@ -239,7 +235,7 @@ IDxcBlob* RS::DX12::DXShader::GetShaderBlob(TypeFlags type, bool supressWarnings
 	return nullptr;
 }
 
-ID3D12ShaderReflection* RS::DX12::DXShader::GetReflection(TypeFlags type, bool supressWarnings)
+ID3D12ShaderReflection* RS::DX12::DXShader::GetReflection(ShaderTypeFlag type, bool supressWarnings)
 {
 	std::lock_guard<std::mutex> lock(m_Mutex);
 	if (!Utils::IsPowerOfTwo(type))
@@ -259,8 +255,8 @@ ID3D12ShaderReflection* RS::DX12::DXShader::GetReflection(TypeFlags type, bool s
 	return nullptr;
 }
 
-bool RS::DX12::DXShader::CreateShaderPartsFromFile(const std::filesystem::path& filePath, TypeFlags& remainingTypesToCompile,
-	TypeFlags& finalTypes, TypeFlags& totalTypesSeen, bool isTheOnlyFile,
+bool RS::DX12::DXShader::CreateShaderPartsFromFile(const std::filesystem::path& filePath, ShaderTypeFlags& remainingTypesToCompile,
+	ShaderTypeFlags& finalTypes, ShaderTypeFlags& totalTypesSeen, bool isTheOnlyFile,
 	const EntryPointsStringArray& entryPointStrings, const std::string& shaderPath, std::vector<PartData>& shaderPartsOut,
 	const std::vector<std::string>& defines)
 {
@@ -273,7 +269,7 @@ bool RS::DX12::DXShader::CreateShaderPartsFromFile(const std::filesystem::path& 
 
 	File file = ReadFile(filePath.string(), defines);
 
-	TypeFlags typesInFile = GetShaderTypesFromFile(file, entryPointStrings);
+	ShaderTypeFlags typesInFile = GetShaderTypesFromFile(file, entryPointStrings);
 
 	totalTypesSeen |= typesInFile;
 
@@ -286,8 +282,8 @@ bool RS::DX12::DXShader::CreateShaderPartsFromFile(const std::filesystem::path& 
 	}
 
 	// Fetch types to compile.
-	TypeFlags currentTypes = remainingTypesToCompile;
-	if (currentTypes == TypeFlag::Auto)
+	ShaderTypeFlags currentTypes = remainingTypesToCompile;
+	if (currentTypes == ShaderTypeFlag::Auto)
 	{
 		currentTypes = typesInFile;
 
@@ -302,9 +298,9 @@ bool RS::DX12::DXShader::CreateShaderPartsFromFile(const std::filesystem::path& 
 	// Compile shaders.
 	// TODO: Use a TriBool instead.
 	uint8 result = 3; // 2: true
-	for (uint32 typeIndex = 0; typeIndex < TypeFlag::COUNT; typeIndex++)
+	for (uint32 typeIndex = 0; typeIndex < ShaderTypeFlag::COUNT; typeIndex++)
 	{
-		TypeFlags typeToCheck = 1 << typeIndex;
+		ShaderTypeFlags typeToCheck = 1 << typeIndex;
 		if ((typeToCheck & currentTypes) & typesInFile)
 		{
 			std::optional<PartData> partData = CompileShaderPart(file, typeToCheck, entryPointStrings, shaderPath);
@@ -314,7 +310,7 @@ bool RS::DX12::DXShader::CreateShaderPartsFromFile(const std::filesystem::path& 
 			result &= partData.has_value() ? 1 : 0;
 			if (result)
 			{
-				if (remainingTypesToCompile != TypeFlag::Auto)
+				if (remainingTypesToCompile != ShaderTypeFlag::Auto)
 					remainingTypesToCompile = remainingTypesToCompile & ~typeToCheck;
 				finalTypes |= typeToCheck;
 			}
@@ -329,9 +325,9 @@ bool RS::DX12::DXShader::CreateShaderPartsFromFile(const std::filesystem::path& 
 	return result != 0;
 }
 
-RS::DX12::DXShader::TypeFlags RS::DX12::DXShader::GetShaderTypesFromFile(const File& file, const EntryPointsStringArray& entryPointStrings)
+RS::ShaderTypeFlags RS::DX12::DXShader::GetShaderTypesFromFile(const File& file, const EntryPointsStringArray& entryPointStrings)
 {
-	TypeFlags types = TypeFlag::NONE;
+	ShaderTypeFlags types = ShaderTypeFlag::NONE;
 	if (!file.pData || file.size == 0)
 		return types;
 
@@ -340,7 +336,7 @@ RS::DX12::DXShader::TypeFlags RS::DX12::DXShader::GetShaderTypesFromFile(const F
 
 	// TODO: Make this code pretty. By using tokens and loop through them to check if they match. Then we can extend it to preprocess the shaders with more functionality.
 
-	constexpr uint32 typeCount = TypeFlag::COUNT - 1;
+	constexpr uint32 typeCount = ShaderTypeFlag::COUNT - 1;
 	std::array<std::string, typeCount> entryPointStringsToSearch;
 	for (uint32 i = 0; i < typeCount; i++)
 		entryPointStringsToSearch[i] = entryPointStrings[i].empty() ? "" : entryPointStrings[i] + '(';
@@ -365,7 +361,7 @@ RS::DX12::DXShader::TypeFlags RS::DX12::DXShader::GetShaderTypesFromFile(const F
 				if (cIndex == len) // Match!!
 				{
 					uint32 typeFlag = 1 << typeIndex;
-					if ((TypeFlag::MASK & typeFlag) && !(typeFlag & TypeFlag::Auto))
+					if ((ShaderTypeFlag::MASK & typeFlag) && !(typeFlag & ShaderTypeFlag::Auto))
 					{
 						types |= typeFlag;
 						if (LaunchArguments::Contains(LaunchParams::logShaderDebug))
@@ -389,9 +385,9 @@ RS::DX12::DXShader::TypeFlags RS::DX12::DXShader::GetShaderTypesFromFile(const F
 	return types;
 }
 
-bool RS::DX12::DXShader::ValidateSingleFileTypes(TypeFlags types, TypeFlags typesInFile, const std::string& shaderPath)
+bool RS::DX12::DXShader::ValidateSingleFileTypes(ShaderTypeFlags types, ShaderTypeFlags typesInFile, const std::string& shaderPath)
 {
-	TypeFlags combine = types & typesInFile;
+	ShaderTypeFlags combine = types & typesInFile;
 	if (combine == 0)
 	{
 		std::string typeToFind = TypesToString(types);
@@ -415,19 +411,19 @@ bool RS::DX12::DXShader::ValidateSingleFileTypes(TypeFlags types, TypeFlags type
 	return true;
 }
 
-bool RS::DX12::DXShader::ValidateShaderTypes(TypeFlags types)
+bool RS::DX12::DXShader::ValidateShaderTypes(ShaderTypeFlags types)
 {
-	if (types == TypeFlag::NONE)
+	if (types == ShaderTypeFlag::NONE)
 	{
 		LOG_ERROR("Invalid shader types. Zero shader types were used!");
 		return false;
 	}
-	else if (types == TypeFlag::Auto)
+	else if (types == ShaderTypeFlag::Auto)
 	{
 		return true;
 	}
 
-	if ((types & TypeFlag::Compute) && (types & ~TypeFlag::Compute))
+	if ((types & ShaderTypeFlag::Compute) && (types & ~ShaderTypeFlag::Compute))
 	{
 		LOG_ERROR("Cannot have a compute shader together with other types!");
 		return false;
@@ -436,15 +432,15 @@ bool RS::DX12::DXShader::ValidateShaderTypes(TypeFlags types)
 	return true;
 }
 
-bool RS::DX12::DXShader::ValidateShaderTypesMatches(TypeFlags remainingTypesToCompile, TypeFlags finalTypes, TypeFlags totalTypesSeen, const std::string& shaderPath)
+bool RS::DX12::DXShader::ValidateShaderTypesMatches(ShaderTypeFlags remainingTypesToCompile, ShaderTypeFlags finalTypes, ShaderTypeFlags totalTypesSeen, const std::string& shaderPath)
 {
-	if ((totalTypesSeen & (~finalTypes)) != TypeFlag::NONE)
+	if ((totalTypesSeen & (~finalTypes)) != ShaderTypeFlag::NONE)
 	{
 		std::string unusedTypes = TypesToString(totalTypesSeen & (~finalTypes));
 		LOG_WARNING("There are one or more shader types that are unused in the files! Unused types: {}, Path {}", unusedTypes, shaderPath);
 	}
 
-	if (remainingTypesToCompile != TypeFlag::Auto && remainingTypesToCompile != TypeFlag::NONE)
+	if (remainingTypesToCompile != ShaderTypeFlag::Auto && remainingTypesToCompile != ShaderTypeFlag::NONE)
 	{
 		std::string remainingTypesToCompileStr = TypesToString(remainingTypesToCompile);
 		LOG_ERROR("Could not find all types. Remaining types are left! Remaining types: {}, Path: {}", remainingTypesToCompileStr, shaderPath);
@@ -468,12 +464,12 @@ bool RS::DX12::DXShader::CheckValidExtension(const std::filesystem::path& path)
 	return false;
 }
 
-bool RS::DX12::DXShader::CheckIfOnlyOneTypeIsSet(TypeFlags type)
+bool RS::DX12::DXShader::CheckIfOnlyOneTypeIsSet(ShaderTypeFlags type)
 {
 	return Utils::IsPowerOfTwo(type);
 }
 
-std::optional<RS::DX12::DXShader::PartData> RS::DX12::DXShader::CompileShaderPart(const File& file, TypeFlags type,
+std::optional<RS::DX12::DXShader::PartData> RS::DX12::DXShader::CompileShaderPart(const File& file, ShaderTypeFlags type,
 	const EntryPointsStringArray& entryPointStrings, const std::string& shaderPath)
 {
 	std::string typeStr = TypesToString(type);
@@ -517,9 +513,25 @@ std::optional<RS::DX12::DXShader::PartData> RS::DX12::DXShader::CompileShaderPar
 		arguments.push_back(version.c_str());
 	}
 
-	// Strip data from the shader blob (can still retrive it from the compile results)
-	arguments.push_back(L"-Qstrip_debug");
-	arguments.push_back(L"-Qstrip_reflect");
+	// -shaderDebug: keep debug info and reflection inside the shader blob, so RenderDoc and PIX can show the HLSL source,
+	// variable names and constant buffer layouts, and can step through the shader. Works in every build configuration.
+	static const bool s_EmbedShaderDebugInfo = []()
+		{
+			const bool enabled = LaunchArguments::Contains(LaunchParams::shaderDebug);
+			if (enabled)
+				RS_LOG_INFO("Shader debug info is embedded in compiled shaders (-shaderDebug).");
+			return enabled;
+		}();
+	if (s_EmbedShaderDebugInfo)
+	{
+		arguments.push_back(L"-Qembed_debug");
+	}
+	else
+	{
+		// Strip data from the shader blob (can still retrive it from the compile results)
+		arguments.push_back(L"-Qstrip_debug");
+		arguments.push_back(L"-Qstrip_reflect");
+	}
 	//arguments.push_back(L"-Qstrip_priv");
 	arguments.push_back(L"-Qstrip_rootsignature");
 
@@ -609,16 +621,16 @@ std::optional<RS::DX12::DXShader::PartData> RS::DX12::DXShader::CompileShaderPar
 	return partData;
 }
 
-RS::DX12::DXShader::EntryPointsStringArray RS::DX12::DXShader::ConstructEntryPointsArray(const std::vector<std::pair<TypeFlags, std::string>>& customEntryPoints)
+RS::DX12::DXShader::EntryPointsStringArray RS::DX12::DXShader::ConstructEntryPointsArray(const std::vector<std::pair<ShaderTypeFlags, std::string>>& customEntryPoints)
 {
 	EntryPointsStringArray result;
-	constexpr uint32 typeCount = TypeFlag::COUNT - 1;
+	constexpr uint32 typeCount = ShaderTypeFlag::COUNT - 1;
 
 	// Fill entryPoints with default entry points and custom entry points if they exist.
 	for (uint32 i = 0; i < typeCount; i++)
 	{
 		auto it = std::find_if(customEntryPoints.begin(), customEntryPoints.end(),
-			[&](const std::pair<TypeFlags, std::string>& entry)->bool {
+			[&](const std::pair<ShaderTypeFlags, std::string>& entry)->bool {
 				return Utils::IndexOfPow2Bit(entry.first) == i;
 			});
 
@@ -681,11 +693,11 @@ RS::DX12::DXShader::File RS::DX12::DXShader::ReadFile(const std::string& path, c
 	return file;
 }
 
-std::string RS::DX12::DXShader::TypesToString(TypeFlags types)
+std::string RS::DX12::DXShader::TypesToString(ShaderTypeFlags types)
 {
 	std::string result;
 
-	const uint32 typeCountWihtoutAUTO = TypeFlag::COUNT - 1;
+	const uint32 typeCountWihtoutAUTO = ShaderTypeFlag::COUNT - 1;
 	uint32 processedCount = 0;
 	for (uint32 typeIndex = 0; typeIndex < typeCountWihtoutAUTO; typeIndex++)
 	{
@@ -695,7 +707,7 @@ std::string RS::DX12::DXShader::TypesToString(TypeFlags types)
 		}
 	}
 
-	if (types & TypeFlag::Auto)
+	if (types & ShaderTypeFlag::Auto)
 	{
 		result += (processedCount++ == 0 ? "" : " | ") + std::string("AUTO");
 	}

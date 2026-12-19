@@ -1,9 +1,9 @@
 #pragma once
 
 #include "Graphics/Color.h"
-#include "DX12/NewCore/RootSignature.h"
-#include "DX12/NewCore/GraphicsPSO.h"
-#include "DX12/NewCore/Resources.h"
+//#include "DX12/NewCore/RootSignature.h"
+//#include "DX12/NewCore/GraphicsPSO.h"
+//#include "DX12/NewCore/Resources.h"
 
 namespace RS
 {
@@ -24,9 +24,9 @@ namespace RS
 		void CreateGraphicsPSO();
 
 	private:
-		std::shared_ptr<RS::RootSignature> m_pRootSignature;
-		RS::GraphicsPSO m_GraphicsPSO;
-		std::shared_ptr<RS::VertexBuffer> m_pVertexBufferResource;
-		Microsoft::WRL::ComPtr<ID3D12Resource> m_ConstantBufferResource;
+		//std::shared_ptr<RS::RootSignature> m_pRootSignature;
+		//RS::GraphicsPSO m_GraphicsPSO;
+		//std::shared_ptr<RS::VertexBuffer> m_pVertexBufferResource;
+		//Microsoft::WRL::ComPtr<ID3D12Resource> m_ConstantBufferResource;
 	};
 }

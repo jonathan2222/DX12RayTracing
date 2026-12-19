@@ -3,14 +3,9 @@
 #include <RSEngine.h>
 
 #include "Camera.h"
-#include "DX12/NewCore/GraphicsPSO.h"
+#include "Graphics/RHI/RHI.h"
 
-struct Entity
-{
-
-};
-
-class SandboxApp
+class SandboxApp : public RS::IDisplaySizeChange
 {
 public:
 	SandboxApp();
@@ -19,41 +14,35 @@ public:
     void FixedTick();
     void Tick(const RS::FrameStats& frameStats);
 
+	void OnSizeChange(uint32 width, uint32 height, bool isFullscreen, bool windowed) override;
+
 private:
 	void Init();
-	void CreatePipelineState();
-	void CreateRootSignature();
+	bool CreatePipeline();
+	void CreateRenderTargets(uint32 width, uint32 height);
 
 private:
-	std::shared_ptr<RS::RootSignature> m_pRootSignature;
-	RS::GraphicsPSO m_GraphicsPSO;
-	std::shared_ptr<RS::VertexBuffer> m_pVertexBufferResource;
-	std::shared_ptr<RS::VertexBuffer> m_pVertexBufferResource2;
-	Microsoft::WRL::ComPtr<ID3D12Resource> m_ConstantBufferResource;
-	std::shared_ptr<RS::Texture> m_NullTexture;
-	std::shared_ptr<RS::Texture> m_NormalTexture;
-
-	std::shared_ptr<RS::RenderTarget> m_RenderTarget;
-	struct RootParameter
+	// Parameter indices in m_pBindingLayout. They match the registers in MeshShader.hlsl.
+	struct Param
 	{
-		static const uint32 PixelData = 0;
-		static const uint32 PixelData2 = 1;
-		static const uint32 VertexData = 2;
-
-		// TODO: Same Table
-		static const uint32 Textures = 3;
-		static const uint32 ConstantBufferViews = 4;
-		static const uint32 UnordedAccessViews = 5;
-
-		static const uint32 GlobalRTextures = 0; // R Textures that are set used by the engine. (SRV)
-		static const uint32 GlobalRWTextures = 1; // RW Textures that are set used by the engine. (UAV)
-		static const uint32 LocalRTextures = 2; // R Textures that can be changed per frame per shader. This uses bindless data. (SRV)
-		static const uint32 LocalRWTextures = 3; // RW Textures that can be changed per frame per shader. This uses bindless data. (UAV)
-		//static const uint32 
+		static constexpr uint32 PixelData = 0;	// b0, push constants
+		static constexpr uint32 PixelData2 = 1;	// b1
+		static constexpr uint32 VertexData = 2;	// b2
+		static constexpr uint32 Textures = 3;	// t0-t1, space2
 	};
 
-	uint32 m_NumVertices;
-	uint32 m_NumVertices2;
+	RS::RHI::Ref<RS::RHI::BindingLayout> m_pBindingLayout;
+	RS::RHI::Ref<RS::RHI::GraphicsPipeline> m_pPipeline;
+	RS::RHI::Ref<RS::RHI::Buffer> m_pVertexBuffer;
+	RS::RHI::Ref<RS::RHI::Buffer> m_pVertexBuffer2;
+	RS::RHI::Ref<RS::RHI::Texture> m_pNullTexture;
+	RS::RHI::Ref<RS::RHI::Texture> m_pNormalTexture;
+
+	RS::RHI::Ref<RS::RHI::Texture> m_pColorTarget;
+	RS::RHI::Ref<RS::RHI::Texture> m_pDepthTarget;
+
+	uint32 m_NumVertices = 0;
+	uint32 m_NumVertices2 = 0;
 
 	RS::Camera m_Camera;
 };

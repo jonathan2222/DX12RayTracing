@@ -20,7 +20,6 @@ namespace RS::DX12
 {
 
     class DXCommandContext;
-    //class DXEsramAllocator;
     class DXUploadBuffer;
 
     class DXGPUBuffer : public DXGPUResource
@@ -36,10 +35,6 @@ namespace RS::DX12
         void Create(const std::wstring& name, uint32_t NumElements, uint32_t ElementSize,
             const DXUploadBuffer& srcData, uint32_t srcOffset = 0,
             D3D12_HEAP_TYPE heapType = D3D12_HEAP_TYPE_DEFAULT);
-
-        // Create a buffer in ESRAM.  On Windows, ESRAM is not used.
-        //void Create(const std::wstring& name, uint32_t NumElements, uint32_t ElementSize,
-        //    DXEsramAllocator& Allocator, const void* initialData = nullptr);
 
         // Sub-Allocate a buffer out of a pre-allocated heap.  If initial data is provided, it will be copied into the buffer using the default command context.
         void CreatePlaced(const std::wstring& name, ID3D12Heap* pBackingHeap, uint32_t HeapOffset, uint32_t NumElements, uint32_t ElementSize,

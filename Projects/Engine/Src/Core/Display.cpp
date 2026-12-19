@@ -1,5 +1,6 @@
 #include "PreCompiled.h"
 #include "Display.h"
+#include "Core/LaunchArguments.h"
 
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
@@ -46,7 +47,14 @@ void RS::Display::Init(const DisplayDescription& description)
 		m_Description.Height = mode->height;
 	}
 
-	m_pWindow = glfwCreateWindow(m_Description.Width, m_Description.Height, m_Description.Title.c_str(), pMonitor, nullptr);
+	// Show the launch arguments in the window title, so it is clear how the app was started.
+	// Only the window shows them: m_Description.Title stays as given, because applications save it to their config.
+	std::string windowTitle = m_Description.Title;
+	const std::string& launchArguments = LaunchArguments::GetLaunchArgumentsString();
+	if (!launchArguments.empty())
+		windowTitle += "  [" + launchArguments + "]";
+
+	m_pWindow = glfwCreateWindow(m_Description.Width, m_Description.Height, windowTitle.c_str(), pMonitor, nullptr);
 	if (m_pWindow == NULL)
 	{
 		glfwTerminate();

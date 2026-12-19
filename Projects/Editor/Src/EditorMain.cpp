@@ -49,6 +49,7 @@ int main(int argc, char* argv[])
                 RSE::Editor::Get()->Render();
             }
         );
+            RSE::Editor::Get()->Present();
     };
 
     RS::Logger::AddListener([](const std::string& msg, spdlog::level::level_enum level)
@@ -65,12 +66,15 @@ int main(int argc, char* argv[])
                 ImGui::InsertNotification({ ImGuiToastType_Critical, msg.c_str() });
         });
 
-    pEngineLoop->Init();
+    pEngineLoop->Init(); // Creates the graphics device.
+    RS::ImGuiRenderer::Get()->Init();
     RSE::Editor::Get()->Init();
     RS::Display::Get()->AddOnSizeChangeCallback("EngineLoop SizeChangeCallback", dynamic_cast<RS::IDisplaySizeChange*>(pEngineLoop.get()));
     pEngineLoop->Run();
 
+    RS::Display::Get()->RemoveOnSizeChangeCallback("EngineLoop SizeChangeCallback");
     RSE::Editor::Get()->Release();
+    RS::ImGuiRenderer::Get()->Release();
     pEngineLoop->Release();
 
     displayDesc = RS::Display::Get()->GetDescription();
