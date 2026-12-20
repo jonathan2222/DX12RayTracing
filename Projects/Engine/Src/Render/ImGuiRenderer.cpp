@@ -31,20 +31,21 @@ void RS::ImGuiRenderer::Release()
 {
 	if (!m_IsInitialized)
 		return;
+	// No frame may be in flight on the render thread (Renderer::Flush). The device keeps the GPU objects alive until
+	// the GPU is done with them.
+	m_pPipeline.reset();
+	m_pBindingLayout.reset();
+	m_pShader.reset();
+	m_PipelineFormat = Format::UNKNOWN;
+	m_PipelineFailed = false;
 	InternalRelease();
 }
 
 void RS::ImGuiRenderer::InternalRelease()
 {
-	// The GPU might still use the font texture or the pipeline.
-	RHI::GetDevice()->WaitForIdle();
-
+	// Frames already handed to the render thread hold their own references to the font texture.
 	m_TrackedTextures.clear();
 	m_pFontTexture.reset();
-	m_pPipeline.reset();
-	m_pBindingLayout.reset();
-	m_pShader.reset();
-	m_PipelineFormat = Format::UNKNOWN;
 
 	ImGuiAdapter::Release();
 	ImGui::DestroyContext();
@@ -63,16 +64,20 @@ void RS::ImGuiRenderer::Draw(std::function<void(void)> callback)
 	m_DrawCalls.emplace_back(callback);
 }
 
-void RS::ImGuiRenderer::Render(RHI::Texture& target, RHI::CommandContext* pContext)
+void RS::ImGuiRenderer::BuildFrame(FrameData& out)
 {
+	out = FrameData();
 	if (!m_IsInitialized)
 	{
-		RS_LOG_WARNING("ImGuiRenderer::Render: the renderer is not initialized!");
+		RS_LOG_WARNING("ImGuiRenderer::BuildFrame: the renderer is not initialized!");
 		return;
 	}
 
-	if (m_DrawCalls.empty())
-		return;
+	{
+		std::lock_guard<std::mutex> lock(m_Mutex);
+		if (m_DrawCalls.empty())
+			return;
+	}
 
 	if (m_ShouldRescale)
 	{
@@ -80,16 +85,18 @@ void RS::ImGuiRenderer::Render(RHI::Texture& target, RHI::CommandContext* pConte
 		InternalResize();
 	}
 
-	if (!m_pPipeline || m_PipelineFormat != target.GetFormat())
+	if (!m_pFontTexture)
 	{
-		if (!CreateDeviceObjects(target.GetFormat()))
+		CreateFontsTexture();
+		if (!m_pFontTexture)
 		{
-			RS_LOG_ERROR("ImGuiRenderer: failed to create the GPU objects. Nothing is rendered.");
+			std::lock_guard<std::mutex> lock(m_Mutex);
 			m_DrawCalls.clear();
 			return;
 		}
 	}
 
+	RS_PROFILE_SCOPE_G("Render", "ImGui Build", 0);
 	ImGuiAdapter::NewFrame();
 	ImGui::NewFrame();
 
@@ -98,35 +105,138 @@ void RS::ImGuiRenderer::Render(RHI::Texture& target, RHI::CommandContext* pConte
 	m_ImGuiConfigFlags = io.ConfigFlags;
 
 	{
-		std::lock_guard<std::mutex> lock(m_Mutex);
-		for (auto& drawCall : m_DrawCalls)
+		std::vector<std::function<void(void)>> drawCalls;
+		{
+			std::lock_guard<std::mutex> lock(m_Mutex);
+			drawCalls.swap(m_DrawCalls);
+		}
+		for (auto& drawCall : drawCalls)
 			drawCall();
-		m_DrawCalls.clear();
 	}
 
 	ImGui::Render();
 
-	std::unique_ptr<RHI::CommandContext> pOwnContext;
-	RHI::CommandContext* pCtx = pContext;
-	if (!pCtx)
+	// Copy the draw data: the render thread draws it while the game thread builds the next ImGui frame.
+	ImDrawData* pDrawData = ImGui::GetDrawData();
+	if (pDrawData && pDrawData->TotalVtxCount > 0 && pDrawData->DisplaySize.x > 0.0f && pDrawData->DisplaySize.y > 0.0f)
 	{
-		pOwnContext = RHI::GetDevice()->BeginCommandContext("ImGui");
-		pCtx = pOwnContext.get();
+		out.displayPos = pDrawData->DisplayPos;
+		out.displaySize = pDrawData->DisplaySize;
+		out.vertices.reserve(pDrawData->TotalVtxCount);
+		out.indices.reserve(pDrawData->TotalIdxCount);
+
+		uint32 globalVtxOffset = 0;
+		uint32 globalIdxOffset = 0;
+		for (int n = 0; n < pDrawData->CmdListsCount; n++)
+		{
+			const ImDrawList* pCmdList = pDrawData->CmdLists[n];
+			out.vertices.insert(out.vertices.end(), pCmdList->VtxBuffer.Data, pCmdList->VtxBuffer.Data + pCmdList->VtxBuffer.Size);
+			out.indices.insert(out.indices.end(), pCmdList->IdxBuffer.Data, pCmdList->IdxBuffer.Data + pCmdList->IdxBuffer.Size);
+			for (int cmdIndex = 0; cmdIndex < pCmdList->CmdBuffer.Size; cmdIndex++)
+			{
+				const ImDrawCmd* pCmd = &pCmdList->CmdBuffer[cmdIndex];
+				FrameData::Command command;
+				if (pCmd->UserCallback != nullptr)
+				{
+					if (pCmd->UserCallback != ImDrawCallback_ResetRenderState)
+					{
+						// The callback would run on the render thread, where game state must not be touched.
+						RS_LOG_WARNING_ONCE_IF(true, "ImGuiRenderer: ImDrawList callbacks are not supported and are skipped.");
+						continue;
+					}
+					command.resetRenderState = true;
+					out.commands.push_back(command);
+					continue;
+				}
+
+				RHI::Texture* pTexture = (RHI::Texture*)pCmd->GetTexID();
+				if (m_TrackedTextures.find(pTexture) == m_TrackedTextures.end())
+				{
+					RS_LOG_ERROR("ImGuiRenderer: an ImTextureID was not created with GetImTextureID. Using the font texture instead.");
+					pTexture = m_pFontTexture.get();
+				}
+				command.clipRect = pCmd->ClipRect;
+				command.pTexture = pTexture;
+				command.elementCount = pCmd->ElemCount;
+				command.indexOffset = pCmd->IdxOffset + globalIdxOffset;
+				command.vertexOffset = pCmd->VtxOffset + globalVtxOffset;
+				out.commands.push_back(command);
+			}
+			globalIdxOffset += (uint32)pCmdList->IdxBuffer.Size;
+			globalVtxOffset += (uint32)pCmdList->VtxBuffer.Size;
+		}
+
+		out.textures.reserve(m_TrackedTextures.size());
+		for (auto& [pRaw, pTexture] : m_TrackedTextures)
+			out.textures.push_back(pTexture);
 	}
 
-	{
-		RS_PROFILE_SCOPE_G("Render", "ImGui Record", 0);
-		RS_PROFILE_GPU_SCOPE(*pCtx, "ImGui");
-		pCtx->SetRenderTarget(&target);
-		RenderDrawData(ImGui::GetDrawData(), *pCtx);
-	}
-
-	if (pOwnContext)
-		pOwnContext->Finish();
-
-	// Textures only need to live until the GPU is done with this frame. The RHI keeps them alive until then.
+	// The next frame starts with only the font texture tracked.
 	m_TrackedTextures.clear();
 	m_TrackedTextures[m_pFontTexture.get()] = m_pFontTexture;
+}
+
+void RS::ImGuiRenderer::RenderFrame(const FrameData& frame, RHI::Texture& target, RHI::CommandContext& context)
+{
+	if (!frame.IsValid())
+		return;
+
+	if (!m_pPipeline || m_PipelineFormat != target.GetFormat())
+	{
+		if (m_PipelineFailed && m_PipelineFormat == target.GetFormat())
+			return;
+		if (!CreatePipeline(target.GetFormat()))
+		{
+			RS_LOG_ERROR("ImGuiRenderer: failed to create the pipeline. Nothing is rendered.");
+			m_PipelineFailed = true;
+			m_PipelineFormat = target.GetFormat();
+			return;
+		}
+	}
+
+	RS_PROFILE_SCOPE_G("Render", "ImGui Record", 0);
+	RS_PROFILE_GPU_SCOPE(context, "ImGui");
+	context.SetRenderTarget(&target);
+
+	auto bindBuffers = [&]()
+	{
+		SetupRenderState(frame, context);
+		context.SetDynamicVertexBuffer(0, frame.vertices.size(), sizeof(ImDrawVert), frame.vertices.data());
+		context.SetDynamicIndexBuffer(frame.indices.size(), sizeof(ImDrawIdx) == 2 ? RHI::IndexFormat::UInt16 : RHI::IndexFormat::UInt32, frame.indices.data());
+	};
+	bindBuffers();
+
+	const ImVec2 clipOff = frame.displayPos;
+	RHI::Texture* pBoundTexture = nullptr;
+	for (const FrameData::Command& command : frame.commands)
+	{
+		if (command.resetRenderState)
+		{
+			bindBuffers();
+			pBoundTexture = nullptr;
+			continue;
+		}
+
+		// Project the clip rectangle into framebuffer space.
+		ImVec2 clipMin(command.clipRect.x - clipOff.x, command.clipRect.y - clipOff.y);
+		ImVec2 clipMax(command.clipRect.z - clipOff.x, command.clipRect.w - clipOff.y);
+		if (clipMax.x <= clipMin.x || clipMax.y <= clipMin.y)
+			continue;
+
+		if (command.pTexture != pBoundTexture)
+		{
+			context.SetShaderResource(c_ParamTexture, 0, *command.pTexture);
+			pBoundTexture = command.pTexture;
+		}
+
+		RHI::Rect scissor;
+		scissor.left = (int32)clipMin.x;
+		scissor.top = (int32)clipMin.y;
+		scissor.right = (int32)clipMax.x;
+		scissor.bottom = (int32)clipMax.y;
+		context.SetScissor(scissor);
+		context.DrawIndexedInstanced(command.elementCount, 1, command.indexOffset, command.vertexOffset, 0);
+	}
 }
 
 bool RS::ImGuiRenderer::WantKeyInput()
@@ -234,7 +344,7 @@ void RS::ImGuiRenderer::ReScale(uint32 width, uint32 height)
 	RS_LOG_INFO("ImGui Scale: {}", m_Scale);
 }
 
-bool RS::ImGuiRenderer::CreateDeviceObjects(Format targetFormat)
+bool RS::ImGuiRenderer::CreatePipeline(Format targetFormat)
 {
 	RHI::Device* pDevice = RHI::GetDevice();
 
@@ -279,10 +389,8 @@ bool RS::ImGuiRenderer::CreateDeviceObjects(Format targetFormat)
 	if (!m_pPipeline)
 		return false;
 	m_PipelineFormat = targetFormat;
-
-	if (!m_pFontTexture)
-		CreateFontsTexture();
-	return m_pFontTexture != nullptr;
+	m_PipelineFailed = false;
+	return true;
 }
 
 void RS::ImGuiRenderer::CreateFontsTexture()
@@ -302,15 +410,15 @@ void RS::ImGuiRenderer::CreateFontsTexture()
 	io.Fonts->SetTexID((ImTextureID)m_pFontTexture.get());
 }
 
-void RS::ImGuiRenderer::SetupRenderState(ImDrawData* pDrawData, RHI::CommandContext& context)
+void RS::ImGuiRenderer::SetupRenderState(const FrameData& frame, RHI::CommandContext& context)
 {
 	// Orthographic projection from ImGui space (top left = DisplayPos) to clip space.
 	VertexConstants constants;
 	{
-		float L = pDrawData->DisplayPos.x;
-		float R = pDrawData->DisplayPos.x + pDrawData->DisplaySize.x;
-		float T = pDrawData->DisplayPos.y;
-		float B = pDrawData->DisplayPos.y + pDrawData->DisplaySize.y;
+		float L = frame.displayPos.x;
+		float R = frame.displayPos.x + frame.displaySize.x;
+		float T = frame.displayPos.y;
+		float B = frame.displayPos.y + frame.displaySize.y;
 		float mvp[4][4] =
 		{
 			{ 2.0f / (R - L),		0.0f,				0.0f,	0.0f },
@@ -323,91 +431,11 @@ void RS::ImGuiRenderer::SetupRenderState(ImDrawData* pDrawData, RHI::CommandCont
 
 	context.SetPipeline(*m_pPipeline);
 	RHI::Viewport viewport;
-	viewport.width = pDrawData->DisplaySize.x;
-	viewport.height = pDrawData->DisplaySize.y;
+	viewport.width = frame.displaySize.x;
+	viewport.height = frame.displaySize.y;
 	context.SetViewport(viewport);
 	context.SetPrimitiveTopology(RHI::PrimitiveTopology::TriangleList);
 	context.SetPushConstants(c_ParamConstants, constants);
 	const float blendFactor[4] = { 0.f, 0.f, 0.f, 0.f };
 	context.SetBlendFactor(blendFactor);
-}
-
-void RS::ImGuiRenderer::RenderDrawData(ImDrawData* pDrawData, RHI::CommandContext& context)
-{
-	// Avoid rendering when minimized.
-	if (pDrawData->DisplaySize.x <= 0.0f || pDrawData->DisplaySize.y <= 0.0f || pDrawData->TotalVtxCount == 0)
-		return;
-
-	// Copy all vertices and indices into one contiguous array each. They are uploaded to temporary GPU memory.
-	std::vector<ImDrawVert> vertices;
-	std::vector<ImDrawIdx> indices;
-	vertices.reserve(pDrawData->TotalVtxCount);
-	indices.reserve(pDrawData->TotalIdxCount);
-	for (int n = 0; n < pDrawData->CmdListsCount; n++)
-	{
-		const ImDrawList* pCmdList = pDrawData->CmdLists[n];
-		vertices.insert(vertices.end(), pCmdList->VtxBuffer.Data, pCmdList->VtxBuffer.Data + pCmdList->VtxBuffer.Size);
-		indices.insert(indices.end(), pCmdList->IdxBuffer.Data, pCmdList->IdxBuffer.Data + pCmdList->IdxBuffer.Size);
-	}
-
-	SetupRenderState(pDrawData, context);
-	context.SetDynamicVertexBuffer(0, vertices.size(), sizeof(ImDrawVert), vertices.data());
-	context.SetDynamicIndexBuffer(indices.size(), sizeof(ImDrawIdx) == 2 ? RHI::IndexFormat::UInt16 : RHI::IndexFormat::UInt32, indices.data());
-
-	// Render command lists. All lists are merged into one buffer, so keep track of the offsets.
-	int globalVtxOffset = 0;
-	int globalIdxOffset = 0;
-	ImVec2 clipOff = pDrawData->DisplayPos;
-	RHI::Texture* pBoundTexture = nullptr;
-	for (int n = 0; n < pDrawData->CmdListsCount; n++)
-	{
-		const ImDrawList* pCmdList = pDrawData->CmdLists[n];
-		for (int cmdIndex = 0; cmdIndex < pCmdList->CmdBuffer.Size; cmdIndex++)
-		{
-			const ImDrawCmd* pCmd = &pCmdList->CmdBuffer[cmdIndex];
-			if (pCmd->UserCallback != nullptr)
-			{
-				// ImDrawCallback_ResetRenderState is a special value to request a reset of the render state.
-				if (pCmd->UserCallback == ImDrawCallback_ResetRenderState)
-				{
-					SetupRenderState(pDrawData, context);
-					context.SetDynamicVertexBuffer(0, vertices.size(), sizeof(ImDrawVert), vertices.data());
-					context.SetDynamicIndexBuffer(indices.size(), sizeof(ImDrawIdx) == 2 ? RHI::IndexFormat::UInt16 : RHI::IndexFormat::UInt32, indices.data());
-					pBoundTexture = nullptr;
-				}
-				else
-					pCmd->UserCallback(pCmdList, pCmd);
-				continue;
-			}
-
-			// Project the clip rectangle into framebuffer space.
-			ImVec2 clipMin(pCmd->ClipRect.x - clipOff.x, pCmd->ClipRect.y - clipOff.y);
-			ImVec2 clipMax(pCmd->ClipRect.z - clipOff.x, pCmd->ClipRect.w - clipOff.y);
-			if (clipMax.x <= clipMin.x || clipMax.y <= clipMin.y)
-				continue;
-
-			RHI::Texture* pTexture = (RHI::Texture*)pCmd->GetTexID();
-			if (pTexture != pBoundTexture)
-			{
-				auto it = m_TrackedTextures.find(pTexture);
-				if (it == m_TrackedTextures.end())
-				{
-					RS_LOG_ERROR("ImGuiRenderer: an ImTextureID was not created with GetImTextureID. Using the font texture instead.");
-					pTexture = m_pFontTexture.get();
-				}
-				context.SetShaderResource(c_ParamTexture, 0, *pTexture);
-				pBoundTexture = pTexture;
-			}
-
-			RHI::Rect scissor;
-			scissor.left = (int32)clipMin.x;
-			scissor.top = (int32)clipMin.y;
-			scissor.right = (int32)clipMax.x;
-			scissor.bottom = (int32)clipMax.y;
-			context.SetScissor(scissor);
-			context.DrawIndexedInstanced(pCmd->ElemCount, 1, pCmd->IdxOffset + globalIdxOffset, pCmd->VtxOffset + globalVtxOffset, 0);
-		}
-		globalIdxOffset += pCmdList->IdxBuffer.Size;
-		globalVtxOffset += pCmdList->VtxBuffer.Size;
-	}
 }

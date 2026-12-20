@@ -17,7 +17,10 @@ namespace RS
 		Usage:
 			TextRenderer::Get()->Init();								// After the RHI device is created.
 			TextRenderer::Get()->RenderText("Hi", 50, 50, 1.f, color);	// Queue text. Position is in pixels from the bottom left corner.
-			TextRenderer::Get()->Render(pContext, pTarget);				// Draw all queued text into pTarget.
+			auto items = TextRenderer::Get()->TakeRenderItems();		// Game thread: the queued text, for a pass.
+			TextRenderer::Get()->Render(context, pTarget, items);		// Render thread, in the pass: draw it into pTarget.
+		Fonts are added before rendering starts; after that the glyphs are only read, so passes can draw while the game
+		thread queues the next frame's text.
 	*/
 	class TextRenderer
 	{
@@ -31,6 +34,14 @@ namespace RS
 			uint Advance;
 		};
 
+		struct RenderItem
+		{
+			std::string text;
+			uint x, y;
+			float scale;
+			Color32 color;
+		};
+
 	public:
 		static std::shared_ptr<TextRenderer> Get();
 
@@ -41,20 +52,13 @@ namespace RS
 
 		void RenderText(const std::string& txt, uint posX, uint posY, float scale, const glm::vec3& color);
 
-		// Draws the queued text into pRenderTarget. Uses pContext if given, else its own context.
-		void Render(RHI::CommandContext* pContext, const RHI::Ref<RHI::Texture>& pRenderTarget);
+		// The text queued since the last call.
+		std::vector<RenderItem> TakeRenderItems();
+		// Draws 'items' into pRenderTarget. Render thread, inside a pass.
+		void Render(RHI::CommandContext& context, const RHI::Ref<RHI::Texture>& pRenderTarget, const std::vector<RenderItem>& items);
 
 	private:
 		bool CreatePipeline(Format targetFormat);
-
-	private:
-		struct RenderItem
-		{
-			std::string text;
-			uint x, y;
-			float scale;
-			Color32 color;
-		};
 
 	private:
 		std::unordered_map<char, Character> m_Characters;
@@ -66,6 +70,7 @@ namespace RS
 
 		FT_Library m_pLibrary = nullptr;
 
+		// Render thread only.
 		RHI::Ref<RHI::Shader> m_pShader;
 		RHI::Ref<RHI::BindingLayout> m_pBindingLayout;
 		RHI::Ref<RHI::GraphicsPipeline> m_pPipeline;

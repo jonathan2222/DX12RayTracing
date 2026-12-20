@@ -170,21 +170,21 @@ bool RS::TextRenderer::CreatePipeline(Format targetFormat)
     return true;
 }
 
-void RS::TextRenderer::Render(RHI::CommandContext* pContext, const RHI::Ref<RHI::Texture>& pRenderTarget)
+std::vector<RS::TextRenderer::RenderItem> RS::TextRenderer::TakeRenderItems()
 {
-    if (m_RenderItems.empty())
+    std::vector<RenderItem> items;
+    items.swap(m_RenderItems);
+    return items;
+}
+
+void RS::TextRenderer::Render(RHI::CommandContext& context, const RHI::Ref<RHI::Texture>& pRenderTarget, const std::vector<RenderItem>& items)
+{
+    if (items.empty() || m_TextureMapList.empty())
         return;
 
     if (!pRenderTarget)
     {
         RS_LOG_ERROR("TextRenderer::Render: the render target is null!");
-        m_RenderItems.clear();
-        return;
-    }
-
-    if (m_TextureMapList.empty())
-    {
-        m_RenderItems.clear();
         return;
     }
 
@@ -193,78 +193,62 @@ void RS::TextRenderer::Render(RHI::CommandContext* pContext, const RHI::Ref<RHI:
         if (!CreatePipeline(pRenderTarget->GetFormat()))
         {
             RS_LOG_ERROR("TextRenderer: failed to create the pipeline. No text is rendered.");
-            m_RenderItems.clear();
             return;
         }
     }
 
-    std::unique_ptr<RHI::CommandContext> pOwnContext;
-    RHI::CommandContext* pCtx = pContext;
-    if (!pCtx)
+    RS_PROFILE_GPU_SCOPE(context, "Text");
+
+    const float width = (float)pRenderTarget->GetWidth();
+    const float height = (float)pRenderTarget->GetHeight();
+    // Positions are in pixels from the bottom left corner.
+    // Shaders are compiled with row-major matrix packing (DXShader), so glm (column-major) matrices are transposed.
+    const glm::mat4 projection = glm::transpose(glm::orthoRH(0.f, width, 0.f, height, -10.f, 10.f));
+
+    context.SetRenderTarget(pRenderTarget.get());
+    context.SetPipeline(*m_pPipeline);
+    context.SetViewportAndScissor(0, 0, (uint32)width, (uint32)height);
+
+    const uint fontIndex = 0; // TODO: Make this customizable!
+    const std::unordered_map<char, RHI::Ref<RHI::Texture>>& textureMap = m_TextureMapList[fontIndex];
+    for (const RenderItem& item : items)
     {
-        pOwnContext = RHI::GetDevice()->BeginCommandContext("Text");
-        pCtx = pOwnContext.get();
-    }
+        TextConstants constants = { projection, Color::ToVec3(item.color), g_Threshold };
+        context.SetDynamicConstantBuffer(c_ParamConstants, constants);
 
-    {
-        RS_PROFILE_GPU_SCOPE(*pCtx, "Text");
-
-        const float width = (float)pRenderTarget->GetWidth();
-        const float height = (float)pRenderTarget->GetHeight();
-        // Positions are in pixels from the bottom left corner.
-        // Shaders are compiled with row-major matrix packing (DXShader), so glm (column-major) matrices are transposed.
-        const glm::mat4 projection = glm::transpose(glm::orthoRH(0.f, width, 0.f, height, -10.f, 10.f));
-
-        pCtx->SetRenderTarget(pRenderTarget.get());
-        pCtx->SetPipeline(*m_pPipeline);
-        pCtx->SetViewportAndScissor(0, 0, (uint32)width, (uint32)height);
-
-        const uint fontIndex = 0; // TODO: Make this customizable!
-        std::unordered_map<char, RHI::Ref<RHI::Texture>>& textureMap = m_TextureMapList[fontIndex];
-        for (RenderItem& item : m_RenderItems)
+        float x = (float)item.x;
+        const float y = (float)item.y;
+        for (char c : item.text)
         {
-            TextConstants constants = { projection, Color::ToVec3(item.color), g_Threshold };
-            pCtx->SetDynamicConstantBuffer(c_ParamConstants, constants);
+            auto it = m_Characters.find(c);
+            if (it == m_Characters.end())
+                continue;
 
-            float x = (float)item.x;
-            const float y = (float)item.y;
-            for (char c : item.text)
+            const Character& ch = it->second;
+            auto textureIt = textureMap.find(c);
+            if (textureIt != textureMap.end() && textureIt->second)
             {
-                auto it = m_Characters.find(c);
-                if (it == m_Characters.end())
-                    continue;
+                const float xpos = x + ch.BearingX * item.scale;
+                const float ypos = y - (ch.SizeY - ch.BearingY) * item.scale;
+                const float w = ch.SizeX * item.scale;
+                const float h = ch.SizeY * item.scale;
 
-                const Character& ch = it->second;
-                const RHI::Ref<RHI::Texture>& pTexture = textureMap[c];
-                if (pTexture)
+                const glm::vec4 vertices[] =
                 {
-                    const float xpos = x + ch.BearingX * item.scale;
-                    const float ypos = y - (ch.SizeY - ch.BearingY) * item.scale;
-                    const float w = ch.SizeX * item.scale;
-                    const float h = ch.SizeY * item.scale;
+                    { xpos    , ypos + h, 0.0f, 0.0f }, // TL
+                    { xpos + w, ypos + h, 1.0f, 0.0f }, // TR
+                    { xpos    , ypos    , 0.0f, 1.0f }, // BL
 
-                    const glm::vec4 vertices[] =
-                    {
-                        { xpos    , ypos + h, 0.0f, 0.0f }, // TL
-                        { xpos + w, ypos + h, 1.0f, 0.0f }, // TR
-                        { xpos    , ypos    , 0.0f, 1.0f }, // BL
-
-                        { xpos + w, ypos + h, 1.0f, 0.0f }, // TR
-                        { xpos + w, ypos    , 1.0f, 1.0f }, // BR
-                        { xpos    , ypos    , 0.0f, 1.0f }  // BL
-                    };
-                    pCtx->SetDynamicVertexBuffer(0, 6, sizeof(glm::vec4), vertices);
-                    pCtx->SetShaderResource(c_ParamGlyph, 0, *pTexture);
-                    pCtx->Draw(6);
-                }
-
-                x += (ch.Advance >> 6) * item.scale; // Advance is in 1/64 pixels.
+                    { xpos + w, ypos + h, 1.0f, 0.0f }, // TR
+                    { xpos + w, ypos    , 1.0f, 1.0f }, // BR
+                    { xpos    , ypos    , 0.0f, 1.0f }  // BL
+                };
+                context.SetDynamicVertexBuffer(0, 6, sizeof(glm::vec4), vertices);
+                context.SetShaderResource(c_ParamGlyph, 0, *textureIt->second);
+                context.Draw(6);
             }
+
+            x += (ch.Advance >> 6) * item.scale; // Advance is in 1/64 pixels.
         }
     }
-
-    if (pOwnContext)
-        pOwnContext->Finish();
-
-    m_RenderItems.clear();
 }

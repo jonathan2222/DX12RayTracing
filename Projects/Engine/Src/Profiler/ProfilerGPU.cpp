@@ -7,6 +7,7 @@
 #include "Graphics/RHI/RHI.h"
 
 #include <algorithm>
+#include <mutex>
 
 namespace RS::Profiler::GPU
 {
@@ -54,6 +55,9 @@ namespace RS::Profiler::GPU
 			uint64 lastCalibration = 0;
 
 			std::vector<CompletedFrame> completed;
+
+			// BeginFrame/EndFrame run on the render thread, TakeCompletedFrames on the game thread.
+			std::mutex frameMutex;
 		};
 		GpuData s_Data;
 
@@ -267,6 +271,7 @@ namespace RS::Profiler::GPU
 	{
 		if (!s_Data.enabled)
 			return;
+		std::lock_guard<std::mutex> lock(s_Data.frameMutex);
 
 		s_Data.currentIndex = (uint32)(frameIndex % s_Data.slotCount);
 		FrameSlot& slot = s_Data.slots[s_Data.currentIndex];
@@ -295,6 +300,7 @@ namespace RS::Profiler::GPU
 
 	void EndFrame()
 	{
+		std::lock_guard<std::mutex> lock(s_Data.frameMutex);
 		FrameSlot* pSlot = s_Data.pCurrent.exchange(nullptr, std::memory_order_acq_rel);
 		if (!s_Data.enabled || !pSlot)
 			return;
@@ -325,14 +331,15 @@ namespace RS::Profiler::GPU
 		pSlot->pending = true;
 	}
 
-	std::vector<CompletedFrame> TakeCompletedFrames(bool wait)
+	std::vector<CompletedFrame> TakeCompletedFrames(bool wait, uint64 endFrameIndex)
 	{
+		std::lock_guard<std::mutex> lock(s_Data.frameMutex);
 		if (s_Data.slots)
 		{
 			// Oldest first, and stop at the first frame that is not done so the order is kept.
 			std::vector<FrameSlot*> pending;
 			for (uint32 i = 0; i < s_Data.slotCount; ++i)
-				if (s_Data.slots[i].pending)
+				if (s_Data.slots[i].pending && s_Data.slots[i].frameIndex < endFrameIndex)
 					pending.push_back(&s_Data.slots[i]);
 			std::sort(pending.begin(), pending.end(), [](FrameSlot* a, FrameSlot* b) { return a->frameIndex < b->frameIndex; });
 			for (FrameSlot* pSlot : pending)

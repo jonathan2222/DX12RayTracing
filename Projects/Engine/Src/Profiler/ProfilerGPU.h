@@ -34,8 +34,9 @@ namespace RS::Profiler::GPU
 
 	void BeginFrame(uint64 frameIndex);
 	void EndFrame();
-	// Returns the frames whose GPU work finished since the last call. 'wait' blocks until all are done.
-	std::vector<CompletedFrame> TakeCompletedFrames(bool wait = false);
+	// Returns the frames before 'endFrameIndex' whose GPU work finished since the last call. 'wait' blocks until those
+	// are done. BeginFrame/EndFrame may run on another thread (the render thread) than this.
+	std::vector<CompletedFrame> TakeCompletedFrames(bool wait = false, uint64 endFrameIndex = ~0ull);
 
 	uint32 BeginScope(RHI::CommandContext& context, TimerId timer);
 	void EndScope(RHI::CommandContext& context, uint32 token);

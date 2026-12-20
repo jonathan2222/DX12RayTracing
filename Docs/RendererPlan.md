@@ -126,3 +126,16 @@ Textures end the upload in `COMMON`/`COPY_DEST`. The graph's incoming state for 
 - **Tests:** `UnitTests/Src/Tests/RHIQueueTests.cpp` (`[queues]`): fence encoding, queue states, copy→graphics and compute→graphics waits, explicit barriers on one and two queues, error reporting, refused commands, and 6 threads submitting to all queues.
 
 Not covered yet: copy-queue timestamps (the profiler skips the copy queue), subresource barriers, and split barriers with explicit tracking.
+
+### Phase 1 — done (2026-12-20)
+
+- **`Renderer`** (`Engine/Src/Render/Renderer.*`) owns the render thread. During its frame the game thread calls `AddPass(name, lambda)` (the custom-pass escape hatch of decision 3) and `Present(texture)`. `EngineLoop` calls `SubmitFrame` after `Tick`, which builds the ImGui frame and hands the `FrameData` over. The game thread is at most one frame ahead: `SubmitFrame` waits until the previous frame is recorded.
+- **Passes capture by value.** They run on the render thread while the game thread updates the next frame, so they hold `Ref<>`s and copies, never `this`. Each pass gets a RenderDoc event and a CPU and GPU profiler timer in the `Passes` group.
+- **Commands:** `Enqueue(fn)` runs a function on the render thread before the passes of the frame being built. Swap chain resizes use it.
+- **Render thread work:** frame pacing (waits for the fence of frame N−2), `Device::BeginFrame`, RenderDoc start/end (F10 is read on the game thread), the profiler's GPU frames (`Profiler::SetGpuFramesExternal/BeginGpuFrame/EndGpuFrame`, with a lock around the GPU frame slots), ImGui drawing and `Present`.
+- **ImGui** is built on the game thread (`ImGuiRenderer::BuildFrame`) and a copy of the draw data is drawn on the render thread (`RenderFrame`). `ImDrawList` callbacks other than reset are skipped.
+- **Ported:** Sandbox, Game1 and the Editor record only in passes. `SpriteRenderer::Extract` (game thread) + `Draw` (pass), and `TextRenderer::TakeRenderItems` + `Render(context, target, items)`.
+- **`-singleThreadedRender`** renders inside `SubmitFrame` on the game thread.
+- **Checked:** all three apps run `-quitAfterFrames 200` cleanly with the debug layer (and Sandbox with `-singleThreadedRender`); Game1 and the Editor look as before; the profiler shows a `Render` thread with `Renderer/*` and `Passes/*` scopes, and GPU results line up with their frames. Tests: `UnitTests/Src/Tests/RendererTests.cpp` (`[renderer]`).
+
+Not done yet: a `FrameData` with camera/render objects (apps still describe their own passes), and moving resource creation (texture loads in `SpriteRenderer`, render target resizes) off the game thread. Those come with the render graph and the mesh system.

@@ -6,6 +6,7 @@
 #include "Core/Remote/RemoteControl.h"
 #include "GUI/IconsFontAwesome6.h"
 #include "Profiler/Profiler.h"
+#include "Render/Renderer.h"
 #include "Scene/Systems.h"
 
 #include <ImGuizmo.h>
@@ -121,32 +122,35 @@ void RSE::Canvas::Update()
 	m_Camera.SetViewportSize((float)width, (float)height);
 
 	const bool use3D = !m_Camera.Is2D() && m_pDepthTarget;
-	auto pContext = RHI::GetDevice()->BeginCommandContext("Canvas");
-	{
-		RS_PROFILE_GPU_SCOPE_G(*pContext, "Editor", "Canvas", 0);
-		pContext->Transition(*m_pRenderTarget, RHI::ResourceState::RenderTarget);
-		pContext->ClearColor(*m_pRenderTarget, s_ClearColor);
-		if (use3D)
-			pContext->ClearDepth(*m_pDepthTarget);
-		pContext->SetRenderTarget(m_pRenderTarget.get(), use3D ? m_pDepthTarget.get() : nullptr);
-		pContext->SetViewportAndScissor(0, 0, width, height);
 
-		if (Level* pLevel = Editor::Get()->GetLevel())
+	// The sprites are collected now; the pass draws them on the render thread while the level changes for the next frame.
+	SpriteDrawList sprites;
+	if (Level* pLevel = Editor::Get()->GetLevel())
+	{
+		SpriteRenderOptions options;
+		if (use3D)
 		{
-			SpriteRenderOptions options;
-			if (use3D)
-			{
-				options.order = SpriteRenderOptions::Order::BackToFront;
-				options.cameraPosition = m_Camera.GetPosition();
-				options.cameraForward = m_Camera.GetForward();
-				options.depthTest = true;
-			}
-			m_SpriteRenderer.Render(*pContext, *pLevel, m_Camera.GetViewProjection(), options);
+			options.order = SpriteRenderOptions::Order::BackToFront;
+			options.cameraPosition = m_Camera.GetPosition();
+			options.cameraForward = m_Camera.GetForward();
+			options.depthTest = true;
 		}
+		sprites = m_SpriteRenderer.Extract(*pLevel, m_Camera.GetViewProjection(), options);
 	}
-	// The texture is read by ImGui later this frame.
-	pContext->Transition(*m_pRenderTarget, RHI::ResourceState::PixelShaderResource);
-	pContext->Finish();
+
+	Renderer::Get()->AddPass("Canvas",
+		[pTarget = m_pRenderTarget, pDepth = use3D ? m_pDepthTarget : nullptr, sprites = std::move(sprites), width, height](RHI::CommandContext& context)
+		{
+			context.Transition(*pTarget, RHI::ResourceState::RenderTarget);
+			context.ClearColor(*pTarget, s_ClearColor);
+			if (pDepth)
+				context.ClearDepth(*pDepth);
+			context.SetRenderTarget(pTarget.get(), pDepth.get());
+			context.SetViewportAndScissor(0, 0, width, height);
+			SpriteRenderer::Draw(context, sprites);
+			// The texture is read by ImGui later in the frame.
+			context.Transition(*pTarget, RHI::ResourceState::PixelShaderResource);
+		});
 }
 
 void RSE::Canvas::Render()

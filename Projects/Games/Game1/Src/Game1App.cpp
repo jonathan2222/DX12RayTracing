@@ -19,6 +19,7 @@
 #include "Graphics/TextRenderer.h"
 #include "Graphics/RenderCore.h"
 #include "Render/ImGuiRenderer.h"
+#include "Render/Renderer.h"
 
 #include "Audio/AudioSystem.h"
 #include "Audio/Filters/LowpassFilter.h"
@@ -85,15 +86,11 @@ void Game1App::Tick(const RS::FrameStats& frameStats)
     }
 
     // == Render ==
-    RS::RHI::Device* pDevice = RS::RHI::GetDevice();
-    auto pContext = pDevice->BeginCommandContext("Game1");
-    pContext->SetRenderTarget(m_pColorTarget.get());
-    pContext->ClearColor(*m_pColorTarget);
-    pContext->SetViewportAndScissor(0, 0, m_pColorTarget->GetWidth(), m_pColorTarget->GetHeight());
-
+    // What the pass draws is collected here and copied into it: it is recorded on the render thread.
+    DrawData drawData;
     UpdateEntitiesInstanceData();
-
-    DrawEntites(frameStats, *pContext);
+    drawData.camera = glm::transpose(m_Camera.GetProjection() * m_Camera.GetView());
+    drawData.instances.assign(m_InstanceData.begin(), m_InstanceData.begin() + std::min<size_t>(m_ActiveEntities, m_InstanceData.size()));
 
     static bool isAttacking = false;
     bool firstAttackFrame = false;
@@ -120,7 +117,7 @@ void Game1App::Tick(const RS::FrameStats& frameStats)
     }
 
     if (!isAttacking)
-        DrawPlayer(*pContext);
+        UpdatePlayer(drawData);
     
     if (firstAttackFrame)
     {
@@ -175,7 +172,19 @@ void Game1App::Tick(const RS::FrameStats& frameStats)
     std::string bits = RS::Utils::Format("Bits: {}", g_BitCount);
     RS::TextRenderer::Get()->RenderText(bits, 50, (uint)(RS::Display::Get()->GetHeight() * 0.9f - 100), 1.f, glm::vec3(0.f, 0.f, 1.f));
 
-    RS::TextRenderer::Get()->Render(pContext.get(), m_pColorTarget);
+    drawData.text = RS::TextRenderer::Get()->TakeRenderItems();
+
+    RS::Renderer::Get()->AddPass("Game1",
+        [drawData = std::move(drawData), pColor = m_pColorTarget, pEntities = m_pEntitiesPipeline, pPlayer = m_pPlayerPipeline,
+         pQuad = m_pQuadVertexBuffer, numVertices = m_NumVertices](RS::RHI::CommandContext& context)
+        {
+            context.SetRenderTarget(pColor.get());
+            context.ClearColor(*pColor);
+            context.SetViewportAndScissor(0, 0, pColor->GetWidth(), pColor->GetHeight());
+            DrawEntities(context, drawData, pEntities, pQuad, numVertices);
+            DrawPlayer(context, drawData, pPlayer, pQuad, numVertices);
+            RS::TextRenderer::Get()->Render(context, pColor, drawData.text);
+        });
 
     // Console and notifications on top.
     if (RS::Console::Get()->IsEnabled() || ImGui::HasToastNotifications())
@@ -191,10 +200,8 @@ void Game1App::Tick(const RS::FrameStats& frameStats)
                 ImGui::PopStyleColor(1);
             });
     }
-    RS::ImGuiRenderer::Get()->Render(*m_pColorTarget, pContext.get());
-
-    // Present finishes the context.
-    pDevice->GetSwapChain()->Present(*m_pColorTarget, pContext.get());
+    // ImGui is drawn on top before it is presented.
+    RS::Renderer::Get()->Present(m_pColorTarget);
 }
 
 void Game1App::OnSizeChange(uint32 width, uint32 height, bool isFullscreen, bool windowed)
@@ -302,51 +309,58 @@ RS::RHI::Ref<RS::RHI::GraphicsPipeline> Game1App::CreatePipeline(const std::stri
     return pDevice->CreateGraphicsPipeline(pipelineDesc);
 }
 
-void Game1App::DrawEntites(const RS::FrameStats& frameStats, RS::RHI::CommandContext& context)
+void Game1App::DrawEntities(RS::RHI::CommandContext& context, const DrawData& data, const RS::RHI::Ref<RS::RHI::GraphicsPipeline>& pPipeline,
+    const RS::RHI::Ref<RS::RHI::Buffer>& pQuad, uint32 numVertices)
 {
-    (void)frameStats;
-    if (m_ActiveEntities == 0 || !m_pEntitiesPipeline)
+    if (data.instances.empty() || !pPipeline)
         return;
 
     RS_PROFILE_GPU_SCOPE(context, "Entities");
-    context.SetPipeline(*m_pEntitiesPipeline);
-    context.SetVertexBuffer(0, *m_pQuadVertexBuffer);
+    context.SetPipeline(*pPipeline);
+    context.SetVertexBuffer(0, *pQuad);
 
     struct VertexConstantBufferData
     {
         glm::mat4 camera;
     } vertexViewData;
-    vertexViewData.camera = glm::transpose(m_Camera.GetProjection() * m_Camera.GetView());
+    vertexViewData.camera = data.camera;
     context.SetDynamicConstantBuffer(RootParameter::CBVs, vertexViewData);
-    context.SetDynamicBufferSRV(RootParameter::SRVs, m_ActiveEntities * sizeof(InstanceData), m_InstanceData.data());
-    context.DrawInstanced(m_NumVertices, m_ActiveEntities, 0, 0);
+    context.SetDynamicBufferSRV(RootParameter::SRVs, data.instances.size() * sizeof(InstanceData), data.instances.data());
+    context.DrawInstanced(numVertices, (uint32)data.instances.size(), 0, 0);
 }
 
-void Game1App::DrawPlayer(RS::RHI::CommandContext& context)
+void Game1App::UpdatePlayer(DrawData& drawData)
 {
-    if (!m_pPlayerPipeline)
-        return;
-
-    RS_PROFILE_GPU_SCOPE(context, "Player");
-    context.SetPipeline(*m_pPlayerPipeline);
-    context.SetVertexBuffer(0, *m_pQuadVertexBuffer);
-
-    struct VertexConstantBufferData
-    {
-        glm::mat4 camera;
-        float uvBorderWidth;
-    } vertexViewData;
-
     glm::vec2 mousePos = RS::Input::Get()->GetMousePos() / RS::Display::Get()->GetSize();
     mousePos.y = 1.f - mousePos.y;
     mousePos *= m_WorldSize;
     mousePos -= m_WorldSize * 0.5f;
     m_PlayerPosition = mousePos;
 
-    vertexViewData.camera = glm::transpose(m_Camera.GetProjection() * m_Camera.GetView() * glm::translate(glm::vec3(mousePos, 0.f)) * glm::scale(glm::vec3(m_PlayerSize, 1.f)));
-    vertexViewData.uvBorderWidth = g_PlayerBorderWidth;
+    drawData.drawPlayer = true;
+    drawData.playerTransform = glm::transpose(m_Camera.GetProjection() * m_Camera.GetView() * glm::translate(glm::vec3(mousePos, 0.f)) * glm::scale(glm::vec3(m_PlayerSize, 1.f)));
+    drawData.playerBorderWidth = g_PlayerBorderWidth;
+}
+
+void Game1App::DrawPlayer(RS::RHI::CommandContext& context, const DrawData& data, const RS::RHI::Ref<RS::RHI::GraphicsPipeline>& pPipeline,
+    const RS::RHI::Ref<RS::RHI::Buffer>& pQuad, uint32 numVertices)
+{
+    if (!data.drawPlayer || !pPipeline)
+        return;
+
+    RS_PROFILE_GPU_SCOPE(context, "Player");
+    context.SetPipeline(*pPipeline);
+    context.SetVertexBuffer(0, *pQuad);
+
+    struct VertexConstantBufferData
+    {
+        glm::mat4 camera;
+        float uvBorderWidth;
+    } vertexViewData;
+    vertexViewData.camera = data.playerTransform;
+    vertexViewData.uvBorderWidth = data.playerBorderWidth;
     context.SetDynamicConstantBuffer(RootParameter::CBVs, vertexViewData);
-    context.Draw(m_NumVertices);
+    context.Draw(numVertices);
 }
 
 void Game1App::UpdateEntities(const RS::FrameStats& frameStats)

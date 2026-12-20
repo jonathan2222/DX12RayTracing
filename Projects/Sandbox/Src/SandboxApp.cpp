@@ -12,6 +12,7 @@
 #include "Graphics/RenderCore.h"
 #include "Core/Console.h"
 #include "Render/ImGuiRenderer.h"
+#include "Render/Renderer.h"
 #include "Profiler/Profiler.h"
 
 RS_ADD_GLOBAL_CONSOLE_VAR(bool, "Sandbox.debug1", g_Debug1, false, "A debug bool");
@@ -49,75 +50,81 @@ void SandboxApp::Tick(const RS::FrameStats& frameStats)
         return;
 
     RS_PROFILE_FUNCTION();
-    RHI::Device* pDevice = RHI::GetDevice();
-    auto pContext = pDevice->BeginCommandContext("Sandbox");
+
+    static bool sCameraIsActive = false;
+    if (RS::Input::Get()->IsKeyClicked(RS::Key::C))
     {
-        RS_PROFILE_GPU_SCOPE(*pContext, "Meshes");
-
-        pContext->SetRenderTarget(m_pColorTarget.get(), m_pDepthTarget.get());
-        pContext->ClearColor(*m_pColorTarget);
-        pContext->ClearDepth(*m_pDepthTarget);
-        pContext->SetPipeline(*m_pPipeline);
-        pContext->SetViewportAndScissor(0, 0, m_pColorTarget->GetWidth(), m_pColorTarget->GetHeight());
-
-        struct PixelData
-        {
-            float tint[4] = { 1.0, 1.0, 1.0, 1.0 };
-            uint32 texIndex[4] = { 0, 1, 1, 1 };
-        } pixelData;
-        pContext->SetPushConstants(Param::PixelData, pixelData);
-
-        struct PixelData2
-        {
-            float miscData[4] = { 1.0, 1.0, 1.0, 1.0 };
-        } pixelData2;
-        pContext->SetDynamicConstantBuffer(Param::PixelData2, pixelData2);
-
-        struct VertexData
-        {
-            glm::mat4 transform;
-            glm::mat4 camera;
-        } vertexData;
-
-        static bool sCameraIsActive = false;
-        if (RS::Input::Get()->IsKeyClicked(RS::Key::C))
-        {
-            sCameraIsActive ^= 1;
-            if (sCameraIsActive) RS::Input::Get()->LockMouse();
-            else                 RS::Input::Get()->UnlockMouse();
-        }
-        if (sCameraIsActive)
-            m_Camera.Update(frameStats.frame.currentDT);
-
-        const float scale = 0.5f;
-        vertexData.camera = glm::transpose(m_Camera.GetMatrix());
-        vertexData.transform =
-        {
-            scale, 0.f, 0.f, 0.f,
-            0.f, scale, 0.f, 0.f,
-            0.f, 0.f, scale, 0.0f,
-            0.f, 0.f, 0.f, 1.f
-        };
-        pContext->SetDynamicConstantBuffer(Param::VertexData, vertexData);
-        pContext->SetShaderResource(Param::Textures, 0, *m_pNormalTexture);
-        pContext->SetShaderResource(Param::Textures, 1, *m_pNullTexture);
-
-        pContext->SetVertexBuffer(0, *m_pVertexBuffer);
-        pContext->Draw(m_NumVertices);
-
-        vertexData.transform = glm::transpose(glm::translate(glm::vec3{ g_TranslationX, 0.0f, 0.0f }) * vertexData.transform * glm::rotate(-3.1415f * 0.5f, glm::vec3{ 1.f, 0.f, 0.0f }));
-        pContext->SetDynamicConstantBuffer(Param::VertexData, vertexData);
-        pContext->SetVertexBuffer(0, *m_pVertexBuffer2);
-        pContext->Draw(m_NumVertices2);
+        sCameraIsActive ^= 1;
+        if (sCameraIsActive) RS::Input::Get()->LockMouse();
+        else                 RS::Input::Get()->UnlockMouse();
     }
+    if (sCameraIsActive)
+        m_Camera.Update(frameStats.frame.currentDT);
+
+    // Everything the pass reads, copied now: it is recorded on the render thread while the next frame is updated.
+    struct VertexData
+    {
+        glm::mat4 transform;
+        glm::mat4 camera;
+    };
+    const float scale = 0.5f;
+    VertexData sword;
+    sword.camera = glm::transpose(m_Camera.GetMatrix());
+    sword.transform =
+    {
+        scale, 0.f, 0.f, 0.f,
+        0.f, scale, 0.f, 0.f,
+        0.f, 0.f, scale, 0.0f,
+        0.f, 0.f, 0.f, 1.f
+    };
+    VertexData suzanne = sword;
+    suzanne.transform = glm::transpose(glm::translate(glm::vec3{ g_TranslationX, 0.0f, 0.0f }) * sword.transform * glm::rotate(-3.1415f * 0.5f, glm::vec3{ 1.f, 0.f, 0.0f }));
+
+    RS::Renderer::Get()->AddPass("Sandbox Meshes",
+        [pPipeline = m_pPipeline, pColor = m_pColorTarget, pDepth = m_pDepthTarget, pNormalTexture = m_pNormalTexture,
+         pNullTexture = m_pNullTexture, pVertexBuffer = m_pVertexBuffer, pVertexBuffer2 = m_pVertexBuffer2,
+         numVertices = m_NumVertices, numVertices2 = m_NumVertices2, sword, suzanne](RHI::CommandContext& context)
+        {
+            context.SetRenderTarget(pColor.get(), pDepth.get());
+            context.ClearColor(*pColor);
+            context.ClearDepth(*pDepth);
+            context.SetPipeline(*pPipeline);
+            context.SetViewportAndScissor(0, 0, pColor->GetWidth(), pColor->GetHeight());
+
+            struct PixelData
+            {
+                float tint[4] = { 1.0, 1.0, 1.0, 1.0 };
+                uint32 texIndex[4] = { 0, 1, 1, 1 };
+            } pixelData;
+            context.SetPushConstants(Param::PixelData, pixelData);
+
+            struct PixelData2
+            {
+                float miscData[4] = { 1.0, 1.0, 1.0, 1.0 };
+            } pixelData2;
+            context.SetDynamicConstantBuffer(Param::PixelData2, pixelData2);
+
+            context.SetDynamicConstantBuffer(Param::VertexData, sword);
+            context.SetShaderResource(Param::Textures, 0, *pNormalTexture);
+            context.SetShaderResource(Param::Textures, 1, *pNullTexture);
+            if (pVertexBuffer)
+            {
+                context.SetVertexBuffer(0, *pVertexBuffer);
+                context.Draw(numVertices);
+            }
+
+            context.SetDynamicConstantBuffer(Param::VertexData, suzanne);
+            if (pVertexBuffer2)
+            {
+                context.SetVertexBuffer(0, *pVertexBuffer2);
+                context.Draw(numVertices2);
+            }
+        });
 
     if (RS::Console::Get()->IsEnabled())
         RS::ImGuiRenderer::Get()->Draw([]() { RS::Console::Get()->Render(); });
-    // Draws the console and the profiler overlay (when open) on top of the scene.
-    RS::ImGuiRenderer::Get()->Render(*m_pColorTarget, pContext.get());
-
-    // Present finishes the context.
-    pDevice->GetSwapChain()->Present(*m_pColorTarget, pContext.get());
+    // The console and the profiler overlay (when open) are drawn on top of the scene.
+    RS::Renderer::Get()->Present(m_pColorTarget);
 }
 
 void SandboxApp::Init()

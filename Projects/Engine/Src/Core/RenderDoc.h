@@ -2,6 +2,8 @@
 
 #include <renderdoc/renderdoc_app.h>
 
+#include <mutex>
+
 namespace RS
 {
     /*
@@ -16,6 +18,9 @@ namespace RS
           - Key F10 (F12/Print Screen are also handled by RenderDoc itself).
           - Launch with "-renderDocCaptureFrame <N>" to capture frame N automatically, add "-renderDocNoUI" to not open the UI.
         Captures are written to "<working directory>/Captures/".
+
+        Threads: the capture is started and ended by the Renderer on the render thread; captures can be requested from
+        any thread.
     */
     class RenderDoc
     {
@@ -27,11 +32,14 @@ namespace RS
         void TakeCapture();
         void TakeMultiFrameCapture(uint32 numFrames);
 
-        // Call at the start and end of every frame.
+        // Game thread, once per frame: reads the capture key.
+        void Update();
+
+        // Call at the start and end of every rendered frame (the Renderer does).
         void StartFrameCapture();
         void EndFrameCapture();
 
-        std::string GetLastCapturePath() const { return m_LastCapturePath; }
+        std::string GetLastCapturePath() const { std::lock_guard<std::mutex> lock(m_Mutex); return m_LastCapturePath; }
 
     private:
         bool FetchAPI();
@@ -39,6 +47,8 @@ namespace RS
         void* GetDevicePointer() const;
 
         RENDERDOC_API_1_1_2* m_pRenderDocAPI = nullptr;
+
+        mutable std::mutex m_Mutex; // The members below.
 
         uint32 m_FrameCounter = 0;
         uint32 m_CaptureFrame = 0;     // 0: no capture is requested.

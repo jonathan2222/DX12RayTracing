@@ -130,6 +130,7 @@ void RenderDoc::TakeMultiFrameCapture(uint32 numFrames)
         RS_LOG_WARNING("[RenderDoc] Cannot capture: RenderDoc is not loaded. Launch with -injectRenderDoc or start the application from RenderDoc.");
         return;
     }
+    std::lock_guard<std::mutex> lock(m_Mutex);
     if (m_CaptureFrame != 0)
     {
         RS_LOG_WARNING("[RenderDoc] A capture is already in progress.");
@@ -141,8 +142,15 @@ void RenderDoc::TakeMultiFrameCapture(uint32 numFrames)
     RS_LOG_INFO("[RenderDoc] Capturing {} frame(s) starting at frame {}.", m_MaxCaptureFrames, m_CaptureFrame);
 }
 
+void RS::RenderDoc::Update()
+{
+    if (m_pRenderDocAPI && Input::Get()->IsKeyClicked(Key::F10))
+        TakeCapture();
+}
+
 void RS::RenderDoc::StartFrameCapture()
 {
+    std::lock_guard<std::mutex> lock(m_Mutex);
     m_FrameCounter++;
 
     if (!m_pRenderDocAPI)
@@ -153,9 +161,6 @@ void RS::RenderDoc::StartFrameCapture()
         m_MaxCaptureFrames = 1;
         m_CaptureFrame = m_FrameCounter;
     }
-
-    if (Input::Get()->IsKeyClicked(Key::F10))
-        TakeCapture();
 
     if (m_CaptureFrame == 0 || m_FrameCounter < m_CaptureFrame)
         return;
@@ -177,6 +182,7 @@ void RS::RenderDoc::StartFrameCapture()
 
 void RS::RenderDoc::EndFrameCapture()
 {
+    std::lock_guard<std::mutex> lock(m_Mutex);
     if (!m_pRenderDocAPI || !m_IsCapturing)
         return;
 

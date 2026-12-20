@@ -12,6 +12,7 @@
 #include "glm/vec3.hpp"
 
 #include "Audio/Sound.h"
+#include "Graphics/TextRenderer.h"
 
 class Game1App : public RS::IDisplaySizeChange
 {
@@ -33,8 +34,13 @@ private:
 
 	void UpdateEntities(const RS::FrameStats& frameStats);
 
-	void DrawEntites(const RS::FrameStats& frameStats, RS::RHI::CommandContext& context);
-	void DrawPlayer(RS::RHI::CommandContext& context);
+	struct DrawData;
+	void UpdatePlayer(DrawData& drawData);
+	// Recorded on the render thread, so they only read the frame's DrawData.
+	static void DrawEntities(RS::RHI::CommandContext& context, const DrawData& data, const RS::RHI::Ref<RS::RHI::GraphicsPipeline>& pPipeline,
+		const RS::RHI::Ref<RS::RHI::Buffer>& pQuad, uint32 numVertices);
+	static void DrawPlayer(RS::RHI::CommandContext& context, const DrawData& data, const RS::RHI::Ref<RS::RHI::GraphicsPipeline>& pPipeline,
+		const RS::RHI::Ref<RS::RHI::Buffer>& pQuad, uint32 numVertices);
 
 	void SpawnEnemy(Entity::Type type, float initialSpeed);
 	void SpawnBit(const glm::vec2& pos, const glm::vec2& initialSpeed);
@@ -72,6 +78,17 @@ private:
 		uint padding2;
 	};
 	std::vector<InstanceData> m_InstanceData; // Uploaded every frame.
+
+	// One frame's drawing, copied into the render pass.
+	struct DrawData
+	{
+		glm::mat4 camera;
+		std::vector<InstanceData> instances;
+		bool drawPlayer = false;
+		glm::mat4 playerTransform;
+		float playerBorderWidth = 0.f;
+		std::vector<RS::TextRenderer::RenderItem> text;
+	};
 
 	// Game data
 	glm::vec2 m_WorldSize;

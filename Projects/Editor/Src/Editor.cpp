@@ -12,6 +12,7 @@
 #include "Windows/Hierarchy.h"
 #include "Windows/Properties.h"
 #include "Profiler/Profiler.h"
+#include "Render/Renderer.h"
 #include "Core/Remote/RemoteControl.h"
 #include "Scene/SceneManager.h"
 #include "Scene/SceneRemote.h"
@@ -205,10 +206,12 @@ void RSE::Editor::Present()
         }
     }
 
-    auto pContext = pDevice->BeginCommandContext("Editor");
-    pContext->ClearColor(*m_pWindowTarget);
-    RS::ImGuiRenderer::Get()->Render(*m_pWindowTarget, pContext.get());
-    pDevice->GetSwapChain()->Present(*m_pWindowTarget, pContext.get());
+    // The editor is all ImGui: clear the window, and the Renderer draws ImGui on it and presents it.
+    RS::Renderer::Get()->AddPass("Editor Clear", [pTarget = m_pWindowTarget](RS::RHI::CommandContext& context)
+        {
+            context.ClearColor(*pTarget);
+        });
+    RS::Renderer::Get()->Present(m_pWindowTarget);
 }
 
 void RSE::Editor::Resize(uint32 /*width*/, uint32 /*height*/)

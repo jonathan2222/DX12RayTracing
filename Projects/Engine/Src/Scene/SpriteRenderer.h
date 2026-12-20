@@ -19,11 +19,18 @@ namespace RS
 		  test against 'pDepthTarget' (reversed depth, cleared to 0), so sprites that cross each other are cut
 		  correctly. Fully transparent pixels write no depth.
 
-		The caller owns the targets and the camera:
+		The sprites are collected on the game thread and drawn in a render pass on the render thread. The caller owns
+		the targets and the camera:
 
-			ctx->SetRenderTarget(pTarget, pDepth);
-			ctx->SetViewportAndScissor(0, 0, w, h);
-			spriteRenderer.Render(*ctx, level, viewProjection, options);
+			SpriteDrawList sprites = spriteRenderer.Extract(level, viewProjection, options);	// Game thread.
+			Renderer::Get()->AddPass("Sprites", [sprites = std::move(sprites), pTarget, pDepth](RHI::CommandContext& ctx)
+				{
+					ctx.SetRenderTarget(pTarget.get(), pDepth.get());
+					ctx.SetViewportAndScissor(0, 0, w, h);
+					SpriteRenderer::Draw(ctx, sprites);
+				});
+
+		The draw list holds everything it draws with (vertices, textures, pipeline), so it can outlive the level's state.
 
 		Textures are loaded from the Textures asset folder the first time a sprite uses them and kept until Release.
 		A texture that cannot be loaded is drawn magenta.
@@ -38,6 +45,32 @@ namespace RS
 		bool		depthTest = false;					// BackToFront only. The depth target must be bound.
 	};
 
+	// The sprites of one view, ready to draw: made by SpriteRenderer::Extract, drawn by SpriteRenderer::Draw.
+	struct SpriteDrawList
+	{
+		struct Vertex
+		{
+			glm::vec3 position;
+			glm::vec4 color;
+			glm::vec2 uv;
+		};
+		// A run of sprites that share a texture.
+		struct Batch
+		{
+			RHI::Ref<RHI::Texture> pTexture;
+			uint32 firstVertex = 0;
+			uint32 vertexCount = 0;
+		};
+
+		RHI::Ref<RHI::GraphicsPipeline> pPipeline;
+		glm::mat4 viewProjection = glm::mat4(1.f);
+		std::vector<Vertex> vertices;
+		std::vector<Batch> batches;
+		uint32 spriteCount = 0;
+
+		bool IsEmpty() const { return vertices.empty() || !pPipeline; }
+	};
+
 	class SpriteRenderer
 	{
 	public:
@@ -47,14 +80,18 @@ namespace RS
 		void Release();
 		bool IsReady() const { return m_pPipeline != nullptr; }
 
-		void Render(RHI::CommandContext& context, const Level& level, const glm::mat4& viewProjection,
-			const SpriteRenderOptions& options = {});
+		// Game thread: the visible sprites of 'level', in order, as seen with 'viewProjection'. Loads the textures
+		// they use the first time.
+		SpriteDrawList Extract(const Level& level, const glm::mat4& viewProjection, const SpriteRenderOptions& options = {});
+		// Records 'list' into 'context' (render thread). The render target (and depth target, when the list was made
+		// with a depth test) must be bound.
+		static void Draw(RHI::CommandContext& context, const SpriteDrawList& list);
 
 		uint32 GetLastSpriteCount() const { return m_LastSpriteCount; }
 		uint32 GetLastDrawCount() const { return m_LastDrawCount; }
 
 	private:
-		RHI::Texture* GetTexture(const std::string& path);
+		const RHI::Ref<RHI::Texture>& GetTexture(const std::string& path);
 
 	private:
 		RHI::Ref<RHI::GraphicsPipeline>	m_pPipeline;

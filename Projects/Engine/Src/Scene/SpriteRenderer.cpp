@@ -11,12 +11,7 @@ namespace RS
 {
 	namespace
 	{
-		struct SpriteVertex
-		{
-			glm::vec3 position;
-			glm::vec4 color;
-			glm::vec2 uv;
-		};
+		using SpriteVertex = SpriteDrawList::Vertex;
 
 		// What Sprite.rshader reads.
 		struct SpriteBindings : public RHI::ShaderBindings
@@ -85,15 +80,15 @@ namespace RS
 		m_pDepthPipeline.reset();
 	}
 
-	void SpriteRenderer::Render(RHI::CommandContext& context, const Level& level, const glm::mat4& viewProjection,
-		const SpriteRenderOptions& options)
+	SpriteDrawList SpriteRenderer::Extract(const Level& level, const glm::mat4& viewProjection, const SpriteRenderOptions& options)
 	{
 		m_LastSpriteCount = 0;
 		m_LastDrawCount = 0;
+		SpriteDrawList list;
 		if (!m_pPipeline)
-			return;
+			return list;
 
-		RS_PROFILE_SCOPE_G("Scene", "Sprites", 0);
+		RS_PROFILE_SCOPE_G("Scene", "Extract Sprites", 0);
 		const ECS::Registry& registry = level.GetRegistry();
 
 		// The visible sprites, in draw order.
@@ -116,19 +111,19 @@ namespace RS
 		if (backToFront) // Stable, so sprites at the same depth keep their draw order.
 			std::stable_sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return a.depth > b.depth; });
 
-		// Build the vertices, and the runs of sprites that share a texture.
-		struct Batch { RHI::Texture* pTexture; uint32 firstVertex; uint32 vertexCount; };
-		std::vector<SpriteVertex> vertices;
-		std::vector<Batch> batches;
-		vertices.reserve(items.size() * 6);
+		const bool depthTest = backToFront && options.depthTest && m_pDepthPipeline;
+		list.pPipeline = depthTest ? m_pDepthPipeline : m_pPipeline;
+		list.viewProjection = viewProjection;
+		list.vertices.reserve(items.size() * 6);
 
+		// Build the vertices, and the runs of sprites that share a texture.
 		static const glm::vec2 corners[6] = { {-0.5f, -0.5f}, {0.5f, -0.5f}, {0.5f, 0.5f}, {-0.5f, -0.5f}, {0.5f, 0.5f}, {-0.5f, 0.5f} };
 		for (const Item& item : items)
 		{
 			const SpriteComponent* pSprite = item.pSprite;
-			RHI::Texture* pTexture = pSprite->texture.empty() ? m_pWhiteTexture.get() : GetTexture(pSprite->texture);
-			if (batches.empty() || batches.back().pTexture != pTexture)
-				batches.push_back({ pTexture, (uint32)vertices.size(), 0 });
+			const RHI::Ref<RHI::Texture>& pTexture = pSprite->texture.empty() ? m_pWhiteTexture : GetTexture(pSprite->texture);
+			if (list.batches.empty() || list.batches.back().pTexture != pTexture)
+				list.batches.push_back({ pTexture, (uint32)list.vertices.size(), 0 });
 
 			for (const glm::vec2& corner : corners)
 			{
@@ -136,35 +131,40 @@ namespace RS
 				vertex.position = glm::vec3(item.world * glm::vec4(corner * pSprite->size, 0.f, 1.f));
 				vertex.color = pSprite->color;
 				vertex.uv = glm::vec2(corner.x + 0.5f, 0.5f - corner.y); // Texture rows go down, Y goes up.
-				vertices.push_back(vertex);
+				list.vertices.push_back(vertex);
 			}
-			batches.back().vertexCount += 6;
-			++m_LastSpriteCount;
+			list.batches.back().vertexCount += 6;
+			++list.spriteCount;
 		}
 
-		if (vertices.empty())
+		m_LastSpriteCount = list.spriteCount;
+		m_LastDrawCount = (uint32)list.batches.size();
+		return list;
+	}
+
+	void SpriteRenderer::Draw(RHI::CommandContext& context, const SpriteDrawList& list)
+	{
+		if (list.IsEmpty())
 			return;
 
 		RS_RHI_SCOPED_EVENT(context, "Sprites");
-		const bool depthTest = backToFront && options.depthTest && m_pDepthPipeline;
-		context.SetPipeline(depthTest ? *m_pDepthPipeline : *m_pPipeline);
-		context.SetDynamicVertexBuffer(0, vertices.size(), sizeof(SpriteVertex), vertices.data());
+		context.SetPipeline(*list.pPipeline);
+		context.SetDynamicVertexBuffer(0, list.vertices.size(), sizeof(SpriteVertex), list.vertices.data());
 		SpriteBindings bindings;
-		bindings.viewProjection = viewProjection;
-		for (const Batch& batch : batches)
+		bindings.viewProjection = list.viewProjection;
+		for (const SpriteDrawList::Batch& batch : list.batches)
 		{
-			bindings.spriteTexture = batch.pTexture;
+			bindings.spriteTexture = batch.pTexture.get();
 			context.SetBindings(bindings);
 			context.Draw(batch.vertexCount, batch.firstVertex);
-			++m_LastDrawCount;
 		}
 	}
 
-	RHI::Texture* SpriteRenderer::GetTexture(const std::string& path)
+	const RHI::Ref<RHI::Texture>& SpriteRenderer::GetTexture(const std::string& path)
 	{
 		auto it = m_Textures.find(path);
 		if (it != m_Textures.end())
-			return it->second.get();
+			return it->second;
 
 		RHI::Device* pDevice = RHI::GetDevice();
 		RHI::Ref<RHI::Texture> pTexture;
@@ -182,8 +182,6 @@ namespace RS
 			const uint32 magenta = 0xFFFF00FF;
 			pTexture = pDevice->CreateTexture2D(path + " (missing)", 1, 1, Format::RGBA8_UNORM, &magenta);
 		}
-		RHI::Texture* pResult = pTexture.get();
-		m_Textures[path] = std::move(pTexture);
-		return pResult;
+		return m_Textures[path] = std::move(pTexture);
 	}
 }

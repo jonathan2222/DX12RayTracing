@@ -63,6 +63,14 @@ namespace RS::Profiler
 	// Reads the toggle keys and queues the overlay for ImGuiRenderer. Call after Input::PreUpdate and before the app draws.
 	void Update();
 	void EndFrame();
+	// The index of the frame the game thread is in (the frame EndFrame closes).
+	uint64 GetFrameIndex();
+	// Renderer hooks. With a render thread the GPU work of a frame is recorded after the game thread ended the frame, so
+	// the renderer brackets it: SetGpuFramesExternal(true) once, then BeginGpuFrame(index of the game frame) and
+	// EndGpuFrame around the GPU work of each frame, on the render thread. Without it BeginFrame/EndFrame do this.
+	void SetGpuFramesExternal(bool external);
+	void BeginGpuFrame(uint64 frameIndex);
+	void EndGpuFrame();
 
 	// -------------------------------------------------------- Timers --------------------------------------------------------
 	// Registers a timer, or returns the existing one with the same group, name and type. Thread safe.

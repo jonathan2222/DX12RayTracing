@@ -14,6 +14,7 @@
 
 // TODO: Remove this when in relase build!
 #include "Render/ImGuiRenderer.h"
+#include "Render/Renderer.h"
 
 #include "Audio/AudioSystem.h"
 #include "Profiler/Profiler.h"
@@ -90,11 +91,20 @@ void EngineLoop::Init()
 
     AudioSystem::Get()->Init();
 
+    // After the profiler: the render thread drives the profiler's GPU frames.
+    RendererDesc rendererDesc;
+    rendererDesc.singleThreaded = LaunchArguments::Contains(LaunchParams::singleThreadedRender);
+    rendererDesc.pRenderDoc = &m_RenderDoc;
+    Renderer::Get()->Init(rendererDesc);
+
     InitConsoleCommands();
 }
 
 void EngineLoop::Release()
 {
+    // First: the render thread uses the device, the profiler and RenderDoc.
+    Renderer::Get()->Release();
+
 #if RS_REMOTE_CONTROL_ENABLED
     RemoteControl::Release();
 #endif
@@ -123,8 +133,6 @@ void EngineLoop::Run()
         m_FrameTimer.Begin();
         RS_PROFILE_BEGIN_FRAME();
 
-        m_RenderDoc.StartFrameCapture();
-
         {
             RS_PROFILE_SCOPE_G("Engine", "PollEvents", 0);
             pDisplay->PollEvents();
@@ -141,6 +149,9 @@ void EngineLoop::Run()
             if (RS::Input::Get()->IsKeyPressed(RS::Key::ESCAPE))
                 pDisplay->Close();
         }
+
+        // RenderDoc capture by pressing F10. The capture itself is taken on the render thread.
+        m_RenderDoc.Update();
 
         // Toggle fullscreen by pressing F11
         {
@@ -167,15 +178,14 @@ void EngineLoop::Run()
                 // TODO: Remove this when in Relase build!
                 //m_DebugWindowsManager.FixedTick();
             });
-        // Releases resources the GPU is done with and reports graphics debug layer messages.
-        {
-            RS_PROFILE_SCOPE_G("Engine", "Device BeginFrame", 0);
-            RHI::GetDevice()->BeginFrame();
-        }
         {
             RS_PROFILE_SCOPE_G("Engine", "Tick", 0);
             Tick(m_FrameStats);
         }
+
+        // Builds the ImGui frame and hands the frame's passes to the render thread. Waits while the render thread is
+        // still busy with the previous frame.
+        Renderer::Get()->SubmitFrame();
 
         // TODO: Remove this when in Relase build!
         //RS::ImGuiRenderer::Get()->Draw([&]()
@@ -184,8 +194,6 @@ void EngineLoop::Run()
         //    });
 
         RS::Input::Get()->PostUpdate(m_FrameStats.frame.currentDT);
-
-        m_RenderDoc.EndFrameCapture();
 
         RS_PROFILE_END_FRAME();
 
@@ -205,6 +213,9 @@ void EngineLoop::Run()
             pDisplay->Close();
         }
     }
+
+    // The application releases its resources and ImGui after Run returns, so no frame may still be recorded then.
+    Renderer::Get()->Flush();
 }
 
 void EngineLoop::FixedTick()
@@ -317,8 +328,12 @@ void RS::EngineLoop::OnSizeChange(uint32 width, uint32 height, bool isFullscreen
     if (width == 0 || height == 0)
         return; // Minimized.
 
-    if (RHI::Device* pDevice = RHI::GetDevice(); pDevice && pDevice->GetSwapChain())
-        pDevice->GetSwapChain()->Resize(width, height);
+    // The render thread presents, so it also resizes the swap chain, before it records the next frame.
+    Renderer::Get()->Enqueue([width, height]()
+        {
+            if (RHI::Device* pDevice = RHI::GetDevice(); pDevice && pDevice->GetSwapChain())
+                pDevice->GetSwapChain()->Resize(width, height);
+        });
 
     //if (!DX12Core3::Get()->WindowSizeChanged(width, height, isFullscreen, windowed, false))
     //    return;

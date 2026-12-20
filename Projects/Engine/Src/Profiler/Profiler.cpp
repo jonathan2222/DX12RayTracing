@@ -52,6 +52,7 @@ namespace RS::Profiler
 			ProfilerDesc desc;
 
 			uint64 frameIndex = 0;
+			std::atomic<bool> gpuFramesExternal = false;	// The renderer calls BeginGpuFrame/EndGpuFrame.
 			uint64 frameBegin = 0;
 			uint64 lastFrameEnd = 0;
 			bool inFrame = false;
@@ -369,7 +370,8 @@ namespace RS::Profiler
 		void ProcessGpuResults(bool wait)
 		{
 			State& state = GetState();
-			for (GPU::CompletedFrame& completed : GPU::TakeCompletedFrames(wait))
+			// Only frames whose record exists: the render thread may finish the GPU work of a frame before EndFrame.
+			for (GPU::CompletedFrame& completed : GPU::TakeCompletedFrames(wait, state.frameIndex))
 			{
 				auto it = std::find_if(state.awaitingGpu.begin(), state.awaitingGpu.end(), [&](const FrameRef& f) { return f->frameIndex == completed.frameIndex; });
 				if (it == state.awaitingGpu.end())
@@ -524,7 +526,30 @@ namespace RS::Profiler
 
 		state.frameBegin = state.lastFrameEnd != 0 ? state.lastFrameEnd : GetTicks();
 		state.inFrame = true;
-		GPU::BeginFrame(state.frameIndex);
+		if (!state.gpuFramesExternal)
+			GPU::BeginFrame(state.frameIndex);
+	}
+
+	uint64 GetFrameIndex()
+	{
+		return GetState().frameIndex;
+	}
+
+	void SetGpuFramesExternal(bool external)
+	{
+		GetState().gpuFramesExternal = external;
+	}
+
+	void BeginGpuFrame(uint64 frameIndex)
+	{
+		if (GetState().initialized)
+			GPU::BeginFrame(frameIndex);
+	}
+
+	void EndGpuFrame()
+	{
+		if (GetState().initialized)
+			GPU::EndFrame();
 	}
 
 	void Update()
@@ -587,7 +612,8 @@ namespace RS::Profiler
 		pFrame->cpuBegin = state.frameBegin;
 		pFrame->cpuEnd = now;
 
-		GPU::EndFrame();
+		if (!state.gpuFramesExternal)
+			GPU::EndFrame();
 		CPU::CollectFrame(*pFrame);
 		Counters::UpdateSystemCounters(state.ring.GetMemoryUsage());
 		Counters::Sample(pFrame->counters);
