@@ -148,6 +148,7 @@ void RSE::Editor::Render()
     if (io.ConfigFlags & ImGuiConfigFlags_DockingEnable)
     {
         ImGuiID dockspace_id = ImGui::GetID("MyDockSpace");
+        SaveSelectedDockTabs();
         SetupDefaultLayout(dockspace_id);
         ImGui::DockSpace(dockspace_id, ImVec2(0.0f, 0.0f), m_DockspaceFlags);
     }
@@ -158,6 +159,7 @@ void RSE::Editor::Render()
 
     for (EditorWindow* pWindow : m_EditorWindows)
         pWindow->SuperRender();
+    RestoreSelectedDockTabs();
 
     // Level changes the windows asked for while drawing.
     std::vector<std::function<void()>> actions;
@@ -320,6 +322,56 @@ void RSE::Editor::SetupDefaultLayout(ImGuiID dockspaceId)
     ImGui::DockBuilderDockWindow(Properties::Name, rightId);
     ImGui::DockBuilderDockWindow("Canvas", centerId);
     ImGui::DockBuilderFinish(dockspaceId);
+}
+
+void RSE::Editor::SaveSelectedDockTabs()
+{
+    // Called at the start of the first frame, after imgui.ini built the dock nodes and before any window is submitted.
+    static bool s_Saved = false;
+    if (s_Saved)
+        return;
+    s_Saved = true;
+
+    for (const ImGuiStorage::ImGuiStoragePair& pair : GImGui->DockContext.Nodes.Data)
+        if (const ImGuiDockNode* pNode = static_cast<const ImGuiDockNode*>(pair.val_p); pNode && pNode->SelectedTabId)
+            m_SavedDockTabs.emplace_back(pNode->ID, pNode->SelectedTabId);
+}
+
+void RSE::Editor::RestoreSelectedDockTabs()
+{
+    // Every window takes focus on the frame it first appears, and focusing a docked window selects its tab. At startup each
+    // dock node would therefore show the window submitted last (and save that) instead of the tab selected when the editor
+    // closed. Select the saved tabs again for the first frames, until the windows are in their nodes' tab bars.
+    if (m_DockTabRestoreFrames <= 0)
+        return;
+    --m_DockTabRestoreFrames;
+
+    ImGuiContext& g = *GImGui;
+    ImGuiWindow* pFocus = nullptr;
+    for (const auto& [nodeId, tabId] : m_SavedDockTabs)
+    {
+        ImGuiDockNode* pNode = ImGui::DockContextFindNodeByID(&g, nodeId);
+        if (!pNode)
+            continue;
+
+        for (ImGuiWindow* pWindow : pNode->Windows)
+        {
+            if (pWindow->TabId != tabId)
+                continue;
+
+            pNode->SelectedTabId = tabId;
+            if (pNode->TabBar)
+                pNode->TabBar->SelectedTabId = pNode->TabBar->NextSelectedTabId = tabId;
+            // The focused window's tab is selected in its node every frame, so focus one of the saved tabs (the canvas if it is one).
+            if (!pFocus || pNode->IsCentralNode())
+                pFocus = pWindow;
+        }
+    }
+
+    if (pFocus)
+        ImGui::FocusWindow(pFocus);
+    if (m_DockTabRestoreFrames == 0)
+        m_SavedDockTabs.clear();
 }
 
 RS::Level* RSE::Editor::GetLevel()

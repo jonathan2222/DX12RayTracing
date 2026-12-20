@@ -76,6 +76,8 @@ namespace RSE
 
 		void RegisterEditorWindows();
 		void SetupDefaultLayout(ImGuiID dockspaceId);
+		void SaveSelectedDockTabs();
+		void RestoreSelectedDockTabs();
 		void RegisterRemoteCommands();
 		void UnregisterRemoteCommands();
 
@@ -88,6 +90,8 @@ namespace RSE
 		void SavePersistentData();
 	private:
 		ImGuiDockNodeFlags m_DockspaceFlags = ImGuiDockNodeFlags_PassthruCentralNode;
+		std::vector<std::pair<ImGuiID, ImGuiID>> m_SavedDockTabs;	// Dock node -> the tab selected in imgui.ini.
+		int m_DockTabRestoreFrames = 3;
 
 		std::vector<EditorWindow*> m_EditorWindows;
 
