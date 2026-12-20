@@ -9,6 +9,8 @@
 
 #if RS_PROFILER_ENABLED
 
+namespace RS::Profiler { class Overlay; }
+
 namespace RS::Profiler::Core
 {
 	// What the overlay shows: a loaded file, else the frozen snapshot, else the live ring.
@@ -40,6 +42,12 @@ namespace RS::Profiler::Core
 
 	// Exports frames [first, first + count) of the view source. Returns the path or "".
 	std::string ExportChromeTrace(size_t first, size_t count);
+
+	// True while SaveLastFrames is still writing its file on the ProfilerWriter thread.
+	bool IsSaving();
+	// Index the next completed frame will get.
+	uint64 GetNextFrameIndex();
+	Overlay& GetOverlay();
 
 	// A short status message for the overlay (saved files, errors). Empty when there is none.
 	const std::string& GetStatusMessage();

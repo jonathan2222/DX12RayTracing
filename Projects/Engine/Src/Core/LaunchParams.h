@@ -15,3 +15,5 @@ DEF_LAUNCH_PARAM(stablePowerState, 0, "Lock the GPU clocks for repeatable GPU ti
 DEF_LAUNCH_PARAM(profile, 1, "Open the profiler overlay with a recorded .rsprof file at startup.")
 DEF_LAUNCH_PARAM(logInput, 0, "Log every key, mouse button and scroll event, and where it went (game, ImGui or an exclusive capture).")
 DEF_LAUNCH_PARAM(logInputCursor, 0, "With logInput, also log every cursor move. Very noisy.")
+DEF_LAUNCH_PARAM(noRemoteControl, 0, "Do not listen for remote control connections (EngineMCP).")
+DEF_LAUNCH_PARAM(remoteControlPort, 1, "Listen for remote control connections (EngineMCP) on this port instead of the first free one in 47600-47615.")

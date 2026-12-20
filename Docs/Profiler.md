@@ -132,6 +132,11 @@ capture at startup. `-stablePowerState` asks the driver for stable GPU clocks (n
 | `profiler.group <name> on\|off` | Show or hide a group in the overlay. |
 | `profiler.stats [filter]` | Print the per timer statistics to the console and the log. |
 
+### AI agents
+
+Agents can drive the profiler through the `engine-mcp` MCP server: read frame times and timer stats, inspect the slowest
+frame, measure the next N frames, record and load captures. See [EngineMCP.md](EngineMCP.md).
+
 ## Settings
 
 The overlay settings are saved in the engine Config under `Profiler/...` (opacity, reference, FPS axis, vivid colors,

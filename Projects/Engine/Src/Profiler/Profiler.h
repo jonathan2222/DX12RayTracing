@@ -51,6 +51,7 @@ namespace RS::Profiler
 		bool enableOverlay = true;			// PAUSE toggles the overlay (needs ImGuiRenderer).
 		bool loadSettings = true;			// Read and write the overlay settings in Config.
 		bool registerConsoleCommands = true;// profiler.* console commands.
+		bool registerRemoteCommands = true;	// profiler.* remote control commands (EngineMCP).
 	};
 
 	// ----------------------------------------------------- Engine hooks -----------------------------------------------------

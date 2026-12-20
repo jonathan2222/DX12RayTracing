@@ -1,0 +1,115 @@
+# EngineMCP: letting AI agents control the engine
+
+EngineMCP is an [MCP](https://modelcontextprotocol.io) server. With it, Claude Code (or any MCP client) can find, start
+and control running engine applications. Right now it covers the [profiler](Profiler.md); other features are added by
+registering more engine commands (see [Adding commands](#adding-commands)).
+
+It has two parts:
+
+| Part | Where | What it does |
+| --- | --- | --- |
+| Remote control | `Projects/Engine/Src/Core/Remote/` | Every Debug and Release application listens on `127.0.0.1`, ports 47600-47615 (the first free one). Commands run on the main thread once per frame, right after the profiler's `EndFrame`. |
+| Bridge | `Tools/EngineMCP/` (`EngineMCP.exe`) | Speaks MCP over stdio. It finds applications by probing the ports, starts them, and offers every engine command as an MCP tool. |
+
+## Setup
+
+1. Run `Premake vs2022.bat`, then build **EngineMCP** in **Release** (it is in the *Tools* folder of the solution).
+2. `.mcp.json` in the repository root already lists the server as `engine-mcp`. Restart Claude Code, or reconnect with
+   `/mcp`.
+3. Build the applications you want to control (Debug or Release). The bridge starts the executables from `Build/bin/`.
+
+Claude Code starts and stops `EngineMCP.exe` itself; you never run it by hand. If the exe is rebuilt while Claude Code
+is running, reconnect with `/mcp`.
+
+## Tools
+
+The bridge's own tools:
+
+| Tool | Use |
+| --- | --- |
+| `engine_list_instances` | Running applications: port, app, pid, config, working directory, frame, and which one is connected. |
+| `engine_launch` | Starts `Build/bin/<config>-windows-x86_64-x64/<app>/<app>.exe` in its project folder (`Projects/<app>` or `Projects/Games/<app>`), waits until its main loop runs and connects. Arguments: `app`, `config` (`Release` by default), `args`, `waitSeconds`. |
+| `engine_connect` | Connects to an application by `port`, `pid` or `app`. Not needed when only one application runs: engine tools then connect by themselves. |
+| `engine_commands` | The connected application's commands with their parameter schemas. |
+| `engine_call` | Runs any engine command by its engine name (`profiler.stats`) with a `params` object. |
+
+Engine commands (tool name = command name with `_` for `.`):
+
+| Command | What it returns or does |
+| --- | --- |
+| `engine.info` | App, pid, exe, working directory, config, frame, average FPS, window size and title, vsync. |
+| `engine.wait_frames` | Answers after N more frames. |
+| `engine.quit` | Closes the application normally. The bridge answers when the process has exited. |
+| `profiler.status` | Frame counter, history size, frozen, overlay state, recording progress, last CPU/GPU frame time, threads. |
+| `profiler.frames` | Frame time summary over the newest N frames: avg/min/p50/p90/p95/p99/max of the CPU and GPU frame time, FPS, hitches and the slowest frames. |
+| `profiler.stats` | Per timer avg/min/p50/p95/max/last, exclusive time, calls per frame, longest call, percent of the frame. Filter, type, sort and limit. |
+| `profiler.measure` | Waits for the next N frames (and their GPU results), then returns `profiler.frames` and `profiler.stats` for exactly those frames. |
+| `profiler.frame` | All scopes of one frame per thread and GPU queue (by index, or `pick`: `newest`, `slowest_cpu`, `slowest_gpu`). |
+| `profiler.counters` | Counters (memory, CPU %, VRAM, RHI objects, custom) with current/min/max/avg and unit. |
+| `profiler.record_start` / `profiler.record_stop` | Record frames to `.rsprof`. `frames` + `wait` records a fixed number of frames and answers when the file is done. |
+| `profiler.save` | Saves the newest N frames of the history; answers when the file is written. |
+| `profiler.load` / `profiler.close_file` | Open a capture. The stats commands read it with `source: "view"`. |
+| `profiler.export_trace` | Chrome trace (`.json`) of the overlay's view, for https://ui.perfetto.dev. |
+| `profiler.overlay` | Shows the overlay (`full`, `hud`, `closed`) and picks its view. `full` takes the game's input. |
+| `profiler.freeze`, `profiler.reset`, `profiler.configure`, `profiler.group_visibility` | The same as the overlay's controls. |
+
+All times are milliseconds. Timers are named `Group/Name`. The stats commands compute their numbers from the frame
+history (1024 frames by default), so they do not depend on the overlay's statistics window or on `profiler.reset`.
+Files are written to `Temp/Profiles` relative to the application's working directory; results include the absolute
+path.
+
+A typical session: `engine_launch` (Sandbox) → `profiler_frames` → `profiler_stats` → `profiler_frame` with
+`pick: "slowest_cpu"` → change code, rebuild, relaunch → `profiler_measure` to compare → `engine_quit`.
+
+## Launch arguments
+
+| Argument | Effect |
+| --- | --- |
+| `-noRemoteControl` | The application does not listen. |
+| `-remoteControlPort <port>` | Listen on this port instead of the first free one in 47600-47615. The bridge only probes that range. |
+
+The remote control is compiled out of Production builds (`RS_REMOTE_CONTROL_ENABLED`).
+
+## Protocol
+
+One JSON object per line over TCP, described in `Core/Remote/RemoteProtocol.h`:
+
+```
+-> {"id": 1, "method": "hello", "params": {"magic": "RSEngineRemote", "version": 1}}
+<- {"id": 1, "result": {"app": "Sandbox", "pid": 1234, "port": 47600, "frame": 812, ...}}
+-> {"id": 2, "method": "profiler.stats", "params": {"limit": 5}}
+<- {"id": 2, "result": {...}}          or   {"id": 2, "error": {"message": "..."}}
+```
+
+The first request must be `hello`; anything else closes the connection, so stray clients (a browser sending HTTP to
+the port) are dropped. The socket is bound to `127.0.0.1` only and never reachable from other machines. There is no
+other authentication: any program of the logged in user can connect. `hello` and `commands.list` are answered by the
+network thread, so they work while the application is still loading; all other commands run on the main thread.
+
+## Adding commands
+
+Register a command anywhere in the engine or an application, typically next to the feature it controls
+(`Profiler/ProfilerRemote.cpp` is the example):
+
+```cpp
+#include "Core/Remote/RemoteControl.h"
+
+RS::RemoteControl::RegisterCommand({
+        "render.set_vsync",                       // "<feature>.<action>", lower case. Becomes the MCP tool render_set_vsync.
+        "Turns vsync on or off.",                 // The tool description the agent reads. Say what it returns.
+        R"({"type":"object","properties":{"on":{"type":"boolean"}},"required":["on"]})"   // JSON Schema of the params.
+    },
+    [](const nlohmann::json& params, RS::RemoteControl::Reply reply)
+    {
+        SetVSync(params.at("on").get<bool>());
+        reply.Ok({ {"vsync", params["on"]} });
+    });
+```
+
+* The handler runs on the main thread, after the frame. A thrown exception (including nlohmann type errors from
+  `params.at(...)`) becomes an error reply.
+* To answer later, keep the `Reply` (it is copyable) and call `Ok`/`Error` from a task:
+  `RemoteControl::AddFrameTask([=]() mutable { if (!done) return false; reply.Ok(...); return true; })`.
+* Nothing changes in the bridge. It reads the command list when it connects, tells the client the tools changed, and
+  caches the list next to the exe (`EngineMCP.commands.json`), so the tools are known before any application runs.
+* Test commands without a socket with `RemoteControl::ExecuteForTest` (see `UnitTests/Src/Tests/RemoteControlTests.cpp`).

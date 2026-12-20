@@ -127,3 +127,7 @@ include "Projects/Sandbox"
 include "Projects/UnitTests"
 
 include "Projects/Games/Game1"
+
+group "Tools"
+	include "Tools/EngineMCP"
+group ""

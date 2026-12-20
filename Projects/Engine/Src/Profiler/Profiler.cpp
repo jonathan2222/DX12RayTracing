@@ -10,6 +10,7 @@
 #include "Profiler/ProfilerCounters.h"
 #include "Profiler/ProfilerCapture.h"
 #include "Profiler/ProfilerOverlay.h"
+#include "Profiler/ProfilerRemote.h"
 
 #include "Core/Input.h"
 #include "Core/Console.h"
@@ -75,6 +76,7 @@ namespace RS::Profiler
 			uint32 recordFramesLeft = 0;
 			bool recordLimited = false;
 			std::thread saveThread;
+			std::atomic<bool> saving = false;
 
 			Overlay overlay;
 			std::string pendingLoadPath;
@@ -464,6 +466,8 @@ namespace RS::Profiler
 		}
 		if (state.desc.registerConsoleCommands)
 			RegisterConsoleCommands();
+		if (state.desc.registerRemoteCommands)
+			RegisterRemoteCommands();
 
 		if (LaunchArguments::Contains(LaunchParams::profile))
 		{
@@ -689,8 +693,10 @@ namespace RS::Profiler
 
 		const std::string path = Capture::MakeCapturePath();
 		JoinSaveThread();
+		state.saving = true;
 		state.saveThread = std::thread([path, frames = std::move(frames), meta = state.meta]()
 			{
+				struct ClearSaving { ~ClearSaving() { GetState().saving = false; } } clearSaving;
 				RS_PROFILE_THREAD("ProfilerWriter");
 				RS_PROFILE_SCOPE_G("Profiler", "Save Capture", 0);
 				std::string error;
@@ -831,6 +837,10 @@ namespace RS::Profiler
 			RS_LOG_INFO("[Profiler] Exported a Chrome trace to '{}'. Open it in https://ui.perfetto.dev or chrome://tracing.", jsonPath);
 			return jsonPath;
 		}
+
+		bool IsSaving() { return GetState().saving.load(); }
+		uint64 GetNextFrameIndex() { return GetState().frameIndex; }
+		Overlay& GetOverlay() { return GetState().overlay; }
 
 		const std::string& GetStatusMessage() { return GetState().statusMessage; }
 		void SetStatusMessage(const std::string& message) { GetState().statusMessage = message; }

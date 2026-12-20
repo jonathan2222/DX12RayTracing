@@ -17,6 +17,7 @@
 
 #include "Audio/AudioSystem.h"
 #include "Profiler/Profiler.h"
+#include "Core/Remote/RemoteControl.h"
 
 using namespace RS;
 
@@ -34,6 +35,18 @@ std::shared_ptr<EngineLoop> EngineLoop::Get()
 void EngineLoop::Init()
 {
     Console::Get()->Init();
+
+#if RS_REMOTE_CONTROL_ENABLED
+    // Early, so EngineMCP sees the application while it is still loading. Commands run in Run, once per frame.
+    if (!LaunchArguments::Contains(LaunchParams::noRemoteControl))
+    {
+        uint16 port = 0;
+        std::vector<std::string> args = LaunchArguments::GetArgs(LaunchParams::remoteControlPort);
+        if (!args.empty())
+            std::from_chars(args[0].data(), args[0].data() + args[0].size(), port);
+        RemoteControl::Init(port);
+    }
+#endif
     RS::Input::Get()->AlwaysListenToKey(RS::Key::MICRO); // For console.
 
     // RenderDoc must be loaded before the graphics device is created.
@@ -82,6 +95,10 @@ void EngineLoop::Init()
 
 void EngineLoop::Release()
 {
+#if RS_REMOTE_CONTROL_ENABLED
+    RemoteControl::Release();
+#endif
+
     AudioSystem::Get()->Destroy();
 
 #if RS_PROFILER_ENABLED
@@ -171,6 +188,15 @@ void EngineLoop::Run()
         m_RenderDoc.EndFrameCapture();
 
         RS_PROFILE_END_FRAME();
+
+#if RS_REMOTE_CONTROL_ENABLED
+        // After EndFrame, so commands see the frame that just finished.
+        {
+            RS_PROFILE_SCOPE_G("Engine", "RemoteControl", 0);
+            RemoteControl::Update();
+        }
+#endif
+
         m_FrameTimer.End();
 
         if (m_QuitAfterFrames != 0 && m_CurrentFrameNumber >= m_QuitAfterFrames)
@@ -776,4 +802,58 @@ void RS::EngineLoop::InitConsoleCommands()
         },
         Console::Flag::NONE, "Quit the application."
     );
+
+#if RS_REMOTE_CONTROL_ENABLED
+    RemoteControl::RegisterCommand({ "engine.info",
+        "The running application: name, process id, executable, working directory, build configuration, frame number, "
+        "average FPS and frame time, window size and title, fullscreen and vsync.",
+        R"({"type":"object","properties":{}})" },
+        [this](const nlohmann::json&, RemoteControl::Reply reply)
+        {
+            std::shared_ptr<Display> pDisplay = Display::Get();
+            char modulePath[MAX_PATH] = {};
+            GetModuleFileNameA(nullptr, modulePath, MAX_PATH);
+            reply.Ok({
+                {"app", std::filesystem::path(modulePath).stem().string()},
+                {"pid", (uint32)GetCurrentProcessId()},
+                {"exe", std::string(modulePath)},
+                {"cwd", std::filesystem::current_path().string()},
+#if defined(RS_CONFIG_DEBUG)
+                {"config", "Debug"},
+#else
+                {"config", "Release"},
+#endif
+                {"frame", m_CurrentFrameNumber},
+                {"avgFps", m_FrameStats.frame.avgFPS},
+                {"avgFrameMs", m_FrameStats.frame.avgDTMs},
+                {"window", { {"title", pDisplay->GetDescription().Title}, {"width", pDisplay->GetWidth()}, {"height", pDisplay->GetHeight()},
+                    {"fullscreen", pDisplay->IsFullscreen()}, {"vsync", pDisplay->GetDescription().VSync} }},
+                {"profiler", RS_PROFILER_ENABLED != 0},
+            });
+        });
+
+    RemoteControl::RegisterCommand({ "engine.wait_frames",
+        "Answers after the application has run N more frames. Use it to let a change settle before measuring.",
+        R"({"type":"object","properties":{"frames":{"type":"integer","minimum":1,"description":"Default 60."}}})" },
+        [](const nlohmann::json& params, RemoteControl::Reply reply)
+        {
+            const uint64 target = RemoteControl::GetFrameCount() + params.value("frames", 60u);
+            RemoteControl::AddFrameTask([=]() mutable -> bool
+                {
+                    if (RemoteControl::GetFrameCount() < target)
+                        return false;
+                    reply.Ok({ {"frame", EngineLoop::GetCurrentFrameNumber()} });
+                    return true;
+                });
+        });
+
+    RemoteControl::RegisterCommand({ "engine.quit",
+        "Closes the application normally (settings are saved). It exits at the end of the current frame.",
+        R"({"type":"object","properties":{}})" },
+        [](const nlohmann::json&, RemoteControl::Reply reply)
+        {
+            Display::Get()->Close();
+            reply.Ok({ {"quitting", true} });
+        });
+#endif
 }
