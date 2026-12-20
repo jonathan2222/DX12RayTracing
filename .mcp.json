@@ -1,11 +1,11 @@
 {
     "mcpServers": {
         "renderdoc-mcp": {
-            "command": "D:\\Dev\\Projects\\C++\\DirectX\\DX12Projects\\RayTracingProject\\Tools\\RenderDocMCP\\build\\install\\bin\\renderdoc-mcp.exe",
+            "command": "Tools\\RenderDocMCP\\build\\install\\bin\\renderdoc-mcp.exe",
             "args": []
         },
         "engine-mcp": {
-            "command": "D:\\Dev\\Projects\\C++\\DirectX\\DX12Projects\\RayTracingProject\\Build\\bin\\Release-windows-x86_64-x64\\EngineMCP\\EngineMCP.exe",
+            "command": "Build\\bin\\Release-windows-x86_64-x64\\EngineMCP\\EngineMCP.exe",
             "args": []
         }
     }

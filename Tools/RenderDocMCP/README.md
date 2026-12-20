@@ -62,4 +62,4 @@ Rerunning the script while Claude Code is connected is fine. It moves the runnin
 
 Claude Code starts the server itself, when a session starts, and stops it when the session ends. You never run it by hand. To restart it, use `/mcp` in Claude Code or start a new session.
 
-Requirements: git, CMake, Visual Studio 2022, and RenderDoc v1.43 or later.
+Requirements: git, Visual Studio 2022 or 2026 with the C++ workload (its bundled CMake is used when CMake is not on PATH), and RenderDoc v1.43 or later.

@@ -12,7 +12,7 @@
       6. writes .mcp.json in the repository root pointing at the installed renderdoc-mcp.exe.
     Steps that are already done (RenderDoc built, sources cloned) are skipped when the script runs again.
 
-    Requires: git, cmake, Visual Studio 2022 (C++), and RenderDoc v1.43+ installed to take captures.
+    Requires: git, Visual Studio 2022 or 2026 (C++; its bundled CMake is used when cmake is not on PATH), and RenderDoc v1.43+ installed to take captures.
     Usage (from anywhere):  powershell -ExecutionPolicy Bypass -File Tools\RenderDocMCP\Setup-RenderDocMCP.ps1
 #>
 param(
@@ -30,6 +30,23 @@ function Require-Tool($name) {
     if (-not (Get-Command $name -ErrorAction SilentlyContinue)) { throw "'$name' was not found on PATH. Install it and run the script again." }
 }
 Require-Tool git
+
+# Visual Studio: MSBuild, the C++ toolset matching its version, and its bundled CMake.
+$vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+if (-not (Test-Path $vswhere)) { throw "vswhere.exe was not found. Install Visual Studio 2022 or 2026 with the C++ workload." }
+$vsPath = & $vswhere -latest -requires Microsoft.Component.MSBuild -property installationPath
+$vsMajor = (& $vswhere -latest -requires Microsoft.Component.MSBuild -property installationVersion).Split('.')[0]
+$msbuild = & $vswhere -latest -requires Microsoft.Component.MSBuild -find "MSBuild\**\Bin\MSBuild.exe" | Select-Object -First 1
+if (-not $msbuild) { throw "MSBuild.exe was not found. Install Visual Studio 2022 or 2026 with the C++ workload." }
+$toolsets = @{ "17" = "v143"; "18" = "v145" }
+$PlatformToolset = $toolsets[$vsMajor]
+if (-not $PlatformToolset) { throw "Visual Studio $vsMajor is not supported. Add its platform toolset to `$toolsets in this script." }
+
+# Use the CMake that ships with Visual Studio when none is on PATH.
+if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
+    $vsCmake = Join-Path $vsPath "Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin"
+    if (Test-Path (Join-Path $vsCmake "cmake.exe")) { $env:PATH = "$vsCmake;$env:PATH" }
+}
 Require-Tool cmake
 
 New-Item -ItemType Directory -Force $WorkDir | Out-Null
@@ -127,11 +144,6 @@ if (-not (Test-Path $RdDir)) {
 
 # ---------------------------------------------------------------- Build RenderDoc ----------------------------------------------------------------
 # renderdoc-mcp links against renderdoc.lib, which only exists after building RenderDoc itself.
-$vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
-if (-not (Test-Path $vswhere)) { throw "vswhere.exe was not found. Install Visual Studio 2022 with the C++ workload." }
-$msbuild = & $vswhere -latest -requires Microsoft.Component.MSBuild -find "MSBuild\**\Bin\MSBuild.exe" | Select-Object -First 1
-if (-not $msbuild) { throw "MSBuild.exe was not found. Install Visual Studio 2022 with the C++ workload." }
-
 $RdBuildDir = Join-Path $RdDir "x64\Development"
 if (-not (Test-Path (Join-Path $RdBuildDir "renderdoc.lib"))) {
     Write-Host "Building RenderDoc $rdVersion (Development, x64). This takes several minutes..."
@@ -143,7 +155,7 @@ if (-not (Test-Path (Join-Path $RdBuildDir "renderdoc.lib"))) {
     )
     foreach ($project in $projects) {
         Write-Host "  $project"
-        & $msbuild (Join-Path $RdDir $project) /p:Configuration=Development /p:Platform=x64 /p:PlatformToolset=v143 "/p:SolutionDir=$RdDir\" /m /nologo /v:minimal
+        & $msbuild (Join-Path $RdDir $project) /p:Configuration=Development /p:Platform=x64 /p:PlatformToolset=$PlatformToolset "/p:SolutionDir=$RdDir\" /m /nologo /v:minimal
         if ($LASTEXITCODE -ne 0) { throw "MSBuild failed for $project." }
     }
 }
@@ -200,7 +212,11 @@ if (Test-Path $smokeTest) {
 $mcpJsonPath = Join-Path $RepoRoot ".mcp.json"
 $config = if (Test-Path $mcpJsonPath) { [System.IO.File]::ReadAllText($mcpJsonPath) | ConvertFrom-Json } else { [pscustomobject]@{ mcpServers = [pscustomobject]@{} } }
 if (-not $config.mcpServers) { $config | Add-Member -NotePropertyName mcpServers -NotePropertyValue ([pscustomobject]@{}) }
-$server = [pscustomobject]@{ command = $exe.FullName; args = @() }
+# Relative to the repository root (Claude Code starts servers there), so the checked-in .mcp.json works on any clone.
+# A -WorkDir outside the repository keeps the absolute path.
+$repoPrefix = $RepoRoot.TrimEnd('\') + '\'
+$command = if ($exe.FullName.StartsWith($repoPrefix, [System.StringComparison]::OrdinalIgnoreCase)) { $exe.FullName.Substring($repoPrefix.Length) } else { $exe.FullName }
+$server = [pscustomobject]@{ command = $command; args = @() }
 $config.mcpServers | Add-Member -NotePropertyName "renderdoc-mcp" -NotePropertyValue $server -Force
 # Written without a byte order mark (PowerShell 5's -Encoding utf8 adds one, which JSON parsers can reject).
 [System.IO.File]::WriteAllText($mcpJsonPath, ($config | ConvertTo-Json -Depth 10), (New-Object System.Text.UTF8Encoding $false))
