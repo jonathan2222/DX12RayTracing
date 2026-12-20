@@ -140,19 +140,46 @@ namespace RS::RemoteControl
 			return connection == TestConnection ? std::string("test") : std::format("connection {}", connection);
 		}
 
-		void LogReceived(const std::string& method, const json& id, uint32 connection)
+		// Longest params/result text the log shows; longer ones are cut and their full size is noted.
+		constexpr size_t LogPreviewLength = 160;
+
+		// A one-line, shortened preview of a JSON value for the log, after 'prefix': ' {"frames":10}' or ' {"timers":[{"na... (12.3 KB)'.
+		// Empty for null or an empty object/array, so calls without params or results log no extra text.
+		std::string LogPreview(const json& value, std::string_view prefix)
 		{
-			RS_LOG_INFO("[RemoteControl] Received '{}' (id {}, {}).", method, IdText(id), ConnectionText(connection));
+			if (value.is_null() || ((value.is_object() || value.is_array()) && value.empty()))
+				return {};
+			std::string text = value.dump(-1, ' ', false, json::error_handler_t::replace);
+			if (text.size() <= LogPreviewLength)
+				return std::format("{}{}", prefix, text);
+			const size_t size = text.size();
+			size_t cut = LogPreviewLength;
+			while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80)
+				--cut; // Do not split a UTF-8 character.
+			text.resize(cut);
+			const std::string sizeText = size >= 1024 ? std::format("{:.1f} KB", size / 1024.0) : std::format("{} B", size);
+			return std::format("{}{}... ({})", prefix, text, sizeText);
 		}
 
-		void LogAnswered(const std::string& method, const json& id, uint32 connection, Clock::time_point received, uint64 frames, const std::string* pError)
+		// The request's id and source, put at the end of each log line: '[id: 3, source: connection 1]'.
+		std::string RequestTag(const json& id, uint32 connection)
+		{
+			return std::format("[id: {}, source: {}]", IdText(id), ConnectionText(connection));
+		}
+
+		void LogReceived(const std::string& method, const json& id, uint32 connection, const json& params)
+		{
+			RS_LOG_INFO("[RemoteControl] Received '{}'{} {}", method, LogPreview(params, " "), RequestTag(id, connection));
+		}
+
+		void LogAnswered(const std::string& method, const json& id, uint32 connection, Clock::time_point received, uint64 frames, const std::string* pError, const json& result = json())
 		{
 			const double ms = std::chrono::duration<double, std::milli>(Clock::now() - received).count();
 			const std::string waited = frames > 0 ? std::format("{:.2f} ms, {} frames", ms, frames) : std::format("{:.2f} ms", ms);
 			if (pError)
-				RS_LOG_WARNING("[RemoteControl] Answered '{}' (id {}, {}) with an error after {}: {}", method, IdText(id), ConnectionText(connection), waited, *pError);
+				RS_LOG_WARNING("[RemoteControl] Answered '{}' with an error after {}: {} {}", method, waited, *pError, RequestTag(id, connection));
 			else
-				RS_LOG_INFO("[RemoteControl] Answered '{}' (id {}, {}) after {}.", method, IdText(id), ConnectionText(connection), waited);
+				RS_LOG_INFO("[RemoteControl] Answered '{}' after {}{} {}", method, waited, LogPreview(result, " -> "), RequestTag(id, connection));
 		}
 
 		void Send(uint32 connection, const json& message)
@@ -199,7 +226,7 @@ namespace RS::RemoteControl
 			if (TryBuiltin(request.method, builtin))
 			{
 				Send(request.connection, json{ {"id", request.id}, {"result", builtin} });
-				LogAnswered(request.method, request.id, request.connection, request.received, 0, nullptr);
+				LogAnswered(request.method, request.id, request.connection, request.received, 0, nullptr, builtin);
 				return;
 			}
 
@@ -272,13 +299,13 @@ namespace RS::RemoteControl
 			}
 
 			const Clock::time_point received = Clock::now();
-			LogReceived(method, id, connection.id);
+			LogReceived(method, id, connection.id, params);
 
 			json builtin;
 			if (TryBuiltin(method, builtin))
 			{
 				connection.output += json{ {"id", id}, {"result", builtin} }.dump(-1, ' ', false, json::error_handler_t::replace) + "\n";
-				LogAnswered(method, id, connection.id, received, 0, nullptr);
+				LogAnswered(method, id, connection.id, received, 0, nullptr, builtin);
 				return true;
 			}
 
@@ -470,7 +497,7 @@ namespace RS::RemoteControl
 		if (!m_pState || m_pState->done.exchange(true))
 			return;
 		Send(m_pState->connection, json{ {"id", m_pState->id}, {"result", result} });
-		LogAnswered(m_pState->method, m_pState->id, m_pState->connection, m_pState->received, GetServer().frames.load() - m_pState->firstFrame, nullptr);
+		LogAnswered(m_pState->method, m_pState->id, m_pState->connection, m_pState->received, GetServer().frames.load() - m_pState->firstFrame, nullptr, result);
 	}
 
 	void Reply::Error(const std::string& message)
@@ -647,7 +674,7 @@ namespace RS::RemoteControl
 		Server& server = GetServer();
 		static uint32 s_NextId = 1;
 		const uint32 id = s_NextId++;
-		LogReceived(method, id, TestConnection);
+		LogReceived(method, id, TestConnection, params);
 		Dispatch(Request{ TestConnection, id, method, params });
 		for (uint32 i = 0; i <= maxFrames; ++i)
 		{
