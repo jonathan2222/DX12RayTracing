@@ -2,6 +2,8 @@
 
 This is a sandbox project for me to learn about DirectX 12.
 
+This project is made using AI: much of the code is written with AI coding tools (Claude Code).
+
 ## Build
 **Only supported Windows (as you might know) and Visual Studio 2019/2022**
 1. Clone project
