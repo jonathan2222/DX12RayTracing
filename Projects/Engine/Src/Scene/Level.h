@@ -1,0 +1,116 @@
+#pragma once
+
+#include "ECS/Registry.h"
+#include "ECS/System.h"
+#include "Scene/Components.h"
+
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace RS
+{
+	/*
+		A layer groups the root entities of a level. Each layer is the root of one tree of entities; children belong to
+		the layer of their root. Layers are drawn in order, so the last layer is on top.
+	*/
+	struct Layer
+	{
+		LayerId					id = InvalidLayerId;
+		std::string				name;
+		bool					visible = true;
+		bool					locked = false;	// Locked layers cannot be picked or dragged in the editor's canvas.
+		std::vector<ECS::Entity> roots;			// In order; later roots are drawn on top.
+	};
+
+	/*
+		A level: the entities (in an ECS registry), the layers that order them, and the systems that update them.
+
+		Create and destroy entities and change the hierarchy through the Level, not the registry directly, so the
+		HierarchyComponent and the layers stay in step. Adding and removing other components on the registry is fine.
+
+			Level level("Main");
+			LayerId layer = level.CreateLayer("Background");
+			ECS::Entity e = level.CreateEntity("Sky", layer);
+			level.GetRegistry().Add<SpriteComponent>(e).size = { 1920.f, 1080.f };
+	*/
+	class Level
+	{
+	public:
+		explicit Level(const std::string& name);
+		Level(const Level&) = delete;
+		Level& operator=(const Level&) = delete;
+
+		const std::string& GetName() const { return m_Name; }
+		void SetName(const std::string& name) { m_Name = name; }
+
+		ECS::Registry& GetRegistry() { return m_Registry; }
+		const ECS::Registry& GetRegistry() const { return m_Registry; }
+		ECS::SystemScheduler& GetSystems() { return m_Systems; }
+
+		// Runs the systems. While editing (isPlaying false) only the systems that run while editing are updated.
+		void Update(float deltaTime, bool isPlaying);
+
+		// -------------------------------------------------- Layers --------------------------------------------------
+		// 'index' -1 adds the layer last (on top).
+		LayerId CreateLayer(const std::string& name, int32 index = -1);
+		// Destroys the layer and all of its entities.
+		bool DestroyLayer(LayerId layer);
+		bool MoveLayer(LayerId layer, int32 newIndex);
+		Layer* GetLayer(LayerId layer);
+		const Layer* GetLayer(LayerId layer) const;
+		int32 GetLayerIndex(LayerId layer) const;	// -1 if there is no such layer.
+		const std::vector<Layer>& GetLayers() const { return m_Layers; }
+		Layer* FindLayer(const std::string& name);
+
+		// ------------------------------------------------- Entities -------------------------------------------------
+		// A null 'parent' makes a root entity of 'layer'. With a parent, the entity goes in the parent's layer and
+		// 'layer' is ignored. Returns a null entity if the layer or parent does not exist.
+		ECS::Entity CreateEntity(const std::string& name, LayerId layer, ECS::Entity parent = ECS::NullEntity);
+		// Destroys the entity and all of its descendants.
+		void DestroyEntity(ECS::Entity entity);
+		// Copies the entity and its descendants, next to the original. Returns the copy.
+		ECS::Entity DuplicateEntity(ECS::Entity entity);
+		bool IsValid(ECS::Entity entity) const;
+
+		// Makes 'entity' a child of 'parent' at 'index' among its children (-1: last). A null parent makes it a root
+		// of its current layer. Fails if it would make a cycle. The local transform is kept.
+		bool SetParent(ECS::Entity entity, ECS::Entity parent, int32 index = -1);
+		// Makes 'entity' a root of 'layer' at 'index' (-1: last), together with its descendants.
+		bool MoveToLayer(ECS::Entity entity, LayerId layer, int32 index = -1);
+		// Moves the entity among its siblings (or among the roots of its layer).
+		bool SetSiblingIndex(ECS::Entity entity, int32 index);
+		int32 GetSiblingIndex(ECS::Entity entity) const;
+
+		ECS::Entity GetParent(ECS::Entity entity) const;
+		const std::vector<ECS::Entity>& GetChildren(ECS::Entity entity) const;
+		LayerId GetLayerOf(ECS::Entity entity) const;
+		// True if 'ancestor' is 'entity' or one of its ancestors.
+		bool IsAncestorOf(ECS::Entity ancestor, ECS::Entity entity) const;
+
+		const std::string& GetEntityName(ECS::Entity entity) const;
+		void SetEntityName(ECS::Entity entity, const std::string& name);
+		// The first entity with the name, depth first in draw order. Null if none.
+		ECS::Entity FindEntity(const std::string& name) const;
+		size_t GetEntityCount() const { return m_Registry.GetAliveCount(); }
+
+		// Calls fn(entity, layer, depth) for every entity in draw order: layers in order, each tree depth first,
+		// parents before their children.
+		void ForEachInDrawOrder(const std::function<void(ECS::Entity, const Layer&, uint32 depth)>& fn) const;
+
+	private:
+		std::vector<ECS::Entity>* GetSiblingList(ECS::Entity entity);
+		void Detach(ECS::Entity entity);
+		void SetLayerRecursive(ECS::Entity entity, LayerId layer);
+		void CollectSubtree(ECS::Entity entity, std::vector<ECS::Entity>& out) const;
+		ECS::Entity DuplicateRecursive(ECS::Entity source, ECS::Entity newParent, LayerId layer);
+		void VisitDrawOrder(ECS::Entity entity, const Layer& layer, uint32 depth, const std::function<void(ECS::Entity, const Layer&, uint32)>& fn) const;
+
+	private:
+		std::string				m_Name;
+		ECS::Registry			m_Registry;
+		ECS::SystemScheduler	m_Systems;
+		std::vector<Layer>		m_Layers;
+		LayerId					m_NextLayerId = 1;
+	};
+}

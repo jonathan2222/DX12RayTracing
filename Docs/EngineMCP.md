@@ -54,6 +54,15 @@ Engine commands (tool name = command name with `_` for `.`):
 | `profiler.export_trace` | Chrome trace (`.json`) of the overlay's view, for https://ui.perfetto.dev. |
 | `profiler.overlay` | Shows the overlay (`full`, `hud`, `closed`) and picks its view. `full` takes the game's input. |
 | `profiler.freeze`, `profiler.reset`, `profiler.configure`, `profiler.group_visibility` | The same as the overlay's controls. |
+| `scene.get_tree` | The open level as trees: layers in draw order, each with its entities nested by parent (ids and names). |
+| `scene.component_types` | The components an entity can have, with their fields and field types. |
+| `scene.create_entity` / `scene.destroy_entity` / `scene.duplicate_entity` | Entities. `create_entity` takes `layer` or `parent` and `components` (`{"Sprite": {"Size": [64, 64]}}`). |
+| `scene.get_entity` / `scene.find_entity` | An entity's name, layer, parent, children and component field values. |
+| `scene.set_components` / `scene.remove_component` | Set fields (adding missing components) or remove a component. Bad input changes nothing. |
+| `scene.move_entity` | Reparent, move to a layer, or reorder among siblings. |
+| `scene.create_layer` / `scene.update_layer` / `scene.destroy_layer` / `scene.new_level` | Layers (name, visible, locked, draw order) and a fresh level. |
+| `editor.select` / `editor.get_selection` | The editor's selection (Editor only). |
+| `editor.canvas_view` | The editor canvas camera: center and zoom, and the visible world rectangle (Editor only). |
 
 Everything a user can do in the console (toggled with §) an agent can do with `console_execute`: every command
 registered with `Console::AddVar` or `Console::AddFunction` is reachable, nothing has to be registered twice. Command

@@ -12,6 +12,7 @@ namespace RSE
 			: m_Name(name)
 			, m_Enabled(enabled)
 		{}
+		virtual ~EditorWindow() = default;
 
 		virtual void Init() {};
 		virtual void Release() {};

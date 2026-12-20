@@ -9,7 +9,16 @@
 #include "Windows/ConsoleInspector.h"
 #include "Windows/LifetimeTracker.h"
 #include "Windows/Canvas.h"
+#include "Windows/Hierarchy.h"
+#include "Windows/Properties.h"
 #include "Profiler/Profiler.h"
+#include "Core/Remote/RemoteControl.h"
+#include "Scene/SceneManager.h"
+#include "Scene/SceneRemote.h"
+#include "Scene/Systems.h"
+
+#include <imgui_internal.h>
+#include <nlohmann/json.hpp>
 
 RSE::Editor* RSE::Editor::Get()
 {
@@ -53,6 +62,11 @@ void RSE::Editor::Init()
         RS::Console::Flag::NONE, "Closes all windows except the Canvas window.\nUse '-a' to also close the canvas window."
     );
 
+    // The level being edited. Saving and loading levels comes later; for now the editor starts with an empty one.
+    RS::SceneManager::Get()->Init();
+    RS::SceneManager::Get()->NewLevel("Untitled");
+    RegisterRemoteCommands();
+
     RegisterEditorWindows();
 
     for (EditorWindow* pWindow : m_EditorWindows)
@@ -61,6 +75,9 @@ void RSE::Editor::Init()
 
 void RSE::Editor::Release()
 {
+    // Windows can also be closed with their own close button, so read the state here.
+    for (EditorWindow* pWindow : m_EditorWindows)
+        m_PersistentData["Windows"][pWindow->GetName()]["Active"] = pWindow->GetEnable();
     SavePersistentData();
 
     for (EditorWindow* pWindow : m_EditorWindows)
@@ -70,12 +87,26 @@ void RSE::Editor::Release()
     }
     m_EditorWindows.clear();
 
+    UnregisterRemoteCommands();
+    m_Selection.Clear();
+    RS::SceneManager::Get()->Release();
+
     m_pWindowTarget.reset();
 }
 
 void RSE::Editor::Update()
 {
     RS_PROFILE_SCOPE_G("Editor", "Update", 0);
+
+    // Drop a selection whose entity or layer is gone (deleted from a window, the console or a remote command).
+    RS::Level* pLevel = GetLevel();
+    if ((m_Selection.kind == EditorSelection::Kind::Entity && (!pLevel || !pLevel->IsValid(m_Selection.entity))) ||
+        (m_Selection.kind == EditorSelection::Kind::Layer && (!pLevel || !pLevel->GetLayer(m_Selection.layer))))
+        m_Selection.Clear();
+
+    // Editing, not playing: only the systems that keep derived data current (transforms) run.
+    RS::SceneManager::Get()->Update(ImGui::GetIO().DeltaTime, false);
+
     for (EditorWindow* pWindow : m_EditorWindows)
         pWindow->SuperUpdate();
 }
@@ -117,6 +148,7 @@ void RSE::Editor::Render()
     if (io.ConfigFlags & ImGuiConfigFlags_DockingEnable)
     {
         ImGuiID dockspace_id = ImGui::GetID("MyDockSpace");
+        SetupDefaultLayout(dockspace_id);
         ImGui::DockSpace(dockspace_id, ImVec2(0.0f, 0.0f), m_DockspaceFlags);
     }
 
@@ -126,6 +158,12 @@ void RSE::Editor::Render()
 
     for (EditorWindow* pWindow : m_EditorWindows)
         pWindow->SuperRender();
+
+    // Level changes the windows asked for while drawing.
+    std::vector<std::function<void()>> actions;
+    actions.swap(m_DeferredActions);
+    for (std::function<void()>& action : actions)
+        action();
 
     // Debug stuff
     if (m_ShowImGuiDemoWindow)
@@ -246,13 +284,201 @@ void RSE::Editor::RenderMenuBar()
 
 void RSE::Editor::RegisterEditorWindows()
 {
-    EditorWindow* pConsoleInspector = RegisterEditorWindow<ConsoleInspector>("Console Inspector");
-    EditorWindow* pLifetimeTracker = RegisterEditorWindow<LifetimeTracker>("Lifetime Tracker");
-    EditorWindow* pCanvas = RegisterEditorWindow<Canvas>("Canvas", true);
+    RegisterEditorWindow<Hierarchy>(Hierarchy::Name, true);
+    RegisterEditorWindow<Canvas>("Canvas", true);
+    RegisterEditorWindow<Properties>(Properties::Name, true);
+    RegisterEditorWindow<ConsoleInspector>("Console Inspector");
+    RegisterEditorWindow<LifetimeTracker>("Lifetime Tracker");
 
-    pConsoleInspector->GetEnable() = m_PersistentData["Windows"][pConsoleInspector->GetName()].Fetch("Active", pConsoleInspector->GetEnable());
-    pLifetimeTracker->GetEnable() = m_PersistentData["Windows"][pLifetimeTracker->GetName()].Fetch("Active", pLifetimeTracker->GetEnable());
-    pCanvas->GetEnable() = m_PersistentData["Windows"][pCanvas->GetName()].Fetch("Active", pCanvas->GetEnable());
+    for (EditorWindow* pWindow : m_EditorWindows)
+        pWindow->GetEnable() = m_PersistentData["Windows"][pWindow->GetName()].Fetch("Active", pWindow->GetEnable());
+}
+
+void RSE::Editor::SetupDefaultLayout(ImGuiID dockspaceId)
+{
+    // The first time the Hierarchy and Properties windows exist (no saved settings for them), dock them left and right
+    // of the canvas. After that ImGui remembers where the user put them.
+    static bool s_Checked = false;
+    if (s_Checked)
+        return;
+    s_Checked = true;
+
+    if (ImGui::FindWindowSettingsByID(ImHashStr(Hierarchy::Name)) || ImGui::FindWindowSettingsByID(ImHashStr(Properties::Name)))
+        return;
+
+    // Rebuild the dock space: the saved layout is not built yet on the first frame, so its nodes cannot be split.
+    // Windows that were docked elsewhere float until the user docks them again.
+    ImGui::DockBuilderRemoveNode(dockspaceId);
+    ImGui::DockBuilderAddNode(dockspaceId, ImGuiDockNodeFlags_DockSpace);
+    ImGui::DockBuilderSetNodeSize(dockspaceId, ImGui::GetMainViewport()->WorkSize);
+
+    ImGuiID centerId = dockspaceId;
+    ImGuiID leftId = 0, rightId = 0;
+    ImGui::DockBuilderSplitNode(centerId, ImGuiDir_Left, 0.18f, &leftId, &centerId);
+    ImGui::DockBuilderSplitNode(centerId, ImGuiDir_Right, 0.25f, &rightId, &centerId);
+    ImGui::DockBuilderDockWindow(Hierarchy::Name, leftId);
+    ImGui::DockBuilderDockWindow(Properties::Name, rightId);
+    ImGui::DockBuilderDockWindow("Canvas", centerId);
+    ImGui::DockBuilderFinish(dockspaceId);
+}
+
+RS::Level* RSE::Editor::GetLevel()
+{
+    return RS::SceneManager::Get()->GetActiveLevel();
+}
+
+RS::LayerId RSE::Editor::GetTargetLayer()
+{
+    RS::Level* pLevel = GetLevel();
+    if (!pLevel)
+        return RS::InvalidLayerId;
+
+    if (m_Selection.kind == EditorSelection::Kind::Layer && pLevel->GetLayer(m_Selection.layer))
+        return m_Selection.layer;
+    if (m_Selection.kind == EditorSelection::Kind::Entity && pLevel->IsValid(m_Selection.entity))
+        return pLevel->GetLayerOf(m_Selection.entity);
+    if (pLevel->GetLayers().empty())
+        return pLevel->CreateLayer("Default");
+    return pLevel->GetLayers().front().id;
+}
+
+RS::ECS::Entity RSE::Editor::AddEntity(const std::string& name, bool withSprite, RS::ECS::Entity parent, std::optional<glm::vec2> worldPosition)
+{
+    RS::Level* pLevel = GetLevel();
+    if (!pLevel)
+        return RS::ECS::NullEntity;
+
+    const RS::LayerId layer = parent.IsNull() ? GetTargetLayer() : RS::InvalidLayerId;
+    RS::ECS::Entity entity = pLevel->CreateEntity(name, layer, parent);
+    if (!entity)
+        return entity;
+
+    RS::ECS::Registry& registry = pLevel->GetRegistry();
+    if (worldPosition)
+    {
+        glm::mat4 parentWorld(1.f);
+        if (const RS::WorldTransformComponent* pParentWorld = registry.TryGet<RS::WorldTransformComponent>(parent))
+            parentWorld = pParentWorld->matrix;
+        const glm::vec4 local = glm::inverse(parentWorld) * glm::vec4(worldPosition->x, worldPosition->y, 0.f, 1.f);
+        registry.Get<RS::TransformComponent>(entity).position = glm::vec3(local.x, local.y, 0.f);
+    }
+
+    if (withSprite)
+    {
+        // Spread the hues (golden ratio) so new sprites are easy to tell apart.
+        const float hue = std::fmod(0.61803398875f * (float)m_CreatedEntityCount, 1.f);
+        ImVec4 color(1.f, 1.f, 1.f, 1.f);
+        ImGui::ColorConvertHSVtoRGB(hue, 0.55f, 0.9f, color.x, color.y, color.z);
+        registry.Add<RS::SpriteComponent>(entity).color = glm::vec4(color.x, color.y, color.z, 1.f);
+    }
+    ++m_CreatedEntityCount;
+
+    RS::TransformSystem::UpdateSubtree(registry, entity);
+    m_Selection.SelectEntity(entity);
+    return entity;
+}
+
+RS::LayerId RSE::Editor::AddLayer()
+{
+    RS::Level* pLevel = GetLevel();
+    if (!pLevel)
+        return RS::InvalidLayerId;
+
+    std::string name;
+    for (uint32 i = (uint32)pLevel->GetLayers().size() + 1;; ++i)
+    {
+        name = "Layer " + std::to_string(i);
+        if (!pLevel->FindLayer(name))
+            break;
+    }
+    const RS::LayerId layer = pLevel->CreateLayer(name);
+    m_Selection.SelectLayer(layer);
+    return layer;
+}
+
+void RSE::Editor::DeleteSelection()
+{
+    RS::Level* pLevel = GetLevel();
+    if (!pLevel)
+        return;
+
+    if (m_Selection.kind == EditorSelection::Kind::Entity)
+        pLevel->DestroyEntity(m_Selection.entity);
+    else if (m_Selection.kind == EditorSelection::Kind::Layer)
+        pLevel->DestroyLayer(m_Selection.layer);
+    m_Selection.Clear();
+}
+
+void RSE::Editor::DuplicateSelection()
+{
+    RS::Level* pLevel = GetLevel();
+    if (pLevel && m_Selection.kind == EditorSelection::Kind::Entity)
+    {
+        RS::ECS::Entity copy = pLevel->DuplicateEntity(m_Selection.entity);
+        if (copy)
+            m_Selection.SelectEntity(copy);
+    }
+}
+
+void RSE::Editor::HandleSelectionShortcuts()
+{
+    if (ImGui::GetIO().WantTextInput)
+        return;
+    if (ImGui::IsKeyPressed(ImGuiKey_Delete, false))
+        Defer([this]() { DeleteSelection(); });
+    if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false))
+        Defer([this]() { DuplicateSelection(); });
+}
+
+namespace
+{
+    const char* s_EditorCommandNames[] = { "editor.select", "editor.get_selection" };
+}
+
+void RSE::Editor::RegisterRemoteCommands()
+{
+#if RS_REMOTE_CONTROL_ENABLED
+    using json = nlohmann::json;
+    RS::RemoteControl::RegisterCommand({ "editor.select",
+        "Selects an entity or a layer in the editor, as clicking it would: the Properties panel shows it. "
+        "Give 'entity' or 'layer'; neither clears the selection.",
+        R"({"type":"object","properties":{"entity":{"type":"integer"},"layer":{"type":"integer"}}})" },
+        [this](const json& params, RS::RemoteControl::Reply reply)
+        {
+            RS::Level* pLevel = GetLevel();
+            if (!pLevel)
+                throw std::runtime_error("No level is open.");
+            if (params.contains("entity") && !params["entity"].is_null())
+                m_Selection.SelectEntity(RS::SceneRemote::ReadEntity(*pLevel, params["entity"]));
+            else if (params.contains("layer") && !params["layer"].is_null())
+                m_Selection.SelectLayer(RS::SceneRemote::ReadLayer(*pLevel, params["layer"]));
+            else
+                m_Selection.Clear();
+            reply.Ok({ {"selected", true} });
+        });
+
+    RS::RemoteControl::RegisterCommand({ "editor.get_selection",
+        "What is selected in the editor: an entity (with its components), a layer, or nothing.",
+        R"({"type":"object","properties":{}})" },
+        [this](const json&, RS::RemoteControl::Reply reply)
+        {
+            RS::Level* pLevel = GetLevel();
+            if (pLevel && m_Selection.kind == EditorSelection::Kind::Entity && pLevel->IsValid(m_Selection.entity))
+                reply.Ok({ {"kind", "entity"}, {"entity", RS::SceneRemote::EntityToJson(*pLevel, m_Selection.entity, true)} });
+            else if (pLevel && m_Selection.kind == EditorSelection::Kind::Layer && pLevel->GetLayer(m_Selection.layer))
+                reply.Ok({ {"kind", "layer"}, {"layer", m_Selection.layer}, {"name", pLevel->GetLayer(m_Selection.layer)->name} });
+            else
+                reply.Ok({ {"kind", "none"} });
+        });
+#endif
+}
+
+void RSE::Editor::UnregisterRemoteCommands()
+{
+#if RS_REMOTE_CONTROL_ENABLED
+    for (const char* pName : s_EditorCommandNames)
+        RS::RemoteControl::UnregisterCommand(pName);
+#endif
 }
 
 void RSE::Editor::RenderToastDemo()

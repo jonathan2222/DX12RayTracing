@@ -5,9 +5,31 @@
 #include "Graphics/RHI/RHI.h"
 
 #include "Windows/EditorWindow.h"
+#include "Scene/Level.h"
+
+#include <functional>
+#include <optional>
 
 namespace RSE
 {
+	// What the user has selected in the editor: one entity, one layer or nothing.
+	struct EditorSelection
+	{
+		enum class Kind { None, Entity, Layer };
+
+		Kind				kind = Kind::None;
+		RS::ECS::Entity		entity;
+		RS::LayerId			layer = RS::InvalidLayerId;
+		uint64				version = 0;	// Changes every time the selection changes.
+
+		void SelectEntity(RS::ECS::Entity e) { kind = Kind::Entity; entity = e; layer = RS::InvalidLayerId; ++version; }
+		void SelectLayer(RS::LayerId id) { kind = Kind::Layer; entity = RS::ECS::NullEntity; layer = id; ++version; }
+		void Clear() { if (kind != Kind::None) ++version; kind = Kind::None; entity = RS::ECS::NullEntity; layer = RS::InvalidLayerId; }
+
+		bool IsEntity(RS::ECS::Entity e) const { return kind == Kind::Entity && entity == e; }
+		bool IsLayer(RS::LayerId id) const { return kind == Kind::Layer && layer == id; }
+	};
+
 	class Editor
 	{
 	public:
@@ -26,12 +48,36 @@ namespace RSE
 
 		void Resize(uint32 width, uint32 height);
 
+		// ---------------------------------------------- Level editing ----------------------------------------------
+		RS::Level* GetLevel();
+		EditorSelection& GetSelection() { return m_Selection; }
+
+		// Runs 'action' after every window has been drawn this frame. Windows use it to change the level while they
+		// iterate over it.
+		void Defer(std::function<void()> action) { m_DeferredActions.push_back(std::move(action)); }
+
+		// The layer new root entities go to: the selected layer, the layer of the selected entity, or the first layer
+		// (a "Default" layer is created if there is none).
+		RS::LayerId GetTargetLayer();
+		// Creates an entity, selects it and returns it. A null parent makes a root of GetTargetLayer(). 'worldPosition'
+		// places it in the world (converted to the parent's space); otherwise it is at the parent's origin.
+		RS::ECS::Entity AddEntity(const std::string& name, bool withSprite, RS::ECS::Entity parent = RS::ECS::NullEntity,
+			std::optional<glm::vec2> worldPosition = std::nullopt);
+		RS::LayerId AddLayer();
+		void DeleteSelection();
+		void DuplicateSelection();
+		// Delete, Ctrl+D. Call from a window that has focus.
+		void HandleSelectionShortcuts();
+
 	private:
 		Editor() = default;
 
 		void RenderMenuBar();
 
 		void RegisterEditorWindows();
+		void SetupDefaultLayout(ImGuiID dockspaceId);
+		void RegisterRemoteCommands();
+		void UnregisterRemoteCommands();
 
 		template<class T>
 		EditorWindow* RegisterEditorWindow(const std::string& name, bool enabled = false);
@@ -52,6 +98,10 @@ namespace RSE
 
 		inline static const std::string m_sPersistentDataPath = RS_PROJECT_NAME "/PersistentData.cfg";
 		RS::VMap m_PersistentData;
+
+		EditorSelection m_Selection;
+		std::vector<std::function<void()>> m_DeferredActions;
+		uint32 m_CreatedEntityCount = 0;	// Gives new sprites different colors.
 
 		RS::RHI::Ref<RS::RHI::Texture> m_pWindowTarget; // ImGui is drawn here, then presented. Follows the window size.
 	};

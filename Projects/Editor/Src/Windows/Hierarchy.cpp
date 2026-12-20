@@ -1,0 +1,278 @@
+#include "PreCompiled.h"
+#include "Hierarchy.h"
+
+#include "../Editor.h"
+#include "EditorWidgets.h"
+#include "GUI/IconsFontAwesome6.h"
+#include "Utils/Misc/StringUtils.h"
+
+using namespace RS;
+
+namespace
+{
+	const char* s_EntityPayload = "RSE_ENTITY";	// uint64: ECS::Entity::ToId()
+	const char* s_LayerPayload = "RSE_LAYER";	// LayerId
+}
+
+void RSE::Hierarchy::Render()
+{
+	if (!ImGui::Begin(m_Name.c_str(), &m_Enabled))
+	{
+		ImGui::End();
+		return;
+	}
+
+	Editor* pEditor = Editor::Get();
+	Level* pLevel = pEditor->GetLevel();
+	if (!pLevel)
+	{
+		ImGui::TextDisabled("No level is open.");
+		ImGui::End();
+		return;
+	}
+
+	EditorSelection& selection = pEditor->GetSelection();
+	if (selection.version != m_SeenSelectionVersion)
+	{
+		m_SeenSelectionVersion = selection.version;
+		m_RevealSelection = selection.kind == EditorSelection::Kind::Entity;
+	}
+
+	// Toolbar
+	if (ImGui::Button(ICON_FA_PLUS " Sprite"))
+		pEditor->Defer([pEditor]() { pEditor->AddEntity("Sprite", true); });
+	ImGui::SetItemTooltip("Add a sprite to the selected layer.");
+	ImGui::SameLine();
+	if (ImGui::Button(ICON_FA_PLUS " Entity"))
+		pEditor->Defer([pEditor]() { pEditor->AddEntity("Entity", false); });
+	ImGui::SetItemTooltip("Add an empty entity (a transform only) to the selected layer.");
+	ImGui::SameLine();
+	if (ImGui::Button(ICON_FA_LAYER_GROUP " Layer"))
+		pEditor->Defer([pEditor]() { pEditor->AddLayer(); });
+	ImGui::SetItemTooltip("Add a layer on top of the others.");
+
+	ImGui::SetNextItemWidth(-FLT_MIN);
+	Widgets::InputString("##Filter", m_Filter, 0, ICON_FA_MAGNIFYING_GLASS " Filter by name");
+	ImGui::Separator();
+
+	if (ImGui::BeginChild("Trees"))
+	{
+		ImGui::TextDisabled("%s", pLevel->GetName().c_str());
+
+		const std::vector<Layer>& layers = pLevel->GetLayers();
+		for (int32 i = 0; i < (int32)layers.size(); ++i)
+			DrawLayer(*pLevel, layers[i], i);
+
+		if (layers.empty())
+			ImGui::TextDisabled("The level has no layers. Right-click to add one.");
+
+		// Empty space: clear the selection, or add things.
+		if (ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered())
+			selection.Clear();
+		if (ImGui::BeginPopupContextWindow("TreesContext", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems))
+		{
+			if (ImGui::MenuItem(ICON_FA_LAYER_GROUP " Add Layer"))
+				pEditor->Defer([pEditor]() { pEditor->AddLayer(); });
+			if (ImGui::MenuItem(ICON_FA_IMAGE " Add Sprite"))
+				pEditor->Defer([pEditor]() { pEditor->AddEntity("Sprite", true); });
+			if (ImGui::MenuItem(ICON_FA_CUBE " Add Entity"))
+				pEditor->Defer([pEditor]() { pEditor->AddEntity("Entity", false); });
+			ImGui::EndPopup();
+		}
+	}
+	ImGui::EndChild();
+
+	if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows))
+		pEditor->HandleSelectionShortcuts();
+
+	m_RevealSelection = false;
+	ImGui::End();
+}
+
+void RSE::Hierarchy::DrawLayer(Level& level, const Layer& layer, int32 layerIndex)
+{
+	Editor* pEditor = Editor::Get();
+	EditorSelection& selection = pEditor->GetSelection();
+	const LayerId layerId = layer.id;
+
+	ImGui::PushID((int)layerId);
+
+	ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick | ImGuiTreeNodeFlags_SpanAvailWidth |
+		ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_FramePadding | ImGuiTreeNodeFlags_AllowItemOverlap;
+	if (selection.IsLayer(layerId))
+		flags |= ImGuiTreeNodeFlags_Selected;
+	if (layer.roots.empty())
+		flags |= ImGuiTreeNodeFlags_Leaf;
+	if (!m_Filter.empty() || (m_RevealSelection && selection.kind == EditorSelection::Kind::Entity && level.GetLayerOf(selection.entity) == layerId))
+		ImGui::SetNextItemOpen(true);
+
+	if (!layer.visible)
+		ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+	const bool open = ImGui::TreeNodeEx("##Layer", flags, ICON_FA_LAYER_GROUP " %s", layer.name.c_str());
+	if (!layer.visible)
+		ImGui::PopStyleColor();
+
+	if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen())
+		selection.SelectLayer(layerId);
+
+	if (ImGui::BeginDragDropSource())
+	{
+		ImGui::SetDragDropPayload(s_LayerPayload, &layerId, sizeof(layerId));
+		ImGui::Text(ICON_FA_LAYER_GROUP " %s", layer.name.c_str());
+		ImGui::EndDragDropSource();
+	}
+	if (ImGui::BeginDragDropTarget())
+	{
+		if (const ImGuiPayload* pPayload = ImGui::AcceptDragDropPayload(s_LayerPayload))
+		{
+			const LayerId dragged = *static_cast<const LayerId*>(pPayload->Data);
+			pEditor->Defer([&level, dragged, layerIndex]() { level.MoveLayer(dragged, layerIndex); });
+		}
+		if (const ImGuiPayload* pPayload = ImGui::AcceptDragDropPayload(s_EntityPayload))
+		{
+			const ECS::Entity dragged = ECS::Entity::FromId(*static_cast<const uint64*>(pPayload->Data));
+			pEditor->Defer([&level, dragged, layerId]() { level.MoveToLayer(dragged, layerId); });
+		}
+		ImGui::EndDragDropTarget();
+	}
+
+	if (ImGui::BeginPopupContextItem("LayerContext"))
+	{
+		selection.SelectLayer(layerId);
+		if (ImGui::MenuItem(ICON_FA_IMAGE " Add Sprite"))
+			pEditor->Defer([pEditor, layerId]() { pEditor->GetSelection().SelectLayer(layerId); pEditor->AddEntity("Sprite", true); });
+		if (ImGui::MenuItem(ICON_FA_CUBE " Add Entity"))
+			pEditor->Defer([pEditor, layerId]() { pEditor->GetSelection().SelectLayer(layerId); pEditor->AddEntity("Entity", false); });
+		ImGui::Separator();
+		if (ImGui::MenuItem("Move Up (drawn earlier)", nullptr, false, layerIndex > 0))
+			pEditor->Defer([&level, layerId, layerIndex]() { level.MoveLayer(layerId, layerIndex - 1); });
+		if (ImGui::MenuItem("Move Down (drawn later)", nullptr, false, layerIndex + 1 < (int32)level.GetLayers().size()))
+			pEditor->Defer([&level, layerId, layerIndex]() { level.MoveLayer(layerId, layerIndex + 1); });
+		ImGui::Separator();
+		if (ImGui::MenuItem(ICON_FA_TRASH " Delete Layer", "Del"))
+			pEditor->Defer([&level, layerId]() { level.DestroyLayer(layerId); });
+		ImGui::EndPopup();
+	}
+
+	// Visibility and lock toggles at the right edge of the row.
+	const float buttonWidth = ImGui::GetFrameHeight();
+	ImGui::SameLine(ImGui::GetContentRegionMax().x - buttonWidth * 2.f - ImGui::GetStyle().ItemSpacing.x);
+	ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+	if (ImGui::Button(layer.visible ? ICON_FA_EYE : ICON_FA_EYE_SLASH, ImVec2(buttonWidth, 0)))
+		pEditor->Defer([&level, layerId]() { if (Layer* pLayer = level.GetLayer(layerId)) pLayer->visible = !pLayer->visible; });
+	ImGui::SetItemTooltip(layer.visible ? "Hide the layer" : "Show the layer");
+	ImGui::SameLine();
+	if (ImGui::Button(layer.locked ? ICON_FA_LOCK : ICON_FA_LOCK_OPEN, ImVec2(buttonWidth, 0)))
+		pEditor->Defer([&level, layerId]() { if (Layer* pLayer = level.GetLayer(layerId)) pLayer->locked = !pLayer->locked; });
+	ImGui::SetItemTooltip(layer.locked ? "Unlock: allow picking in the canvas" : "Lock: stop picking in the canvas");
+	ImGui::PopStyleColor();
+
+	if (open)
+	{
+		for (ECS::Entity root : layer.roots)
+			DrawEntity(level, root);
+		ImGui::TreePop();
+	}
+
+	ImGui::PopID();
+}
+
+void RSE::Hierarchy::DrawEntity(Level& level, ECS::Entity entity)
+{
+	if (!m_Filter.empty() && !MatchesFilter(level, entity))
+		return;
+
+	Editor* pEditor = Editor::Get();
+	EditorSelection& selection = pEditor->GetSelection();
+	const std::vector<ECS::Entity>& children = level.GetChildren(entity);
+	const bool isSelected = selection.IsEntity(entity);
+
+	ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick | ImGuiTreeNodeFlags_SpanAvailWidth;
+	if (isSelected)
+		flags |= ImGuiTreeNodeFlags_Selected;
+	if (children.empty())
+		flags |= ImGuiTreeNodeFlags_Leaf;
+	if (!m_Filter.empty() || (m_RevealSelection && selection.kind == EditorSelection::Kind::Entity && entity != selection.entity &&
+		level.IsAncestorOf(entity, selection.entity)))
+		ImGui::SetNextItemOpen(true);
+
+	const std::string& name = level.GetEntityName(entity);
+	const char* pIcon = level.GetRegistry().Has<SpriteComponent>(entity) ? ICON_FA_IMAGE : ICON_FA_CUBE;
+	const uint64 id = entity.ToId();
+	const bool open = ImGui::TreeNodeEx((void*)(uintptr_t)id, flags, "%s %s", pIcon, name.empty() ? "(unnamed)" : name.c_str());
+
+	if (isSelected && m_RevealSelection)
+		ImGui::SetScrollHereY();
+
+	if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen())
+		selection.SelectEntity(entity);
+
+	if (ImGui::BeginDragDropSource())
+	{
+		ImGui::SetDragDropPayload(s_EntityPayload, &id, sizeof(id));
+		ImGui::Text("%s %s", pIcon, name.c_str());
+		ImGui::EndDragDropSource();
+	}
+	if (ImGui::BeginDragDropTarget())
+	{
+		if (const ImGuiPayload* pPayload = ImGui::AcceptDragDropPayload(s_EntityPayload))
+		{
+			const ECS::Entity dragged = ECS::Entity::FromId(*static_cast<const uint64*>(pPayload->Data));
+			if (!level.IsAncestorOf(dragged, entity))
+				pEditor->Defer([&level, dragged, entity]() { level.SetParent(dragged, entity); });
+		}
+		ImGui::EndDragDropTarget();
+	}
+
+	if (ImGui::BeginPopupContextItem("EntityContext"))
+	{
+		selection.SelectEntity(entity);
+		DrawEntityContextMenu(level, entity);
+		ImGui::EndPopup();
+	}
+
+	if (open)
+	{
+		for (ECS::Entity child : children)
+			DrawEntity(level, child);
+		ImGui::TreePop();
+	}
+}
+
+void RSE::Hierarchy::DrawEntityContextMenu(Level& level, ECS::Entity entity)
+{
+	Editor* pEditor = Editor::Get();
+	if (ImGui::MenuItem(ICON_FA_IMAGE " Add Child Sprite"))
+		pEditor->Defer([pEditor, entity]() { pEditor->AddEntity("Sprite", true, entity); });
+	if (ImGui::MenuItem(ICON_FA_CUBE " Add Child Entity"))
+		pEditor->Defer([pEditor, entity]() { pEditor->AddEntity("Entity", false, entity); });
+	ImGui::Separator();
+
+	const int32 siblingIndex = level.GetSiblingIndex(entity);
+	const ECS::Entity parent = level.GetParent(entity);
+	const size_t siblingCount = parent.IsNull() ? level.GetLayer(level.GetLayerOf(entity))->roots.size() : level.GetChildren(parent).size();
+	if (ImGui::MenuItem("Move Up", nullptr, false, siblingIndex > 0))
+		pEditor->Defer([&level, entity, siblingIndex]() { level.SetSiblingIndex(entity, siblingIndex - 1); });
+	if (ImGui::MenuItem("Move Down", nullptr, false, siblingIndex + 1 < (int32)siblingCount))
+		pEditor->Defer([&level, entity, siblingIndex]() { level.SetSiblingIndex(entity, siblingIndex + 1); });
+	if (ImGui::MenuItem("Unparent", nullptr, false, !parent.IsNull()))
+		pEditor->Defer([&level, entity]() { level.SetParent(entity, ECS::NullEntity); });
+	ImGui::Separator();
+
+	if (ImGui::MenuItem(ICON_FA_COPY " Duplicate", "Ctrl+D"))
+		pEditor->Defer([pEditor]() { pEditor->DuplicateSelection(); });
+	if (ImGui::MenuItem(ICON_FA_TRASH " Delete", "Del"))
+		pEditor->Defer([pEditor]() { pEditor->DeleteSelection(); });
+}
+
+bool RSE::Hierarchy::MatchesFilter(const Level& level, ECS::Entity entity) const
+{
+	if (Utils::ToLower(level.GetEntityName(entity)).find(Utils::ToLower(m_Filter)) != std::string::npos)
+		return true;
+	for (ECS::Entity child : level.GetChildren(entity))
+	{
+		if (MatchesFilter(level, child))
+			return true;
+	}
+	return false;
+}

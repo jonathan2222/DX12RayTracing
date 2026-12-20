@@ -1,0 +1,38 @@
+#pragma once
+
+#include "EditorWindow.h"
+#include "ECS/Entity.h"
+#include "Scene/Level.h"
+
+namespace RSE
+{
+	/*
+		The open level as trees: one per layer, with the entities nested by parent.
+
+		- Click to select, drag an entity onto another entity to make it a child, onto a layer to make it a root of that
+		  layer, and drag a layer onto another layer to reorder the layers.
+		- Right-click for adding, duplicating, reordering and deleting. Delete and Ctrl+D work when the window has focus.
+		- The eye and lock buttons hide a layer or stop it from being picked in the canvas.
+	*/
+	class Hierarchy : public EditorWindow
+	{
+	public:
+		static constexpr const char* Name = "Hierarchy";
+
+		Hierarchy(const std::string& name, bool enabled) : EditorWindow(name, enabled) {}
+
+	protected:
+		virtual void Render() override;
+
+	private:
+		void DrawLayer(RS::Level& level, const RS::Layer& layer, int32 layerIndex);
+		void DrawEntity(RS::Level& level, RS::ECS::Entity entity);
+		void DrawEntityContextMenu(RS::Level& level, RS::ECS::Entity entity);
+		bool MatchesFilter(const RS::Level& level, RS::ECS::Entity entity) const;
+
+	private:
+		std::string	m_Filter;
+		uint64		m_SeenSelectionVersion = 0;
+		bool		m_RevealSelection = false;	// Open the parents of a newly selected entity and scroll to it.
+	};
+}

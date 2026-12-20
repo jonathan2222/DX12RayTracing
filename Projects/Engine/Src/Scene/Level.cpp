@@ -1,0 +1,339 @@
+#include "PreCompiled.h"
+#include "Scene/Level.h"
+
+#include "Scene/Systems.h"
+
+#include <algorithm>
+
+namespace RS
+{
+	namespace
+	{
+		const std::vector<ECS::Entity> s_NoChildren;
+		const std::string s_NoName;
+
+		int32 ClampInsertIndex(int32 index, size_t size)
+		{
+			return (index < 0 || index > (int32)size) ? (int32)size : index;
+		}
+	}
+
+	Level::Level(const std::string& name)
+		: m_Name(name)
+	{
+		m_Systems.Add<TransformSystem>();
+	}
+
+	void Level::Update(float deltaTime, bool isPlaying)
+	{
+		m_Systems.Update(ECS::SystemContext{ m_Registry, deltaTime, isPlaying });
+	}
+
+	// ------------------------------------------------------ Layers ------------------------------------------------------
+
+	LayerId Level::CreateLayer(const std::string& name, int32 index)
+	{
+		Layer layer;
+		layer.id = m_NextLayerId++;
+		layer.name = name;
+		index = ClampInsertIndex(index, m_Layers.size());
+		m_Layers.insert(m_Layers.begin() + index, std::move(layer));
+		return m_Layers[index].id;
+	}
+
+	bool Level::DestroyLayer(LayerId layerId)
+	{
+		const int32 index = GetLayerIndex(layerId);
+		if (index < 0)
+			return false;
+
+		const std::vector<ECS::Entity> roots = m_Layers[index].roots;
+		for (ECS::Entity root : roots)
+			DestroyEntity(root);
+		m_Layers.erase(m_Layers.begin() + GetLayerIndex(layerId));
+		return true;
+	}
+
+	bool Level::MoveLayer(LayerId layerId, int32 newIndex)
+	{
+		const int32 index = GetLayerIndex(layerId);
+		if (index < 0)
+			return false;
+		newIndex = std::clamp(newIndex, 0, (int32)m_Layers.size() - 1);
+		Layer layer = std::move(m_Layers[index]);
+		m_Layers.erase(m_Layers.begin() + index);
+		m_Layers.insert(m_Layers.begin() + newIndex, std::move(layer));
+		return true;
+	}
+
+	Layer* Level::GetLayer(LayerId layerId)
+	{
+		const int32 index = GetLayerIndex(layerId);
+		return index >= 0 ? &m_Layers[index] : nullptr;
+	}
+
+	const Layer* Level::GetLayer(LayerId layerId) const
+	{
+		const int32 index = GetLayerIndex(layerId);
+		return index >= 0 ? &m_Layers[index] : nullptr;
+	}
+
+	int32 Level::GetLayerIndex(LayerId layerId) const
+	{
+		for (int32 i = 0; i < (int32)m_Layers.size(); ++i)
+		{
+			if (m_Layers[i].id == layerId)
+				return i;
+		}
+		return -1;
+	}
+
+	Layer* Level::FindLayer(const std::string& name)
+	{
+		for (Layer& layer : m_Layers)
+		{
+			if (layer.name == name)
+				return &layer;
+		}
+		return nullptr;
+	}
+
+	// ----------------------------------------------------- Entities -----------------------------------------------------
+
+	ECS::Entity Level::CreateEntity(const std::string& name, LayerId layerId, ECS::Entity parent)
+	{
+		if (!parent.IsNull())
+		{
+			if (!IsValid(parent))
+				return ECS::NullEntity;
+			layerId = GetLayerOf(parent);
+		}
+		Layer* pLayer = GetLayer(layerId);
+		if (!pLayer)
+			return ECS::NullEntity;
+
+		ECS::Entity entity = m_Registry.Create();
+		m_Registry.Add<NameComponent>(entity, NameComponent{ name });
+		m_Registry.Add<TransformComponent>(entity);
+		m_Registry.Add<WorldTransformComponent>(entity);
+		HierarchyComponent& hierarchy = m_Registry.Add<HierarchyComponent>(entity);
+		hierarchy.layer = layerId;
+		hierarchy.parent = parent;
+
+		if (parent.IsNull())
+			pLayer->roots.push_back(entity);
+		else
+			m_Registry.Get<HierarchyComponent>(parent).children.push_back(entity);
+
+		TransformSystem::UpdateSubtree(m_Registry, entity);
+		return entity;
+	}
+
+	void Level::DestroyEntity(ECS::Entity entity)
+	{
+		if (!IsValid(entity))
+			return;
+
+		Detach(entity);
+		std::vector<ECS::Entity> subtree;
+		CollectSubtree(entity, subtree);
+		for (ECS::Entity e : subtree)
+			m_Registry.Destroy(e);
+	}
+
+	ECS::Entity Level::DuplicateEntity(ECS::Entity entity)
+	{
+		if (!IsValid(entity))
+			return ECS::NullEntity;
+
+		const int32 siblingIndex = GetSiblingIndex(entity);
+		ECS::Entity copy = DuplicateRecursive(entity, GetParent(entity), GetLayerOf(entity));
+		if (copy)
+			SetSiblingIndex(copy, siblingIndex + 1);
+		return copy;
+	}
+
+	ECS::Entity Level::DuplicateRecursive(ECS::Entity source, ECS::Entity newParent, LayerId layerId)
+	{
+		ECS::Entity copy = CreateEntity(GetEntityName(source), layerId, newParent);
+		if (!copy)
+			return ECS::NullEntity;
+
+		const ECS::ComponentTypeId exclude[] = { ECS::GetComponentTypeId<HierarchyComponent>() };
+		m_Registry.CopyComponents(source, copy, exclude);
+
+		const std::vector<ECS::Entity> children = GetChildren(source); // Copy: creating entities may reallocate.
+		for (ECS::Entity child : children)
+			DuplicateRecursive(child, copy, layerId);
+
+		TransformSystem::UpdateSubtree(m_Registry, copy);
+		return copy;
+	}
+
+	bool Level::IsValid(ECS::Entity entity) const
+	{
+		return m_Registry.IsValid(entity) && m_Registry.Has<HierarchyComponent>(entity);
+	}
+
+	bool Level::SetParent(ECS::Entity entity, ECS::Entity parent, int32 index)
+	{
+		if (!IsValid(entity))
+			return false;
+		if (parent.IsNull())
+			return MoveToLayer(entity, GetLayerOf(entity), index);
+		if (!IsValid(parent) || IsAncestorOf(entity, parent))
+			return false;
+
+		Detach(entity);
+		HierarchyComponent& parentHierarchy = m_Registry.Get<HierarchyComponent>(parent);
+		index = ClampInsertIndex(index, parentHierarchy.children.size());
+		parentHierarchy.children.insert(parentHierarchy.children.begin() + index, entity);
+		const LayerId layer = parentHierarchy.layer;
+		m_Registry.Get<HierarchyComponent>(entity).parent = parent;
+		SetLayerRecursive(entity, layer);
+		TransformSystem::UpdateSubtree(m_Registry, entity);
+		return true;
+	}
+
+	bool Level::MoveToLayer(ECS::Entity entity, LayerId layerId, int32 index)
+	{
+		Layer* pLayer = GetLayer(layerId);
+		if (!IsValid(entity) || !pLayer)
+			return false;
+
+		Detach(entity);
+		index = ClampInsertIndex(index, pLayer->roots.size());
+		pLayer->roots.insert(pLayer->roots.begin() + index, entity);
+		m_Registry.Get<HierarchyComponent>(entity).parent = ECS::NullEntity;
+		SetLayerRecursive(entity, layerId);
+		TransformSystem::UpdateSubtree(m_Registry, entity);
+		return true;
+	}
+
+	bool Level::SetSiblingIndex(ECS::Entity entity, int32 index)
+	{
+		std::vector<ECS::Entity>* pSiblings = GetSiblingList(entity);
+		if (!pSiblings)
+			return false;
+		auto it = std::find(pSiblings->begin(), pSiblings->end(), entity);
+		if (it == pSiblings->end())
+			return false;
+		pSiblings->erase(it);
+		index = ClampInsertIndex(index, pSiblings->size());
+		pSiblings->insert(pSiblings->begin() + index, entity);
+		return true;
+	}
+
+	int32 Level::GetSiblingIndex(ECS::Entity entity) const
+	{
+		std::vector<ECS::Entity>* pSiblings = const_cast<Level*>(this)->GetSiblingList(entity);
+		if (!pSiblings)
+			return -1;
+		auto it = std::find(pSiblings->begin(), pSiblings->end(), entity);
+		return it == pSiblings->end() ? -1 : (int32)(it - pSiblings->begin());
+	}
+
+	ECS::Entity Level::GetParent(ECS::Entity entity) const
+	{
+		const HierarchyComponent* pHierarchy = m_Registry.TryGet<HierarchyComponent>(entity);
+		return pHierarchy ? pHierarchy->parent : ECS::NullEntity;
+	}
+
+	const std::vector<ECS::Entity>& Level::GetChildren(ECS::Entity entity) const
+	{
+		const HierarchyComponent* pHierarchy = m_Registry.TryGet<HierarchyComponent>(entity);
+		return pHierarchy ? pHierarchy->children : s_NoChildren;
+	}
+
+	LayerId Level::GetLayerOf(ECS::Entity entity) const
+	{
+		const HierarchyComponent* pHierarchy = m_Registry.TryGet<HierarchyComponent>(entity);
+		return pHierarchy ? pHierarchy->layer : InvalidLayerId;
+	}
+
+	bool Level::IsAncestorOf(ECS::Entity ancestor, ECS::Entity entity) const
+	{
+		for (ECS::Entity e = entity; !e.IsNull(); e = GetParent(e))
+		{
+			if (e == ancestor)
+				return true;
+		}
+		return false;
+	}
+
+	const std::string& Level::GetEntityName(ECS::Entity entity) const
+	{
+		const NameComponent* pName = m_Registry.TryGet<NameComponent>(entity);
+		return pName ? pName->name : s_NoName;
+	}
+
+	void Level::SetEntityName(ECS::Entity entity, const std::string& name)
+	{
+		if (IsValid(entity))
+			m_Registry.GetOrAdd<NameComponent>(entity).name = name;
+	}
+
+	ECS::Entity Level::FindEntity(const std::string& name) const
+	{
+		ECS::Entity found;
+		ForEachInDrawOrder([&](ECS::Entity entity, const Layer&, uint32)
+			{
+				if (found.IsNull() && GetEntityName(entity) == name)
+					found = entity;
+			});
+		return found;
+	}
+
+	void Level::ForEachInDrawOrder(const std::function<void(ECS::Entity, const Layer&, uint32 depth)>& fn) const
+	{
+		for (const Layer& layer : m_Layers)
+		{
+			for (ECS::Entity root : layer.roots)
+				VisitDrawOrder(root, layer, 0, fn);
+		}
+	}
+
+	void Level::VisitDrawOrder(ECS::Entity entity, const Layer& layer, uint32 depth, const std::function<void(ECS::Entity, const Layer&, uint32)>& fn) const
+	{
+		fn(entity, layer, depth);
+		for (ECS::Entity child : GetChildren(entity))
+			VisitDrawOrder(child, layer, depth + 1, fn);
+	}
+
+	// ----------------------------------------------------- Private -----------------------------------------------------
+
+	std::vector<ECS::Entity>* Level::GetSiblingList(ECS::Entity entity)
+	{
+		HierarchyComponent* pHierarchy = m_Registry.TryGet<HierarchyComponent>(entity);
+		if (!pHierarchy)
+			return nullptr;
+		if (!pHierarchy->parent.IsNull())
+		{
+			HierarchyComponent* pParent = m_Registry.TryGet<HierarchyComponent>(pHierarchy->parent);
+			return pParent ? &pParent->children : nullptr;
+		}
+		Layer* pLayer = GetLayer(pHierarchy->layer);
+		return pLayer ? &pLayer->roots : nullptr;
+	}
+
+	void Level::Detach(ECS::Entity entity)
+	{
+		if (std::vector<ECS::Entity>* pSiblings = GetSiblingList(entity))
+			pSiblings->erase(std::remove(pSiblings->begin(), pSiblings->end(), entity), pSiblings->end());
+	}
+
+	void Level::SetLayerRecursive(ECS::Entity entity, LayerId layerId)
+	{
+		HierarchyComponent& hierarchy = m_Registry.Get<HierarchyComponent>(entity);
+		hierarchy.layer = layerId;
+		for (ECS::Entity child : hierarchy.children)
+			SetLayerRecursive(child, layerId);
+	}
+
+	void Level::CollectSubtree(ECS::Entity entity, std::vector<ECS::Entity>& out) const
+	{
+		out.push_back(entity);
+		for (ECS::Entity child : GetChildren(entity))
+			CollectSubtree(child, out);
+	}
+}

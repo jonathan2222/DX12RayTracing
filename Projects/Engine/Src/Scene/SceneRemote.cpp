@@ -1,0 +1,365 @@
+#include "PreCompiled.h"
+#include "Scene/SceneRemote.h"
+
+#include "Core/Remote/RemoteControl.h"
+#include "Scene/ComponentReflection.h"
+#include "Scene/SceneManager.h"
+
+#include <nlohmann/json.hpp>
+
+#include <stdexcept>
+
+namespace RS::SceneRemote
+{
+	namespace
+	{
+		using json = nlohmann::json;
+
+		const char* s_CommandNames[] = {
+			"scene.get_tree", "scene.component_types", "scene.new_level",
+			"scene.create_layer", "scene.update_layer", "scene.destroy_layer",
+			"scene.create_entity", "scene.get_entity", "scene.find_entity", "scene.set_components",
+			"scene.remove_component", "scene.move_entity", "scene.duplicate_entity", "scene.destroy_entity",
+		};
+
+		Level& RequireLevel()
+		{
+			Level* pLevel = SceneManager::Get()->GetActiveLevel();
+			if (!pLevel)
+				throw std::runtime_error("No level is open.");
+			return *pLevel;
+		}
+
+		json LayerToJson(const Layer& layer)
+		{
+			return json{ {"id", layer.id}, {"name", layer.name}, {"visible", layer.visible}, {"locked", layer.locked}, {"rootCount", layer.roots.size()} };
+		}
+
+		json TreeNode(const Level& level, ECS::Entity entity)
+		{
+			json children = json::array();
+			for (ECS::Entity child : level.GetChildren(entity))
+				children.push_back(TreeNode(level, child));
+			json node{ {"id", entity.ToId()}, {"name", level.GetEntityName(entity)} };
+			if (!children.empty())
+				node["children"] = std::move(children);
+			return node;
+		}
+
+		// Checks every component of 'components' ({"Sprite": {"Color": [...]}, ...}) before changing anything, then
+		// adds the missing ones and sets the fields.
+		void ApplyComponents(Level& level, ECS::Entity entity, const json& components)
+		{
+			if (!components.is_object())
+				throw std::runtime_error("'components' must be an object: {\"<Component>\": {\"<Field>\": value}}.");
+
+			ECS::Registry& registry = level.GetRegistry();
+			for (auto it = components.begin(); it != components.end(); ++it)
+			{
+				const ComponentInfo* pInfo = ComponentReflection::Find(it.key());
+				if (!pInfo)
+					throw std::runtime_error("Unknown component '" + it.key() + "'. scene_component_types lists them.");
+				if (!registry.Has(entity, pInfo->typeId) && !pInfo->userAddable)
+					throw std::runtime_error("Component '" + it.key() + "' cannot be added.");
+				ComponentReflection::ValidateComponentJson(*pInfo, it.value());
+			}
+
+			for (auto it = components.begin(); it != components.end(); ++it)
+			{
+				const ComponentInfo* pInfo = ComponentReflection::Find(it.key());
+				void* pComponent = pInfo->add(registry, entity);
+				ComponentReflection::ComponentFromJson(*pInfo, pComponent, it.value());
+			}
+		}
+
+		void Register(const char* name, const char* description, const char* schema, std::function<json(const json&)> handler)
+		{
+			RemoteControl::RegisterCommand({ name, description, schema },
+				[handler](const json& params, RemoteControl::Reply reply) { reply.Ok(handler(params)); });
+		}
+	}
+
+	ECS::Entity ReadEntity(const Level& level, const json& value)
+	{
+		if (!value.is_number_unsigned() && !value.is_number_integer())
+			throw std::runtime_error("An entity id must be a number.");
+		const ECS::Entity entity = ECS::Entity::FromId(value.get<uint64>());
+		if (!level.IsValid(entity))
+			throw std::runtime_error("No entity with id " + value.dump() + " in the level.");
+		return entity;
+	}
+
+	LayerId ReadLayer(const Level& level, const json& value)
+	{
+		if (!value.is_number_integer())
+			throw std::runtime_error("A layer id must be a number.");
+		const LayerId layer = value.get<LayerId>();
+		if (!level.GetLayer(layer))
+			throw std::runtime_error("No layer with id " + value.dump() + " in the level.");
+		return layer;
+	}
+
+	json EntityToJson(Level& level, ECS::Entity entity, bool withComponents)
+	{
+		json children = json::array();
+		for (ECS::Entity child : level.GetChildren(entity))
+			children.push_back(child.ToId());
+
+		const ECS::Entity parent = level.GetParent(entity);
+		json result{
+			{"id", entity.ToId()},
+			{"name", level.GetEntityName(entity)},
+			{"layer", level.GetLayerOf(entity)},
+			{"parent", parent.IsNull() ? json(nullptr) : json(parent.ToId())},
+			{"siblingIndex", level.GetSiblingIndex(entity)},
+			{"children", std::move(children)},
+		};
+
+		if (withComponents)
+		{
+			json components = json::object();
+			for (const ComponentInfo& info : ComponentReflection::GetAll())
+			{
+				if (void* pComponent = level.GetRegistry().GetRaw(entity, info.typeId))
+					components[info.name] = ComponentReflection::ComponentToJson(info, pComponent);
+			}
+			result["components"] = std::move(components);
+		}
+		return result;
+	}
+
+	void RegisterCommands()
+	{
+#if RS_REMOTE_CONTROL_ENABLED
+		Register("scene.get_tree",
+			"The open level as trees: its layers in draw order (the last is on top), each with its entities nested by "
+			"parent. Entity ids are used by the other scene commands.",
+			R"({"type":"object","properties":{}})",
+			[](const json&) -> json
+			{
+				Level& level = RequireLevel();
+				json layers = json::array();
+				for (const Layer& layer : level.GetLayers())
+				{
+					json layerJson = LayerToJson(layer);
+					json entities = json::array();
+					for (ECS::Entity root : layer.roots)
+						entities.push_back(TreeNode(level, root));
+					layerJson["entities"] = std::move(entities);
+					layers.push_back(std::move(layerJson));
+				}
+				return json{ {"level", level.GetName()}, {"entityCount", level.GetEntityCount()}, {"layers", std::move(layers)} };
+			});
+
+		Register("scene.component_types",
+			"The component types an entity can have, with their fields and field types (vectors are arrays of numbers). "
+			"'addable' false: added by the engine, cannot be added or removed.",
+			R"({"type":"object","properties":{}})",
+			[](const json&) -> json
+			{
+				json types = json::array();
+				for (const ComponentInfo& info : ComponentReflection::GetAll())
+				{
+					json fields = json::array();
+					for (const FieldInfo& field : info.fields)
+						fields.push_back({ {"name", field.name}, {"type", ComponentReflection::GetTypeName(field.type)} });
+					types.push_back({ {"name", info.name}, {"addable", info.userAddable}, {"fields", std::move(fields)} });
+				}
+				return json{ {"components", std::move(types)} };
+			});
+
+		Register("scene.new_level",
+			"Replaces the open level with an empty one that has a single layer, \"Default\". Unsaved changes are lost.",
+			R"({"type":"object","properties":{"name":{"type":"string"}}})",
+			[](const json& params) -> json
+			{
+				Level& level = SceneManager::Get()->NewLevel(params.value("name", std::string("Untitled")));
+				return json{ {"level", level.GetName()}, {"layer", level.GetLayers().front().id} };
+			});
+
+		Register("scene.create_layer",
+			"Adds a layer. 'index' is its place in the draw order (omit to add it on top).",
+			R"({"type":"object","properties":{"name":{"type":"string"},"index":{"type":"integer"}},"required":["name"]})",
+			[](const json& params) -> json
+			{
+				Level& level = RequireLevel();
+				const LayerId id = level.CreateLayer(params.at("name").get<std::string>(), params.value("index", -1));
+				return LayerToJson(*level.GetLayer(id));
+			});
+
+		Register("scene.update_layer",
+			"Changes a layer: name, visible, locked (locked layers cannot be picked in the canvas) or index (draw order).",
+			R"({"type":"object","properties":{"layer":{"type":"integer"},"name":{"type":"string"},"visible":{"type":"boolean"},)"
+			R"("locked":{"type":"boolean"},"index":{"type":"integer"}},"required":["layer"]})",
+			[](const json& params) -> json
+			{
+				Level& level = RequireLevel();
+				const LayerId id = ReadLayer(level, params.at("layer"));
+				Layer& layer = *level.GetLayer(id);
+				if (params.contains("name")) layer.name = params["name"].get<std::string>();
+				if (params.contains("visible")) layer.visible = params["visible"].get<bool>();
+				if (params.contains("locked")) layer.locked = params["locked"].get<bool>();
+				if (params.contains("index")) level.MoveLayer(id, params["index"].get<int32>());
+				json result = LayerToJson(*level.GetLayer(id));
+				result["index"] = level.GetLayerIndex(id);
+				return result;
+			});
+
+		Register("scene.destroy_layer",
+			"Removes a layer and every entity in it.",
+			R"({"type":"object","properties":{"layer":{"type":"integer"}},"required":["layer"]})",
+			[](const json& params) -> json
+			{
+				Level& level = RequireLevel();
+				level.DestroyLayer(ReadLayer(level, params.at("layer")));
+				return json{ {"destroyed", true} };
+			});
+
+		Register("scene.create_entity",
+			"Creates an entity. With 'parent' it becomes the parent's last child; otherwise a root of 'layer' (default: the "
+			"first layer). Every entity has Name and Transform; 'components' adds or sets more, for example "
+			R"({"Transform":{"Position":[100,0,0]},"Sprite":{"Size":[64,64],"Color":[1,0,0,1]}}.)",
+			R"({"type":"object","properties":{"name":{"type":"string"},"layer":{"type":"integer"},"parent":{"type":"integer"},)"
+			R"("components":{"type":"object"}}})",
+			[](const json& params) -> json
+			{
+				Level& level = RequireLevel();
+				ECS::Entity parent;
+				LayerId layer = InvalidLayerId;
+				if (params.contains("parent") && !params["parent"].is_null())
+					parent = ReadEntity(level, params["parent"]);
+				else if (params.contains("layer"))
+					layer = ReadLayer(level, params["layer"]);
+				else if (!level.GetLayers().empty())
+					layer = level.GetLayers().front().id;
+				else
+					throw std::runtime_error("The level has no layer. Create one with scene_create_layer.");
+
+				// Check the components before creating anything.
+				if (params.contains("components"))
+				{
+					const json& components = params["components"];
+					if (!components.is_object())
+						throw std::runtime_error("'components' must be an object.");
+					for (auto it = components.begin(); it != components.end(); ++it)
+					{
+						const ComponentInfo* pInfo = ComponentReflection::Find(it.key());
+						if (!pInfo)
+							throw std::runtime_error("Unknown component '" + it.key() + "'.");
+						ComponentReflection::ValidateComponentJson(*pInfo, it.value());
+					}
+				}
+
+				ECS::Entity entity = level.CreateEntity(params.value("name", std::string("Entity")), layer, parent);
+				if (params.contains("components"))
+					ApplyComponents(level, entity, params["components"]);
+				return EntityToJson(level, entity, true);
+			});
+
+		Register("scene.get_entity",
+			"One entity: name, layer, parent, children and all of its components with their field values.",
+			R"({"type":"object","properties":{"entity":{"type":"integer"}},"required":["entity"]})",
+			[](const json& params) -> json
+			{
+				Level& level = RequireLevel();
+				return EntityToJson(level, ReadEntity(level, params.at("entity")), true);
+			});
+
+		Register("scene.find_entity",
+			"The first entity with this exact name, in draw order. Null if there is none.",
+			R"({"type":"object","properties":{"name":{"type":"string"}},"required":["name"]})",
+			[](const json& params) -> json
+			{
+				Level& level = RequireLevel();
+				const ECS::Entity entity = level.FindEntity(params.at("name").get<std::string>());
+				return json{ {"entity", entity.IsNull() ? json(nullptr) : EntityToJson(level, entity, true)} };
+			});
+
+		Register("scene.set_components",
+			"Sets component fields of an entity, adding components it does not have. Only the fields given change. "
+			R"(Example: {"entity":5,"components":{"Name":{"Name":"Player"},"Sprite":{"Color":[0,1,0,1]}}}.)",
+			R"({"type":"object","properties":{"entity":{"type":"integer"},"components":{"type":"object"}},"required":["entity","components"]})",
+			[](const json& params) -> json
+			{
+				Level& level = RequireLevel();
+				const ECS::Entity entity = ReadEntity(level, params.at("entity"));
+				ApplyComponents(level, entity, params.at("components"));
+				return EntityToJson(level, entity, true);
+			});
+
+		Register("scene.remove_component",
+			"Removes a component from an entity. Name and Transform cannot be removed.",
+			R"({"type":"object","properties":{"entity":{"type":"integer"},"component":{"type":"string"}},"required":["entity","component"]})",
+			[](const json& params) -> json
+			{
+				Level& level = RequireLevel();
+				const ECS::Entity entity = ReadEntity(level, params.at("entity"));
+				const std::string name = params.at("component").get<std::string>();
+				const ComponentInfo* pInfo = ComponentReflection::Find(name);
+				if (!pInfo)
+					throw std::runtime_error("Unknown component '" + name + "'.");
+				if (!pInfo->userAddable)
+					throw std::runtime_error("Component '" + name + "' cannot be removed.");
+				return json{ {"removed", level.GetRegistry().Remove(entity, pInfo->typeId)} };
+			});
+
+		Register("scene.move_entity",
+			"Moves an entity in the trees. 'parent': becomes that entity's child. 'layer' (without parent): becomes a root "
+			"of that layer. 'index': place among its new siblings (omit for last). Only 'index': reorders among the current "
+			"siblings. The local transform is kept.",
+			R"({"type":"object","properties":{"entity":{"type":"integer"},"parent":{"type":"integer"},"layer":{"type":"integer"},)"
+			R"("index":{"type":"integer"}},"required":["entity"]})",
+			[](const json& params) -> json
+			{
+				Level& level = RequireLevel();
+				const ECS::Entity entity = ReadEntity(level, params.at("entity"));
+				const int32 index = params.value("index", -1);
+				bool moved;
+				if (params.contains("parent") && !params["parent"].is_null())
+				{
+					const ECS::Entity parent = ReadEntity(level, params["parent"]);
+					if (level.IsAncestorOf(entity, parent))
+						throw std::runtime_error("An entity cannot become a child of itself or of its descendants.");
+					moved = level.SetParent(entity, parent, index);
+				}
+				else if (params.contains("layer"))
+					moved = level.MoveToLayer(entity, ReadLayer(level, params["layer"]), index);
+				else if (params.contains("index"))
+					moved = level.SetSiblingIndex(entity, index);
+				else
+					throw std::runtime_error("Give 'parent', 'layer' or 'index'.");
+				if (!moved)
+					throw std::runtime_error("The entity could not be moved.");
+				return EntityToJson(level, entity, false);
+			});
+
+		Register("scene.duplicate_entity",
+			"Copies an entity with its components and descendants. The copy is placed right after the original.",
+			R"({"type":"object","properties":{"entity":{"type":"integer"}},"required":["entity"]})",
+			[](const json& params) -> json
+			{
+				Level& level = RequireLevel();
+				const ECS::Entity copy = level.DuplicateEntity(ReadEntity(level, params.at("entity")));
+				return EntityToJson(level, copy, false);
+			});
+
+		Register("scene.destroy_entity",
+			"Destroys an entity and all of its descendants.",
+			R"({"type":"object","properties":{"entity":{"type":"integer"}},"required":["entity"]})",
+			[](const json& params) -> json
+			{
+				Level& level = RequireLevel();
+				level.DestroyEntity(ReadEntity(level, params.at("entity")));
+				return json{ {"destroyed", true} };
+			});
+#endif
+	}
+
+	void UnregisterCommands()
+	{
+#if RS_REMOTE_CONTROL_ENABLED
+		for (const char* pName : s_CommandNames)
+			RemoteControl::UnregisterCommand(pName);
+#endif
+	}
+}
