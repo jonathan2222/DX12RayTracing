@@ -121,6 +121,59 @@ entryPoint, cbufferIndex,
     Write-Warning "Could not find the constant buffer read in $cbufferSource. Constant buffer contents may read as zeros."
 }
 
+# ---------------------------------------------------------------- Patch: swap chain PNG export ----------------------------------------------------------------
+# renderdoc-mcp v0.3.1 exports textures to PNG with their alpha. Swap chain buffers often have alpha 0 (it is ignored at
+# present), so the PNG is fully transparent and viewers show it as plain white. RenderDoc's AlphaMapping::Discard only
+# applies to BMP and JPG, so the saved PNG of a swap chain buffer is rewritten without alpha. Also reports the PNG's
+# size (byteSize was always 0 for render target and texture exports).
+$exportSource = Join-Path $McpDir "src\core\export.cpp"
+$source = [System.IO.File]::ReadAllText($exportSource)
+$sourceLF = $source -replace "`r`n", "`n"
+$anchors = @(
+    "#include <renderdoc_replay.h>`n",
+    "} // namespace`n`n",
+    "    // Retrieve texture dimensions.`n",
+    "    result.resourceId  = toResourceId(rtResourceId);`n",
+    "    ExportResult result;`n    result.outputPath = outputPath;`n",
+    "    result.layer      = layer;`n"
+)
+$allFound = ($anchors | Where-Object { -not $sourceLF.Contains($_) }).Count -eq 0
+if ($sourceLF -notmatch 'Patched by Setup-RenderDocMCP.ps1' -and $allFound) {
+    $helper = @'
+// Patched by Setup-RenderDocMCP.ps1: swap chain buffers often have alpha 0, which is ignored at present. A PNG that
+// keeps it is fully transparent and viewers show it as white, so swap chain exports are rewritten as RGB.
+bool isSwapBuffer(IReplayController* ctrl, ::ResourceId id) {
+    for (const auto& tex : ctrl->GetTextures())
+        if (tex.resourceId == id)
+            return bool(tex.creationFlags & TextureCategory::SwapBuffer);
+    return false;
+}
+
+void dropAlpha(const std::string& path) {
+    int w = 0, h = 0, comps = 0;
+    unsigned char* rgb = stbi_load(path.c_str(), &w, &h, &comps, 3);
+    if (!rgb)
+        return;
+    stbi_write_png(path.c_str(), w, h, 3, rgb, w * 3);
+    stbi_image_free(rgb);
+}
+
+} // namespace
+
+'@ -replace "`r`n", "`n"
+    $sourceLF = $sourceLF.Replace($anchors[0], $anchors[0] + "#include `"stb_image.h`"`n#include `"stb_image_write.h`"`n")
+    # The end of the file's anonymous namespace; the file's last line is "} // namespace renderdoc::core".
+    $sourceLF = $sourceLF.Replace($anchors[1], $helper + "`n")
+    $sourceLF = $sourceLF.Replace($anchors[2], "    if (isSwapBuffer(ctrl, rtResourceId))`n        dropAlpha(outputPath);`n`n" + $anchors[2])
+    $sourceLF = $sourceLF.Replace($anchors[3], $anchors[3] + "    result.byteSize    = static_cast<uint64_t>(fs::file_size(outputPath));`n")
+    $sourceLF = $sourceLF.Replace($anchors[4], "    if (isSwapBuffer(ctrl, rdcId))`n        dropAlpha(outputPath);`n`n" + $anchors[4])
+    $sourceLF = $sourceLF.Replace($anchors[5], $anchors[5] + "    result.byteSize   = static_cast<uint64_t>(fs::file_size(outputPath));`n")
+    [System.IO.File]::WriteAllText($exportSource, $sourceLF, (New-Object System.Text.UTF8Encoding $false))
+    Write-Host "Patched $exportSource to export swap chain buffers without alpha."
+} elseif ($sourceLF -notmatch 'Patched by Setup-RenderDocMCP.ps1') {
+    Write-Warning "Could not find the PNG export in $exportSource. Swap chain exports may come out white."
+}
+
 $rdVersionFile = Join-Path $McpDir "renderdoc-version.txt"
 $pinnedVersion = if (Test-Path $rdVersionFile) { (Get-Content $rdVersionFile -Raw).Trim() } else { "v1.43" }
 $installedDll = "C:\Program Files\RenderDoc\renderdoc.dll"

@@ -54,9 +54,10 @@ The script clones renderdoc-mcp and the RenderDoc source into `Tools/RenderDocMC
 
 RenderDoc can only open captures made by the same version or an older one. So the script builds against the **installed** RenderDoc version, the one `-injectRenderDoc` loads, and not the v1.43 that renderdoc-mcp pins. After upgrading RenderDoc, run the script again. To build a specific version, use `-RenderDocVersion v1.43`.
 
-The script applies two fixes to renderdoc-mcp v0.3.1 after cloning:
+The script applies three fixes to renderdoc-mcp v0.3.1 after cloning:
 - **Protocol version:** the server refuses MCP clients newer than protocol version 2025-03-26, which includes Claude Code. The patch makes it answer with the version it supports and let the client decide, as the MCP spec describes.
 - **Constant buffers:** `get_cbuffer_contents` did not tell RenderDoc which buffer was bound, so every constant buffer read as zeros. The patch looks up the bound buffer first.
+- **Swap chain exports:** `export_render_target` and `export_texture` kept the alpha of swap chain buffers, which is usually 0, so the PNG was fully transparent and viewers showed it as white. The patch writes swap chain buffers as RGB PNGs, and reports the PNG's size in `byteSize`.
 
 Rerunning the script while Claude Code is connected is fine. It moves the running `renderdoc-mcp.exe` aside, and you then reconnect with `/mcp`.
 
