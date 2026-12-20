@@ -751,14 +751,27 @@ namespace RS::DX12
 
 	void DXRHICommandContext::WriteTimestamp(RHI::QueryHeap& heap, uint32 index)
 	{
-		RS_RHI_VERIFY_VOID(heap.GetDesc().type == RHI::QueryType::Timestamp, "WriteTimestamp: '{}' is not a timestamp query heap.", heap.GetDesc().name);
-		EndQuery(heap, index);
+		DX_RHI_CHECK_OPEN();
+		const RHI::QueryType type = heap.GetDesc().type;
+		const bool copy = GetQueueType() == RHI::QueueType::Copy;
+		RS_RHI_VERIFY_VOID(type == (copy ? RHI::QueryType::CopyQueueTimestamp : RHI::QueryType::Timestamp),
+			"WriteTimestamp: '{}' is not a {} heap, which the {} queue needs.", heap.GetDesc().name,
+			copy ? "CopyQueueTimestamp" : "Timestamp", RHI::ToString(GetQueueType()));
+		RS_RHI_VERIFY_VOID(index < heap.GetDesc().count, "WriteTimestamp: index {} is out of range for '{}' ({} queries).", index, heap.GetDesc().name, heap.GetDesc().count);
+		m_pContext->GetCommandList()->EndQuery(static_cast<DXRHIQueryHeap&>(heap).GetHeap(), D3D12_QUERY_TYPE_TIMESTAMP, index);
 	}
 
 	void DXRHICommandContext::ResolveQueries(RHI::QueryHeap& heap, uint32 startIndex, uint32 count, RHI::Buffer& dest, uint64 destOffset)
 	{
 		DX_RHI_CHECK_OPEN();
-		DX_RHI_CHECK_QUEUE(QueueGraphics | QueueCompute);
+		if (heap.GetDesc().type == RHI::QueryType::CopyQueueTimestamp)
+		{
+			DX_RHI_CHECK_QUEUE(QueueCopy);
+		}
+		else
+		{
+			DX_RHI_CHECK_QUEUE(QueueGraphics | QueueCompute);
+		}
 		RS_RHI_VERIFY_VOID(startIndex + count <= heap.GetDesc().count, "ResolveQueries: range [{}, {}) is out of range for '{}' ({} queries).", startIndex, startIndex + count, heap.GetDesc().name, heap.GetDesc().count);
 		RS_RHI_VERIFY_VOID(destOffset % 8 == 0, "ResolveQueries: the destination offset must be a multiple of 8.");
 		RS_RHI_VERIFY_VOID(destOffset + count * sizeof(uint64) <= dest.GetSize(), "ResolveQueries: '{}' is too small for {} results.", dest.GetName(), count);

@@ -52,6 +52,7 @@ namespace RS::Profiler::GPU
 			uint64 calibrationGpu[GpuQueueCount] = {};
 			uint64 calibrationCpu[GpuQueueCount] = {};
 			bool calibrationValid[GpuQueueCount] = {};
+			bool queueEnabled[GpuQueueCount] = {};	// The copy queue needs Capabilities::supportsCopyQueueTimestamps.
 			uint64 lastCalibration = 0;
 
 			std::vector<CompletedFrame> completed;
@@ -67,13 +68,19 @@ namespace RS::Profiler::GPU
 			{
 			case RHI::QueueType::Graphics:	return (int)GpuQueue::Graphics;
 			case RHI::QueueType::Compute:	return (int)GpuQueue::Compute;
+			case RHI::QueueType::Copy:		return (int)GpuQueue::Copy;
 			default:						return -1;
 			}
 		}
 
 		RHI::QueueType ToRHIQueue(uint32 queue)
 		{
-			return queue == (uint32)GpuQueue::Compute ? RHI::QueueType::Compute : RHI::QueueType::Graphics;
+			switch ((GpuQueue)queue)
+			{
+			case GpuQueue::Compute:	return RHI::QueueType::Compute;
+			case GpuQueue::Copy:	return RHI::QueueType::Copy;
+			default:				return RHI::QueueType::Graphics;
+			}
 		}
 
 		void Calibrate(bool force)
@@ -84,6 +91,8 @@ namespace RS::Profiler::GPU
 			s_Data.lastCalibration = now;
 			for (uint32 q = 0; q < GpuQueueCount; ++q)
 			{
+				if (!s_Data.queueEnabled[q])
+					continue;
 				uint64 gpu = 0, cpu = 0;
 				if (RHI::GetDevice()->GetClockCalibration(ToRHIQueue(q), gpu, cpu))
 				{
@@ -218,16 +227,24 @@ namespace RS::Profiler::GPU
 		s_Data.slots = std::make_unique<FrameSlot[]>(s_Data.slotCount);
 
 		for (uint32 q = 0; q < GpuQueueCount; ++q)
-			s_Data.gpuFrequency[q] = pDevice->GetTimestampFrequency(ToRHIQueue(q));
+		{
+			s_Data.queueEnabled[q] = q != (uint32)GpuQueue::Copy || pDevice->GetCapabilities().supportsCopyQueueTimestamps;
+			if (s_Data.queueEnabled[q])
+				s_Data.gpuFrequency[q] = pDevice->GetTimestampFrequency(ToRHIQueue(q));
+		}
+		if (!s_Data.queueEnabled[(uint32)GpuQueue::Copy])
+			RS_LOG_INFO("[Profiler] The device has no copy queue timestamps: copy passes are not timed.");
 
 		for (uint32 i = 0; i < s_Data.slotCount; ++i)
 		{
 			for (uint32 q = 0; q < GpuQueueCount; ++q)
 			{
+				if (!s_Data.queueEnabled[q])
+					continue;
 				QueueSlot& queue = s_Data.slots[i].queues[q];
 				RHI::QueryHeapDesc heapDesc;
 				heapDesc.name = std::format("Profiler {} Timestamps {}", ToString((GpuQueue)q), i);
-				heapDesc.type = RHI::QueryType::Timestamp;
+				heapDesc.type = q == (uint32)GpuQueue::Copy ? RHI::QueryType::CopyQueueTimestamp : RHI::QueryType::Timestamp;
 				heapDesc.count = s_Data.capacity;
 				queue.pHeap = pDevice->CreateQueryHeap(heapDesc);
 				queue.pReadback = pDevice->CreateBuffer(RHI::BufferDesc::ReadbackBuffer(std::format("Profiler {} Readback {}", ToString((GpuQueue)q), i), (uint64)s_Data.capacity * sizeof(uint64)));
@@ -360,8 +377,8 @@ namespace RS::Profiler::GPU
 			return InvalidToken;
 		const int q = QueueIndex(context.GetQueueType());
 		FrameSlot* pSlot = s_Data.pCurrent.load(std::memory_order_acquire);
-		if (q < 0 || !pSlot)
-			return InvalidToken; // Copy queue, or outside of BeginFrame/EndFrame.
+		if (q < 0 || !pSlot || !s_Data.queueEnabled[q])
+			return InvalidToken; // A queue without timestamps, or outside of BeginFrame/EndFrame.
 
 		QueueSlot& queue = pSlot->queues[q];
 		const uint32 k = queue.scopeCount.fetch_add(1, std::memory_order_relaxed);
@@ -371,7 +388,7 @@ namespace RS::Profiler::GPU
 		queue.timers[k] = timer;
 		context.WriteTimestamp(*queue.pHeap, FrameQueries + 2 * k);
 		const uint32 slotIndex = (uint32)(pSlot - s_Data.slots.get());
-		return (slotIndex << 24) | ((uint32)q << 23) | k;
+		return (slotIndex << 24) | ((uint32)q << 22) | k;
 	}
 
 	void EndScope(RHI::CommandContext& context, uint32 token)
@@ -379,9 +396,9 @@ namespace RS::Profiler::GPU
 		if (token == InvalidToken || !s_Data.slots)
 			return;
 		const uint32 slotIndex = token >> 24;
-		const uint32 q = (token >> 23) & 1;
-		const uint32 k = token & ((1u << 23) - 1);
-		if (slotIndex >= s_Data.slotCount)
+		const uint32 q = (token >> 22) & 3;
+		const uint32 k = token & ((1u << 22) - 1);
+		if (slotIndex >= s_Data.slotCount || q >= GpuQueueCount)
 			return;
 		context.WriteTimestamp(*s_Data.slots[slotIndex].queues[q].pHeap, FrameQueries + 2 * k + 1);
 	}

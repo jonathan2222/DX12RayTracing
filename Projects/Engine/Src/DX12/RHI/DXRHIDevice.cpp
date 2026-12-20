@@ -7,6 +7,7 @@
 #include "DX12/RHI/DXRHICommandContext.h"
 #include "DX12/Final/DXCore.h"
 #include "DX12/Final/DXDisplay.h"
+#include "DX12/Final/DXConversions.h"
 #include "DX12/DXFormat.h"
 #include "Profiler/Profiler.h"
 
@@ -196,8 +197,11 @@ namespace RS::DX12
 		if (SUCCEEDED(pDevice->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, &options7, sizeof(options7))))
 			m_Capabilities.supportsMeshShaders = options7.MeshShaderTier >= D3D12_MESH_SHADER_TIER_1;
 
-		// Timestamps are always supported on the direct and compute queues.
+		// Timestamps are always supported on the direct and compute queues; on the copy queue it depends on the driver.
 		m_Capabilities.supportsTimestampQueries = true;
+		D3D12_FEATURE_DATA_D3D12_OPTIONS3 options3 = {};
+		if (SUCCEEDED(pDevice->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS3, &options3, sizeof(options3))))
+			m_Capabilities.supportsCopyQueueTimestamps = options3.CopyQueueTimestampQueriesSupported;
 	}
 
 	void DXRHIDevice::WaitForFence(uint64 fenceValue)
@@ -225,7 +229,7 @@ namespace RS::DX12
 
 	uint64 DXRHIDevice::GetTimestampFrequency(RHI::QueueType queueType)
 	{
-		const D3D12_COMMAND_LIST_TYPE type = queueType == RHI::QueueType::Compute ? D3D12_COMMAND_LIST_TYPE_COMPUTE : D3D12_COMMAND_LIST_TYPE_DIRECT;
+		const D3D12_COMMAND_LIST_TYPE type = ToDXCommandListType(queueType);
 		UINT64 frequency = 0;
 		HRESULT hr = DXCore::GetCommandListManager()->GetQueue(type).GetCommandQueue()->GetTimestampFrequency(&frequency);
 		if (FAILED(hr))
@@ -235,9 +239,7 @@ namespace RS::DX12
 
 	bool DXRHIDevice::GetClockCalibration(RHI::QueueType queueType, uint64& gpuTicks, uint64& cpuTicks)
 	{
-		if (queueType == RHI::QueueType::Copy)
-			return false; // Copy queue timestamps are not used.
-		const D3D12_COMMAND_LIST_TYPE type = queueType == RHI::QueueType::Compute ? D3D12_COMMAND_LIST_TYPE_COMPUTE : D3D12_COMMAND_LIST_TYPE_DIRECT;
+		const D3D12_COMMAND_LIST_TYPE type = ToDXCommandListType(queueType);
 		UINT64 gpu = 0, cpu = 0;
 		HRESULT hr = DXCore::GetCommandListManager()->GetQueue(type).GetCommandQueue()->GetClockCalibration(&gpu, &cpu);
 		if (FAILED(hr))

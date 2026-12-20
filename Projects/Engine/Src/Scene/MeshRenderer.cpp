@@ -10,6 +10,7 @@
 
 #include <bit>
 #include <mutex>
+#include <optional>
 #include <unordered_map>
 
 RS_ADD_GLOBAL_CONSOLE_VAR(bool, "r.meshCulling", g_MeshCulling, true, "Frustum culling of meshes on the GPU (MeshCull.rshader). 0: every mesh is drawn.");
@@ -217,7 +218,11 @@ namespace RS
 		constexpr uint32 NoGroup = ~0u;
 		static const glm::mat4 s_Identity(1.f);
 
-		RS_PROFILE_SCOPE_G("Renderer", "Extract Meshes: Collect", 0);
+#if RS_PROFILER_ENABLED
+		RS_PROFILE_DEFINE(collectTimer, "Renderer", "Extract Meshes: Collect", 0);
+		std::optional<Profiler::ScopeGuard> collectScope;
+		collectScope.emplace(collectTimer);
+#endif
 		std::vector<LayerId> hiddenLayers;
 		for (const Layer& layer : level.GetLayers())
 		{
@@ -255,6 +260,7 @@ namespace RS
 		std::vector<std::vector<Entry>> rangeEntries(((uint32)candidates.size() + RangeSize - 1) / RangeSize);
 		JobSystem::Get()->ParallelFor((uint32)rangeEntries.size(), 1, [&](uint32 firstRange, uint32 endRange)
 			{
+				RS_PROFILE_SCOPE_G("Renderer", "Extract Meshes: Collect Ranges", 0);
 				for (uint32 range = firstRange; range < endRange; ++range)
 				{
 					std::vector<Entry>& entries = rangeEntries[range];
@@ -303,6 +309,9 @@ namespace RS
 		if (meshCount == 0)
 			return pList;
 
+#if RS_PROFILER_ENABLED
+		collectScope.reset();
+#endif
 		RS_PROFILE_SCOPE_G("Renderer", "Extract Meshes: Instances", 0);
 		// One batch per group and submesh, each with its range of instances.
 		auto pData = std::make_shared<MeshUploadData>();
@@ -341,6 +350,7 @@ namespace RS
 		pData->instances.resize(instanceCount);
 		JobSystem::Get()->ParallelFor((uint32)rangeEntries.size(), 1, [&](uint32 firstRange, uint32 endRange)
 			{
+				RS_PROFILE_SCOPE_G("Renderer", "Extract Meshes: Instance Ranges", 0);
 				std::vector<uint32> cursor(groups.size());
 				for (uint32 range = firstRange; range < endRange; ++range)
 				{

@@ -25,7 +25,8 @@ namespace RS
 		runs queued jobs meanwhile, so nothing deadlocks on a full pool. Without workers (Init not called, one CPU core,
 		or -singleThreadedJobs) everything runs on the calling thread, in order.
 
-		Jobs must not throw. Worker threads show in the profiler as "Worker N".
+		Jobs must not throw. Worker threads show in the profiler as "Worker N", with the scopes the jobs open: put an
+		RS_PROFILE_SCOPE in the ParallelFor function to see where each range ran.
 	*/
 	class JobSystem
 	{

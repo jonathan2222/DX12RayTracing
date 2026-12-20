@@ -395,6 +395,11 @@ namespace RS::DX12
 
 	D3D12_QUERY_HEAP_TYPE ToDXQueryHeapType(RHI::QueryType type)
 	{
-		return type == RHI::QueryType::Occlusion ? D3D12_QUERY_HEAP_TYPE_OCCLUSION : D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+		switch (type)
+		{
+		case RHI::QueryType::Occlusion:				return D3D12_QUERY_HEAP_TYPE_OCCLUSION;
+		case RHI::QueryType::CopyQueueTimestamp:	return D3D12_QUERY_HEAP_TYPE_COPY_QUEUE_TIMESTAMP;
+		default:									return D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+		}
 	}
 }

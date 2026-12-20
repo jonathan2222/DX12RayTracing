@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <cmath>
 #include <cfloat>
+#include <cctype>
 
 namespace RS::Profiler
 {
@@ -52,6 +53,35 @@ namespace RS::Profiler
 
 		double ToMs(const Meta& meta, double ticks) { return meta.TicksToMs(ticks); }
 
+		// Compares names with the digit runs as numbers: "Worker 2" < "Worker 10".
+		bool NaturalLess(const std::string& a, const std::string& b)
+		{
+			size_t i = 0, j = 0;
+			while (i < a.size() && j < b.size())
+			{
+				if (std::isdigit((unsigned char)a[i]) && std::isdigit((unsigned char)b[j]))
+				{
+					size_t ei = i, ej = j;
+					while (ei < a.size() && std::isdigit((unsigned char)a[ei])) ++ei;
+					while (ej < b.size() && std::isdigit((unsigned char)b[ej])) ++ej;
+					const unsigned long long na = std::stoull(a.substr(i, std::min<size_t>(ei - i, 18)));
+					const unsigned long long nb = std::stoull(b.substr(j, std::min<size_t>(ej - j, 18)));
+					if (na != nb)
+						return na < nb;
+					i = ei;
+					j = ej;
+				}
+				else
+				{
+					if (a[i] != b[j])
+						return (unsigned char)a[i] < (unsigned char)b[j];
+					++i;
+					++j;
+				}
+			}
+			return a.size() - i < b.size() - j;
+		}
+
 		// All threads (hidden included) in the user's order.
 		std::vector<ThreadId> GetAllThreadsOrdered(const Meta& meta, const OverlaySettings& settings)
 		{
@@ -65,9 +95,20 @@ namespace RS::Profiler
 						used[t] = true;
 						break;
 					}
+			// The rest: Main first, then by name with numbers compared as numbers (Worker 2 before Worker 10).
+			std::vector<ThreadId> rest;
 			for (size_t t = 0; t < meta.threads.size(); ++t)
 				if (!used[t])
-					order.push_back((ThreadId)t);
+					rest.push_back((ThreadId)t);
+			std::stable_sort(rest.begin(), rest.end(), [&](ThreadId x, ThreadId y)
+				{
+					const std::string& a = meta.threads[x].name;
+					const std::string& b = meta.threads[y].name;
+					if ((a == "Main") != (b == "Main"))
+						return a == "Main";
+					return NaturalLess(a, b);
+				});
+			order.insert(order.end(), rest.begin(), rest.end());
 			return order;
 		}
 

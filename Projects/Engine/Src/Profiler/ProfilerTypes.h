@@ -44,6 +44,7 @@ namespace RS::Profiler
 	{
 		Graphics = 0,
 		Compute = 1,
+		Copy = 2,		// Only when the device supports copy queue timestamps.
 		Count
 	};
 	constexpr uint32 GpuQueueCount = (uint32)GpuQueue::Count;

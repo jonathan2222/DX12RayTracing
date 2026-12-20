@@ -70,6 +70,7 @@ namespace RS
 		std::atomic<bool> incomplete = false;
 		JobSystem::Get()->ParallelFor((uint32)roots.size(), 256, [&](uint32 begin, uint32 end)
 			{
+				RS_PROFILE_SCOPE_G("Scene", "Transforms Range", 0);
 				for (uint32 i = begin; i < end; ++i)
 				{
 					if (!UpdateRecursiveNoAdd(registry, roots[i], glm::mat4(1.f)))

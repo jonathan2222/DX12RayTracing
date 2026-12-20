@@ -74,6 +74,7 @@ namespace RS::RHI
 		bool supportsBindlessResources = false;
 		bool supportsTearing = false;
 		bool supportsTimestampQueries = true;
+		bool supportsCopyQueueTimestamps = false;	// QueryType::CopyQueueTimestamp.
 		uint32 maxTextureDimension2D = 0;
 	};
 

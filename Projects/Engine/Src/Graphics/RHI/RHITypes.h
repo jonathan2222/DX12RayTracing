@@ -208,8 +208,9 @@ namespace RS::RHI
 
 	enum class QueryType : uint32
 	{
-		Timestamp,	// GPU time stamp. Use Device::GetTimestampFrequency to convert to seconds.
-		Occlusion,	// Number of samples that passed the depth/stencil test.
+		Timestamp,			// GPU time stamp on the graphics or compute queue. Use Device::GetTimestampFrequency to convert to seconds.
+		Occlusion,			// Number of samples that passed the depth/stencil test.
+		CopyQueueTimestamp,	// GPU time stamp on the copy queue. Needs Capabilities::supportsCopyQueueTimestamps.
 	};
 
 	struct Viewport

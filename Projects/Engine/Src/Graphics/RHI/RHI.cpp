@@ -956,6 +956,11 @@ namespace RS::RHI
 	{
 		if (!Validation::ValidateQueryHeapDesc(desc))
 			return nullptr;
+		if (desc.type == QueryType::CopyQueueTimestamp && !GetCapabilities().supportsCopyQueueTimestamps)
+		{
+			RS_RHI_LOG_ERROR("Invalid query heap '{}': the device does not support copy queue timestamps (Capabilities::supportsCopyQueueTimestamps).", desc.name);
+			return nullptr;
+		}
 		Ref<QueryHeap> pHeap = CreateQueryHeapImpl(desc);
 		if (!pHeap)
 			RS_RHI_LOG_ERROR("Failed to create query heap '{}'.", desc.name);

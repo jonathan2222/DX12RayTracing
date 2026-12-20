@@ -14,6 +14,7 @@ namespace RS::Profiler
 		{
 		case GpuQueue::Graphics:	return "Graphics";
 		case GpuQueue::Compute:		return "Compute";
+		case GpuQueue::Copy:		return "Copy";
 		default:					return "Unknown";
 		}
 	}

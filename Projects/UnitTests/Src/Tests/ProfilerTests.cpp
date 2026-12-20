@@ -574,6 +574,10 @@ TEST_CASE("Profiler GPU timing", "[profiler][gpu]")
 
 	auto pBuffer = pDevice->CreateBuffer(RS::RHI::BufferDesc::StructuredBuffer("Profiler Test Buffer", 1 << 20, sizeof(uint32)));
 	REQUIRE(pBuffer);
+	auto pCopyBuffer = pDevice->CreateBuffer(RS::RHI::BufferDesc::StructuredBuffer("Profiler Test Copy Buffer", 1 << 20, sizeof(uint32)));
+	REQUIRE(pCopyBuffer);
+	const bool copyTimed = pDevice->GetCapabilities().supportsCopyQueueTimestamps;
+	std::vector<uint32> uploadData(1024, 7);
 
 	const IProfilerDataSource& source = Core::GetLiveSource();
 	const FrameRecord* pGpuFrame = nullptr;
@@ -588,10 +592,28 @@ TEST_CASE("Profiler GPU timing", "[profiler][gpu]")
 			}
 			pContext->Finish();
 		}
+		{
+			auto pContext = pDevice->BeginCommandContext("Profiler Test Compute", RS::RHI::QueueType::Compute);
+			{
+				RS_PROFILE_GPU_SCOPE(*pContext, "Test Compute Fill");
+				pContext->FillBuffer(*pBuffer, 0, (uint32)f, pBuffer->GetSize());
+			}
+			pContext->Finish();
+		}
+		{
+			auto pContext = pDevice->BeginCommandContext("Profiler Test Copy", RS::RHI::QueueType::Copy);
+			{
+				RS_PROFILE_GPU_SCOPE(*pContext, "Test Copy Upload");
+				pContext->UpdateBuffer(*pCopyBuffer, 0, uploadData.data(), uploadData.size() * sizeof(uint32));
+			}
+			pContext->Finish();
+		}
 		EndFrame();
 
 		for (size_t i = 0; i < source.GetFrameCount(); ++i)
-			if (source.GetFrame(i).gpu.valid && !source.GetFrame(i).gpu.queues[(uint32)GpuQueue::Graphics].empty())
+			if (source.GetFrame(i).gpu.valid && !source.GetFrame(i).gpu.queues[(uint32)GpuQueue::Graphics].empty()
+				&& !source.GetFrame(i).gpu.queues[(uint32)GpuQueue::Compute].empty()
+				&& (!copyTimed || !source.GetFrame(i).gpu.queues[(uint32)GpuQueue::Copy].empty()))
 			{
 				pGpuFrame = &source.GetFrame(i);
 				break;
@@ -621,6 +643,21 @@ TEST_CASE("Profiler GPU timing", "[profiler][gpu]")
 		CHECK(distance < (double)meta.ticksPerSecond);
 	}
 	CHECK(found);
+
+	// Every queue has its own track, with scopes from the contexts of that queue only.
+	auto queueHas = [&](GpuQueue queue, const char* pName)
+		{
+			const TimerId timer = meta.FindTimer("GPU", pName);
+			for (const ScopeRecord& scope : gpu.queues[(uint32)queue])
+				if (scope.timer == timer && scope.start <= scope.end)
+					return true;
+			return false;
+		};
+	CHECK(queueHas(GpuQueue::Compute, "Test Compute Fill"));
+	CHECK_FALSE(queueHas(GpuQueue::Graphics, "Test Compute Fill"));
+	CHECK(queueHas(GpuQueue::Copy, "Test Copy Upload") == copyTimed);
+	CHECK_FALSE(queueHas(GpuQueue::Graphics, "Test Copy Upload"));
+	CHECK(std::string(ToString(GpuQueue::Copy)) == "Copy");
 	REQUIRE(pGpuFrame->FindSample(fill));
 	CHECK(pGpuFrame->FindSample(meta.frameGpuTimer));
 	CHECK(errors.GetCount() == 0);
