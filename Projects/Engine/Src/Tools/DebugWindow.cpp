@@ -7,11 +7,10 @@ void RS::DebugWindow::SuperRender()
 {
 	if (m_Active)
 	{
+		// End must be called even when Begin returns false (collapsed, or a hidden tab in a dock node).
 		if (ImGui::Begin(m_Name.c_str(), &m_Active))
-		{
 			Render();
-			ImGui::End();
-		}
+		ImGui::End();
 	}
 }
 

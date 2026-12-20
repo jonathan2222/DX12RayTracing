@@ -24,9 +24,8 @@ void RSE::ConsoleInspector::Render()
 		m_StoredConsoleStateHash = currentConsoleStateHash;
 	}
 
+	// End must be called even when Begin returns false (collapsed, or a hidden tab in a dock node).
 	if (ImGui::Begin(m_Name.c_str()))
-	{
 		ConsoleInspectorTool::ImGuiRender(m_Variables, m_Functions, m_Unknowns);
-		ImGui::End();
-	}
+	ImGui::End();
 }
