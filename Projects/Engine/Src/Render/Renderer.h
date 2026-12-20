@@ -102,6 +102,11 @@ namespace RS
 		void RequestGraphDump() { m_GraphDumpRequested = true; }
 		uint64 GetLastGraph(nlohmann::json& out) const;
 
+		// How the frame graphs run (game thread; used from the next submitted frame). Also the console variables
+		// r.asyncCompute and r.copyQueue: with one off, those passes run on the graphics queue.
+		const RGSettings& GetGraphSettings() const { return m_GraphSettings; }
+		void SetGraphSettings(const RGSettings& settings) { m_GraphSettings = settings; }
+
 	private:
 		struct FrameData
 		{
@@ -109,6 +114,7 @@ namespace RS
 			uint64 profilerFrameIndex = 0;	// The profiler frame the game thread was in.
 			std::vector<Command> commands;
 			std::unique_ptr<RenderGraph> pGraph = std::make_unique<RenderGraph>();
+			RGSettings graphSettings;
 			RHI::Ref<RHI::Texture> pPresentTarget;
 			ImGuiRenderer::FrameData imgui;
 		};
@@ -143,6 +149,7 @@ namespace RS
 		std::deque<uint64> m_FrameFences;
 		// Render thread: the transient resources of the graphs.
 		RGResourcePool m_ResourcePool;
+		RGSettings m_GraphSettings;		// Game thread. Copied into each FrameData.
 
 		std::atomic<bool> m_GraphDumpRequested = false;
 		mutable std::mutex m_GraphDumpMutex;

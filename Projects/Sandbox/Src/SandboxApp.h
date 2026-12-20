@@ -19,6 +19,7 @@ public:
 private:
 	void Init();
 	bool CreatePipeline();
+	void CreatePatternPass();
 	void CreateRenderTargets(uint32 width, uint32 height);
 
 private:
@@ -39,6 +40,13 @@ private:
 	RS::RHI::Ref<RS::RHI::Texture> m_pNormalTexture;
 
 	RS::RHI::Ref<RS::RHI::Texture> m_pColorTarget;
+
+	// Async compute demo: a pattern written on the compute queue into one texture while the meshes sample the other
+	// (written the frame before), so the two queues overlap.
+	RS::RHI::Ref<RS::RHI::ComputePipeline> m_pPatternPipeline;
+	RS::RHI::Ref<RS::RHI::Texture> m_pPatternTextures[2];
+	uint64 m_PatternFrame = 0;
+	float m_PatternTime = 0.f;
 
 	uint32 m_NumVertices = 0;
 	uint32 m_NumVertices2 = 0;

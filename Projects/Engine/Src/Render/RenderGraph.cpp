@@ -3,7 +3,7 @@
 
 #include "Profiler/Profiler.h"
 
-#include <unordered_set>
+#include <array>
 
 namespace RS
 {
@@ -313,6 +313,17 @@ namespace RS
 				RHI::ToString(state), write ? "read" : "write");
 			return;
 		}
+		if (pass.queue != RGQueue::Graphics)
+		{
+			// Checked against the queue the pass asks for, so a pass that is wrong is found with the queues on too.
+			const RHI::QueueType queue = GetQueueType(pass.queue, {});
+			if (!RHI::IsStateValidOnQueue(RHI::AdaptStateToQueue(state, queue), queue))
+			{
+				RS_LOG_ERROR("RenderGraph: pass '{}' uses '{}' as {}, which the {} queue cannot use (it can use {}). The pass runs on the graphics queue.",
+					pass.name, resource.name, RHI::ToString(state), RHI::ToString(queue), RHI::ToString(RHI::GetQueueResourceStates(queue)));
+				pass.queue = RGQueue::Graphics;
+			}
+		}
 
 		// One access per resource and pass: reads are merged, a write wins.
 		for (Access& access : pass.accesses)
@@ -399,11 +410,41 @@ namespace RS
 		m_IsCompiled = true;
 	}
 
-	std::unique_ptr<RHI::CommandContext> RenderGraph::Execute(RGResourcePool& pool, const std::string& contextName)
+	RHI::QueueType RenderGraph::GetQueueType(RGQueue queue, const RGSettings& settings)
+	{
+		switch (queue)
+		{
+		case RGQueue::AsyncCompute:	return settings.asyncCompute ? RHI::QueueType::Compute : RHI::QueueType::Graphics;
+		case RGQueue::Copy:			return settings.copyQueue ? RHI::QueueType::Copy : RHI::QueueType::Graphics;
+		default:					return RHI::QueueType::Graphics;
+		}
+	}
+
+	namespace
+	{
+		constexpr uint32 QueueCount = 3;
+		constexpr uint32 None = ~0u;
+		constexpr RHI::QueueType AllQueues[QueueCount] = { RHI::QueueType::Graphics, RHI::QueueType::Compute, RHI::QueueType::Copy };
+
+		uint32 QueueIndex(RHI::QueueType queue)
+		{
+			switch (queue)
+			{
+			case RHI::QueueType::Compute:	return 1;
+			case RHI::QueueType::Copy:		return 2;
+			default:						return 0;
+			}
+		}
+	}
+
+	std::unique_ptr<RHI::CommandContext> RenderGraph::Execute(RGResourcePool& pool, const std::string& contextName, const RGSettings& settings)
 	{
 		RS_PROFILE_SCOPE_G("Renderer", "Graph Execute", 0);
 		if (!m_IsCompiled)
 			Compile();
+		m_Settings = settings;
+		m_Batches.clear();
+		m_FinalBarriers.clear();
 
 		RHI::Device* pDevice = RHI::GetDevice();
 
@@ -420,33 +461,124 @@ namespace RS
 				RS_LOG_ERROR("RenderGraph: failed to create the transient resource '{}'.", resource.name);
 		}
 
-		// The states of the resources in the open context. Filled from the tracked states when a context starts: the
-		// contexts before it were submitted (explicit) or recorded (automatic), so the tracked states are current.
-		std::unique_ptr<RHI::CommandContext> pContext;
-		std::unordered_map<RHI::Resource*, RHI::ResourceState> states;
-		std::unordered_set<RHI::Resource*> usedInGraph;
-		auto ensureContext = [&]()
+		// ------------------------------------------------- Batches -------------------------------------------------
+		// One open context per queue. A batch is submitted when another queue needs its result (or a custom pass
+		// runs), and the next batch of that queue starts.
+		struct QueueData
 		{
-			if (!pContext)
-			{
-				pContext = pDevice->BeginCommandContext(contextName, RHI::QueueType::Graphics, RHI::StateTracking::Explicit);
-				states.clear();
-			}
+			std::unique_ptr<RHI::CommandContext> pContext;
+			uint32 batch = 0;					// Index of the open batch, or of the next one.
+			uint32 record = None;				// Its BatchRecord in m_Batches.
+			bool hasWork = false;
+			std::vector<uint64> fences;			// Fence of each submitted batch.
+			uint64 waited[QueueCount] = {};		// The highest fence of each queue this queue waits for.
 		};
-		auto currentState = [&](RHI::Resource* pResource)
+		QueueData queues[QueueCount];
+		auto data = [&](RHI::QueueType queue) -> QueueData& { return queues[QueueIndex(queue)]; };
+
+		auto submit = [&](RHI::QueueType queue)
 		{
-			auto it = states.find(pResource);
-			return it != states.end() ? it->second : pResource->GetCurrentState();
+			QueueData& q = data(queue);
+			if (!q.pContext)
+				return;
+			q.fences.push_back(q.pContext->Finish());
+			q.pContext.reset();
+			q.record = None;
+			q.hasWork = false;
+			++q.batch;
+		};
+		// The fence of a batch, submitting it if it is still open.
+		auto fenceOf = [&](RHI::QueueType queue, uint32 batch) -> uint64
+		{
+			QueueData& q = data(queue);
+			if (batch == q.batch && q.pContext)
+				submit(queue);
+			return batch < q.fences.size() ? q.fences[batch] : 0;
+		};
+		auto begin = [&](RHI::QueueType queue)
+		{
+			QueueData& q = data(queue);
+			if (q.pContext)
+				return;
+			const char* pSuffix = queue == RHI::QueueType::Compute ? " (Compute)" : queue == RHI::QueueType::Copy ? " (Copy)" : "";
+			q.pContext = pDevice->BeginCommandContext(contextName + pSuffix, queue, RHI::StateTracking::Explicit);
+			q.record = (uint32)m_Batches.size();
+			m_Batches.push_back({ queue, q.batch });
+		};
+		// The next commands of 'queue' wait for batch 'batch' of 'other'. A batch with recorded work is submitted
+		// first, so the wait does not hold back work that does not need it.
+		auto addWait = [&](RHI::QueueType queue, RHI::QueueType other, uint32 batch)
+		{
+			if (queue == other)
+				return; // A queue runs its batches in order.
+			const uint64 fence = fenceOf(other, batch);
+			QueueData& q = data(queue);
+			uint64& waited = q.waited[QueueIndex(other)];
+			if (fence == 0 || fence <= waited)
+				return;
+			if (q.pContext && q.hasWork)
+				submit(queue);
+			begin(queue);
+			q.pContext->AddQueueWait(fence);
+			waited = fence;
+			m_Batches[q.record].waits.push_back({ other, batch });
 		};
 
-		for (Pass& pass : m_Passes)
+		// Every use of every resource before this graphics batch (earlier frames, custom passes) is complete before the
+		// other queues start: the graphics queue may still be using what they touch first.
+		uint32 baselineBatch = None;
+		auto open = [&](RHI::QueueType queue)
 		{
+			begin(queue);
+			if (queue != RHI::QueueType::Graphics && baselineBatch != None)
+				addWait(queue, RHI::QueueType::Graphics, baselineBatch);
+		};
+		for (const Pass& pass : m_Passes)
+		{
+			if (!pass.culled && !pass.custom && GetQueueType(pass.queue, settings) != RHI::QueueType::Graphics)
+			{
+				begin(RHI::QueueType::Graphics);
+				baselineBatch = data(RHI::QueueType::Graphics).batch;
+				submit(RHI::QueueType::Graphics);
+				break;
+			}
+		}
+
+		// ------------------------------------------------- States -------------------------------------------------
+		// The state of each resource after the work recorded so far, on any queue. Taken from the tracked state the
+		// first time (or after a custom pass, which tracks states itself). 'touched' is the last batch of each queue
+		// that used it: a queue that changes its state must wait for the others' use first.
+		std::vector<RHI::ResourceState> states(m_Resources.size(), RHI::ResourceState::Common);
+		std::vector<bool> known(m_Resources.size(), false);
+		std::vector<std::array<uint32, QueueCount>> touched(m_Resources.size());
+		for (auto& t : touched)
+			t.fill(None);
+		auto currentState = [&](uint32 r)
+		{
+			if (!known[r])
+			{
+				states[r] = m_Resources[r].GetRHI()->GetCurrentState();
+				known[r] = true;
+			}
+			return states[r];
+		};
+		auto waitForOtherUses = [&](RHI::QueueType queue, uint32 r)
+		{
+			for (RHI::QueueType other : AllQueues)
+				if (other != queue && touched[r][QueueIndex(other)] != None)
+					addWait(queue, other, touched[r][QueueIndex(other)]);
+		};
+
+		for (uint32 p = 0; p < m_Passes.size(); ++p)
+		{
+			Pass& pass = m_Passes[p];
 			pass.barriers.clear();
+			pass.batch = None;
 			if (pass.culled)
 				continue;
-
-			if (pass.queue != RGQueue::Graphics)
-				RS_LOG_WARNING_ONCE_IF(true, "RenderGraph: pass '{}' asks for the {} queue. Only the graphics queue is used for now.", pass.name, ToString(pass.queue));
+			const RHI::QueueType queue = pass.custom ? RHI::QueueType::Graphics : GetQueueType(pass.queue, settings);
+			const uint32 qi = QueueIndex(queue);
+			pass.ranOn = queue;
 
 #if RS_PROFILER_ENABLED
 			// Passes are named at run time, so their timers are registered here (once per name, then looked up).
@@ -457,13 +589,27 @@ namespace RS
 
 			if (pass.custom)
 			{
-				// Submit what was recorded so far: the custom pass starts from the states it leaves.
-				if (pContext)
-				{
-					pContext->Finish();
-					pContext.reset();
-				}
+				// Submit what was recorded so far: the custom pass starts from the states it leaves, after the work of
+				// every queue.
+				for (RHI::QueueType other : AllQueues)
+					submit(other);
+				QueueData& graphics = data(RHI::QueueType::Graphics);
 				std::unique_ptr<RHI::CommandContext> pCustom = pDevice->BeginCommandContext(pass.name);
+				BatchRecord record{ RHI::QueueType::Graphics, graphics.batch };
+				record.custom = true;
+				record.passes.push_back(p);
+				for (RHI::QueueType other : { RHI::QueueType::Compute, RHI::QueueType::Copy })
+				{
+					const QueueData& o = data(other);
+					uint64& waited = graphics.waited[QueueIndex(other)];
+					if (!o.fences.empty() && o.fences.back() > waited)
+					{
+						pCustom->AddQueueWait(o.fences.back());
+						waited = o.fences.back();
+						record.waits.push_back({ other, (uint32)o.fences.size() - 1 });
+					}
+				}
+				m_Batches.push_back(std::move(record));
 				{
 #if RS_PROFILER_ENABLED
 					Profiler::GpuScopeGuard gpuScope(*pCustom, gpuTimer, pass.name.c_str());
@@ -473,79 +619,152 @@ namespace RS
 					if (pass.customExecute)
 						pass.customExecute(*pCustom);
 				}
-				pCustom->Finish();
-				for (const Access& access : pass.accesses)
-					usedInGraph.insert(m_Resources[access.resource].GetRHI());
+				graphics.fences.push_back(pCustom->Finish());
+				pass.batch = graphics.batch++;
+
+				// Everything so far is ordered before this batch, and its states are tracked again.
+				baselineBatch = pass.batch;
+				std::fill(known.begin(), known.end(), false);
+				for (auto& t : touched)
+					t.fill(None);
 				continue;
 			}
 
-			ensureContext();
+			// 1. The barriers. One that this queue cannot record (its current state is not valid here, for example
+			// RenderTarget before a compute pass) is recorded on the graphics queue, which this queue then waits for.
+			struct Planned
+			{
+				uint32 resource;
+				RHI::ResourceState before;
+				RHI::ResourceState after;
+				bool barrier;
+				bool uav;
+			};
+			std::vector<Planned> planned;
+			planned.reserve(pass.accesses.size());
+			bool missing = false;
+			bool handoff = false;
+			for (const Access& access : pass.accesses)
+			{
+				const uint32 r = access.resource;
+				RHI::Resource* pResource = m_Resources[r].GetRHI();
+				if (!pResource)
+				{
+					missing = true;
+					continue;
+				}
+				const RHI::ResourceState required = RHI::AdaptStateToQueue(access.state, queue);
+				const RHI::ResourceState before = currentState(r);
+				const bool beforeValid = RHI::IsStateValidOnQueue(before, queue);
+				if (beforeValid && RHI::IsStateCompatible(before, required))
+				{
+					// Unordered access after unordered access on this queue: the writes must finish first. Another
+					// queue's writes are complete through the fence wait.
+					const bool uav = required == RHI::ResourceState::UnorderedAccess && touched[r][qi] != None;
+					planned.push_back({ r, before, before, false, uav });
+				}
+				else if (beforeValid)
+				{
+					planned.push_back({ r, before, required, true, false });
+					states[r] = required;
+				}
+				else
+				{
+					waitForOtherUses(RHI::QueueType::Graphics, r);
+					open(RHI::QueueType::Graphics);
+					QueueData& graphics = data(RHI::QueueType::Graphics);
+					graphics.pContext->Barrier(*pResource, before, required);
+					graphics.hasWork = true;
+					pass.barriers.push_back({ r, before, required, false, RHI::QueueType::Graphics });
+					touched[r][0] = graphics.batch;
+					states[r] = required;
+					planned.push_back({ r, required, required, false, false });
+					handoff = true;
+				}
+			}
+
+			// 2. The waits: for the passes this one needs, for the graphics queue's handoff barriers, and for the other
+			// queues' uses of the resources whose state this queue changes.
+			for (uint32 dependency : pass.dependsOn)
+			{
+				const Pass& other = m_Passes[dependency];
+				if (!other.culled && other.batch != None)
+					addWait(queue, other.ranOn, other.batch);
+			}
+			if (handoff)
+				addWait(queue, RHI::QueueType::Graphics, data(RHI::QueueType::Graphics).batch);
+			for (const Planned& plan : planned)
+				if (plan.barrier)
+					waitForOtherUses(queue, plan.resource);
+			open(queue);
+
+			// 3. Record.
+			QueueData& q = data(queue);
+			RHI::CommandContext& context = *q.pContext;
 			{
 #if RS_PROFILER_ENABLED
-				Profiler::GpuScopeGuard gpuScope(*pContext, gpuTimer, pass.name.c_str());
+				Profiler::GpuScopeGuard gpuScope(context, gpuTimer, pass.name.c_str());
 #else
-				RS_RHI_SCOPED_EVENT(*pContext, pass.name.c_str());
+				RS_RHI_SCOPED_EVENT(context, pass.name.c_str());
 #endif
-				bool missing = false;
-				for (const Access& access : pass.accesses)
+				for (const Planned& plan : planned)
 				{
-					const Resource& resource = m_Resources[access.resource];
-					RHI::Resource* pResource = resource.GetRHI();
-					if (!pResource)
-					{
-						missing = true;
-						continue;
-					}
-					const RHI::ResourceState required = RHI::AdaptStateToQueue(access.state, RHI::QueueType::Graphics);
-					const RHI::ResourceState before = currentState(pResource);
-					RHI::ResourceState after = before;
-					if (!RHI::IsStateCompatible(before, required))
-					{
-						after = required;
-						pass.barriers.push_back({ access.resource, before, after, false });
-					}
-					else if (required == RHI::ResourceState::UnorderedAccess && usedInGraph.contains(pResource))
-					{
-						// Unordered access after unordered access: the writes must finish before the next pass.
-						pContext->UAVBarrier(*pResource);
-						pass.barriers.push_back({ access.resource, before, after, true });
-					}
+					RHI::Resource& resource = *m_Resources[plan.resource].GetRHI();
 					// Also declares the state when no barrier is needed, so the context accepts the resource.
-					pContext->Barrier(*pResource, before, after);
-					states[pResource] = after;
-					usedInGraph.insert(pResource);
+					context.Barrier(resource, plan.before, plan.after);
+					if (plan.barrier)
+						pass.barriers.push_back({ plan.resource, plan.before, plan.after, false, queue });
+					if (plan.uav)
+					{
+						context.UAVBarrier(resource);
+						pass.barriers.push_back({ plan.resource, plan.before, plan.after, true, queue });
+					}
+					touched[plan.resource][qi] = q.batch;
 				}
+				q.hasWork = true;
+				pass.batch = q.batch;
+				m_Batches[q.record].passes.push_back(p);
 
 				if (missing)
 					RS_LOG_ERROR("RenderGraph: pass '{}' is skipped, a resource it uses could not be created.", pass.name);
 				else if (pass.execute)
 				{
-					RGContext context(*this, *pContext);
-					pass.execute(context);
+					RGContext ctx(*this, context);
+					pass.execute(ctx);
 				}
 			}
 		}
 
+		// The graphics queue waits for the other queues: the frame's last graphics fence then covers all its work, so
+		// the transient resources can be reused and the caller's fence (frame pacing) means the whole frame.
+		for (RHI::QueueType other : { RHI::QueueType::Compute, RHI::QueueType::Copy })
+		{
+			const QueueData& o = data(other);
+			if (o.pContext)
+				addWait(RHI::QueueType::Graphics, other, o.batch);
+			else if (!o.fences.empty())
+				addWait(RHI::QueueType::Graphics, other, (uint32)o.fences.size() - 1);
+		}
+
 		// Imported resources that must leave the graph in a given state.
-		m_FinalBarriers.clear();
 		for (uint32 r = 0; r < m_Resources.size(); ++r)
 		{
 			const Resource& resource = m_Resources[r];
 			RHI::Resource* pResource = resource.GetRHI();
 			if (!resource.imported || !resource.hasFinalState || !pResource)
 				continue;
-			ensureContext();
-			const RHI::ResourceState before = currentState(pResource);
+			open(RHI::QueueType::Graphics);
+			const RHI::ResourceState before = currentState(r);
 			if (before != resource.finalState)
 			{
-				pContext->Barrier(*pResource, before, resource.finalState);
-				states[pResource] = resource.finalState;
-				m_FinalBarriers.push_back({ r, before, resource.finalState, false });
+				data(RHI::QueueType::Graphics).pContext->Barrier(*pResource, before, resource.finalState);
+				states[r] = resource.finalState;
+				m_FinalBarriers.push_back({ r, before, resource.finalState, false, RHI::QueueType::Graphics });
 			}
 		}
 
-		ensureContext();
-		return pContext;
+		open(RHI::QueueType::Graphics);
+		return std::move(data(RHI::QueueType::Graphics).pContext);
 	}
 
 	void RenderGraph::Reset()
@@ -554,6 +773,7 @@ namespace RS
 		m_Resources.clear();
 		m_Imported.clear();
 		m_FinalBarriers.clear();
+		m_Batches.clear();
 		m_IsCompiled = false;
 	}
 
@@ -561,7 +781,7 @@ namespace RS
 	{
 		auto barrierJson = [&](const BarrierRecord& barrier)
 		{
-			nlohmann::json json = { {"resource", m_Resources[barrier.resource].name} };
+			nlohmann::json json = { {"resource", m_Resources[barrier.resource].name}, {"queue", RHI::ToString(barrier.queue)} };
 			if (barrier.uav)
 				json["uav"] = true;
 			else
@@ -589,6 +809,8 @@ namespace RS
 				{"name", pass.name},
 				{"queue", ToString(pass.queue)},
 				{"culled", pass.culled},
+				{"ranOn", pass.culled ? nlohmann::json() : nlohmann::json(RHI::ToString(pass.ranOn))},
+				{"batch", pass.batch == ~0u ? nlohmann::json() : nlohmann::json(pass.batch)},
 				{"custom", pass.custom},
 				{"sideEffect", pass.sideEffect},
 				{"accesses", accesses},
@@ -623,6 +845,28 @@ namespace RS
 		for (const BarrierRecord& barrier : m_FinalBarriers)
 			finalBarriers.push_back(barrierJson(barrier));
 
-		return { {"passes", passes}, {"resources", resources}, {"finalBarriers", finalBarriers} };
+		// Batches in the order they were started. "waits" are GPU waits on other queues' batches before this one.
+		nlohmann::json batches = nlohmann::json::array();
+		for (const BatchRecord& batch : m_Batches)
+		{
+			nlohmann::json names = nlohmann::json::array();
+			for (uint32 pass : batch.passes)
+				names.push_back(m_Passes[pass].name);
+			nlohmann::json waits = nlohmann::json::array();
+			for (const BatchRecord::Wait& wait : batch.waits)
+				waits.push_back({ {"queue", RHI::ToString(wait.queue)}, {"batch", wait.batch} });
+			nlohmann::json json = { {"queue", RHI::ToString(batch.queue)}, {"index", batch.index}, {"passes", names}, {"waits", waits} };
+			if (batch.custom)
+				json["custom"] = true;
+			batches.push_back(std::move(json));
+		}
+
+		return {
+			{"passes", passes},
+			{"resources", resources},
+			{"batches", batches},
+			{"finalBarriers", finalBarriers},
+			{"settings", { {"asyncCompute", m_Settings.asyncCompute}, {"copyQueue", m_Settings.copyQueue} }},
+		};
 	}
 }

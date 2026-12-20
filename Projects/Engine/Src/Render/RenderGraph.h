@@ -53,7 +53,14 @@ namespace RS
 		with automatic state tracking and may transition whatever they want. The graph submits the work recorded before
 		them and continues afterwards from the states they left.
 
-		Queues: RGQueue::AsyncCompute and RGQueue::Copy are accepted and run on the graphics queue for now (phase 3).
+		Queues: each pass names the queue it runs on. RGQueue::AsyncCompute passes run on the compute queue and
+		RGQueue::Copy passes on the copy queue (unless RGSettings turns them off: then they run on the graphics queue).
+		A pass may only use states its queue supports (compute: no render target, depth or pixel shader states; copy:
+		only CopySource/CopyDest). Consecutive passes of one queue are recorded into one batch (one command context).
+		When a pass needs the result of a pass on another queue, the producer's batch is submitted and the consumer's
+		next batch waits for it on the GPU. Barriers that the consumer's queue cannot record (for example from
+		RenderTarget, which the compute queue cannot use) are recorded on the graphics queue first. At the end of the
+		graph, the graphics queue waits for the other queues, so the frame's last graphics fence covers all its work.
 	*/
 
 	enum class RGQueue : uint32
@@ -63,6 +70,13 @@ namespace RS
 		Copy,
 	};
 	const char* ToString(RGQueue queue);
+
+	// How a graph is executed. The Renderer fills it from the r.asyncCompute and r.copyQueue console variables.
+	struct RGSettings
+	{
+		bool asyncCompute = true;	// AsyncCompute passes on the compute queue. Off: on the graphics queue.
+		bool copyQueue = true;		// Copy passes on the copy queue. Off: on the graphics queue.
+	};
 
 	// Handles into one RenderGraph. A default constructed handle is invalid.
 	struct RGTexture
@@ -223,14 +237,17 @@ namespace RS
 		// ------------------------------------------------- Render thread -------------------------------------------------
 		// Culls and orders the passes. Called by Execute when needed.
 		void Compile();
-		// Records and submits every pass. Returns the last context, open, so the caller can add to it (Present) and
-		// finish it. Transient resources come from 'pool'.
-		std::unique_ptr<RHI::CommandContext> Execute(RGResourcePool& pool, const std::string& contextName = "Render Graph");
+		// Records and submits every pass. Returns the last graphics context, open, so the caller can add to it (Present)
+		// and finish it. Its queue waits for the work of the other queues first. Transient resources come from 'pool'.
+		std::unique_ptr<RHI::CommandContext> Execute(RGResourcePool& pool, const std::string& contextName = "Render Graph", const RGSettings& settings = {});
 		// Drops every pass and resource (and their references).
 		void Reset();
 
-		// Passes, resources, the barriers of the last Execute and culling, as JSON (renderer.graph).
+		// Passes, resources, culling, and the batches, waits and barriers of the last Execute, as JSON (renderer.graph).
 		nlohmann::json ToJson() const;
+
+		// The queue a pass runs on with these settings.
+		static RHI::QueueType GetQueueType(RGQueue queue, const RGSettings& settings);
 
 	private:
 		friend class RGBuilder;
@@ -268,6 +285,18 @@ namespace RS
 			RHI::ResourceState before = RHI::ResourceState::Common;
 			RHI::ResourceState after = RHI::ResourceState::Common;
 			bool uav = false;
+			RHI::QueueType queue = RHI::QueueType::Graphics;	// Where it was recorded (graphics for a handoff).
+		};
+
+		// A command context of one queue: consecutive passes, and the waits on other queues before them.
+		struct BatchRecord
+		{
+			struct Wait { RHI::QueueType queue; uint32 batch; };
+			RHI::QueueType queue = RHI::QueueType::Graphics;
+			uint32 index = 0;					// Per queue, in submission order.
+			std::vector<uint32> passes;
+			std::vector<Wait> waits;
+			bool custom = false;
 		};
 
 		struct Pass
@@ -283,6 +312,8 @@ namespace RS
 			ExecuteFunction execute;
 			CustomFunction customExecute;
 			std::vector<BarrierRecord> barriers;	// Recorded before the pass in the last Execute.
+			RHI::QueueType ranOn = RHI::QueueType::Graphics;	// In the last Execute.
+			uint32 batch = ~0u;					// Index of its batch on that queue in the last Execute.
 		};
 
 		uint32 BeginPass(const std::string& name, RGQueue queue);
@@ -298,5 +329,7 @@ namespace RS
 		std::unordered_map<RHI::Resource*, uint32> m_Imported;
 		bool m_IsCompiled = false;
 		std::vector<BarrierRecord> m_FinalBarriers;
+		std::vector<BatchRecord> m_Batches;
+		RGSettings m_Settings;
 	};
 }

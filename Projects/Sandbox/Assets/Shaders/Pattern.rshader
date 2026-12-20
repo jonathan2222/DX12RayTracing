@@ -1,0 +1,29 @@
+// Sandbox async compute pass (SandboxApp.cpp, "Sandbox Pattern"): an animated pattern that the meshes sample on half of
+// their UVs (where the null texture was). It runs on the compute queue, one frame ahead of the meshes that read it.
+// The values come from PatternBindings in SandboxApp.cpp: size and time are values of that struct.
+
+bindings PatternBindings
+{
+    RWTexture2D<float4> output;
+}
+
+[numthreads(8, 8, 1)]
+void ComputeMain(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= size || id.y >= size)
+        return;
+
+    // A few octaves of moving waves: enough work to see the pass on the GPU timeline.
+    const float2 uv = (float2(id.xy) + 0.5) / size;
+    float v = 0.0;
+    float amplitude = 0.5;
+    float frequency = 6.0;
+    for (int i = 0; i < GFX_PATTERN_OCTAVES; ++i)
+    {
+        v += amplitude * sin(dot(uv, float2(frequency, frequency * 0.7)) + time * (1.0 + i * 0.3));
+        amplitude *= 0.5;
+        frequency *= 1.9;
+    }
+    v = saturate(0.5 + 0.5 * v);
+    output[id.xy] = float4(v, 0.25, 1.0 - v, 1.0);
+}

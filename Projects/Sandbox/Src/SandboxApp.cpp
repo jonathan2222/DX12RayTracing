@@ -20,6 +20,20 @@ RS_ADD_GLOBAL_CONSOLE_VAR(float, "Sandbox.translation.x", g_TranslationX, 0.f, "
 
 using namespace RS;
 
+namespace
+{
+    constexpr uint32 PatternSize = 1024;
+    constexpr int32 GFX_PATTERN_OCTAVES = 48;
+
+    struct PatternBindings : public RHI::ShaderBindings
+    {
+        RSE_TEXTURE_RW_BINDING(output);
+        RSE_SCALAR_CONSTANT_BINDING(GFX_PATTERN_OCTAVES);
+        RSE_SCALAR_BINDING(uint32, size);
+        RSE_SCALAR_BINDING(float, time);
+    };
+}
+
 SandboxApp::SandboxApp()
 {
     Init();
@@ -80,8 +94,32 @@ void SandboxApp::Tick(const RS::FrameStats& frameStats)
     VertexData suzanne = sword;
     suzanne.transform = glm::transpose(glm::translate(glm::vec3{ g_TranslationX, 0.0f, 0.0f }) * sword.transform * glm::rotate(-3.1415f * 0.5f, glm::vec3{ 1.f, 0.f, 0.0f }));
 
-    // The depth buffer only lives during the pass, so it is a transient resource of the graph.
     RS::RenderGraph& graph = RS::Renderer::Get()->GetGraph();
+
+    // The pattern: this frame's compute pass writes one texture, the meshes sample the one written the frame before.
+    // The passes share no resource, so the compute queue runs next to the graphics queue (r.asyncCompute 0: in order).
+    RHI::Ref<RHI::Texture> pPattern = m_pNullTexture;
+    if (m_pPatternPipeline)
+    {
+        const uint64 write = m_PatternFrame++ % 2;
+        pPattern = m_pPatternTextures[1 - write];
+        m_PatternTime += frameStats.frame.currentDT;
+        struct PatternData { RS::RGTexture output; };
+        graph.AddPass<PatternData>("Sandbox Pattern", RS::RGQueue::AsyncCompute,
+            [&](RS::RGBuilder& builder, PatternData& data) { data.output = builder.Write(m_pPatternTextures[write], RHI::ResourceState::UnorderedAccess); },
+            [pPipeline = m_pPatternPipeline, time = m_PatternTime](const PatternData& data, RS::RGContext& ctx)
+            {
+                PatternBindings bindings;
+                bindings.output = ctx.GetRef(data.output);
+                bindings.size = PatternSize;
+                bindings.time = time;
+                ctx->SetPipeline(*pPipeline);
+                ctx->SetBindings(bindings);
+                ctx->Dispatch2D(PatternSize, PatternSize, 8, 8);
+            });
+    }
+
+    // The depth buffer only lives during the pass, so it is a transient resource of the graph.
     const RS::RGTexture color = graph.Import(m_pColorTarget);
     struct MeshPassData { RS::RGTexture color, depth; };
     graph.AddPass<MeshPassData>("Sandbox Meshes", RS::RGQueue::Graphics,
@@ -91,12 +129,12 @@ void SandboxApp::Tick(const RS::FrameStats& frameStats)
             data.depth = builder.WriteDepth(builder.Create(RHI::TextureDesc::DepthStencil("Sandbox Depth",
                 m_pColorTarget->GetWidth(), m_pColorTarget->GetHeight(), RS::Format::D32_FLOAT)));
             builder.Read(m_pNormalTexture);
-            builder.Read(m_pNullTexture);
+            builder.Read(pPattern);
             builder.Read(m_pVertexBuffer, RHI::ResourceState::VertexAndConstantBuffer);
             builder.Read(m_pVertexBuffer2, RHI::ResourceState::VertexAndConstantBuffer);
         },
         [pPipeline = m_pPipeline, pNormalTexture = m_pNormalTexture,
-         pNullTexture = m_pNullTexture, pVertexBuffer = m_pVertexBuffer, pVertexBuffer2 = m_pVertexBuffer2,
+         pPattern, pVertexBuffer = m_pVertexBuffer, pVertexBuffer2 = m_pVertexBuffer2,
          numVertices = m_NumVertices, numVertices2 = m_NumVertices2, sword, suzanne](const MeshPassData& data, RS::RGContext& ctx)
         {
             RHI::CommandContext& context = ctx.GetCommandContext();
@@ -123,7 +161,7 @@ void SandboxApp::Tick(const RS::FrameStats& frameStats)
 
             context.SetDynamicConstantBuffer(Param::VertexData, sword);
             context.SetShaderResource(Param::Textures, 0, *pNormalTexture);
-            context.SetShaderResource(Param::Textures, 1, *pNullTexture);
+            context.SetShaderResource(Param::Textures, 1, *pPattern);
             if (pVertexBuffer)
             {
                 context.SetVertexBuffer(0, *pVertexBuffer);
@@ -183,11 +221,40 @@ void SandboxApp::Init()
     };
     m_pNormalTexture = loadTexture("flyToYourDream.jpg");
     m_pNullTexture = loadTexture("NullTexture.png");
+    CreatePatternPass();
 
     CreateRenderTargets(RS::Display::Get()->GetWidth(), RS::Display::Get()->GetHeight());
 
     float aspect = RS::Display::Get()->GetAspectRatio();
     m_Camera.Init(aspect, 45.f, { 0.f, 1.f, -2.f }, { 0.f, 1.0f, 1.0f }, 1.0f, 10.f);
+}
+
+void SandboxApp::CreatePatternPass()
+{
+    RHI::Device* pDevice = RHI::GetDevice();
+    if (!pDevice->GetCapabilities().supportsBindlessResources)
+        return; // The meshes sample the null texture instead.
+
+    RHI::ShaderDesc shaderDesc;
+    shaderDesc.path = "Pattern.rshader";
+    shaderDesc.typeFlags = ShaderTypeFlag::Compute;
+    shaderDesc.bindings = &RHI::ShaderBindingLayout::Get<PatternBindings>();
+    RHI::ComputePipelineDesc pipelineDesc;
+    pipelineDesc.name = "Sandbox Pattern Pipeline";
+    pipelineDesc.shader = pDevice->CreateShader(shaderDesc);
+    if (!pipelineDesc.shader)
+    {
+        RS_LOG_ERROR("Sandbox: failed to compile Pattern.rshader. The meshes sample the null texture instead.");
+        return;
+    }
+    for (uint32 i = 0; i < 2; ++i)
+    {
+        m_pPatternTextures[i] = pDevice->CreateTexture(RHI::TextureDesc::Texture2D(std::format("Sandbox Pattern {}", i), PatternSize, PatternSize,
+            RS::Format::RGBA8_UNORM, RHI::TextureUsage::ShaderResource | RHI::TextureUsage::UnorderedAccess));
+        if (!m_pPatternTextures[i])
+            return;
+    }
+    m_pPatternPipeline = pDevice->CreateComputePipeline(pipelineDesc); // The device's bindless layout.
 }
 
 void SandboxApp::CreateRenderTargets(uint32 width, uint32 height)

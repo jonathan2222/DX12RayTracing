@@ -1,6 +1,7 @@
 #include "PreCompiled.h"
 #include "Render/Renderer.h"
 
+#include "Core/Console.h"
 #include "Core/RenderDoc.h"
 #include "Core/Remote/RemoteControl.h"
 #include "Profiler/Profiler.h"
@@ -27,6 +28,15 @@ namespace RS
 		m_pBuilding = std::make_unique<FrameData>();
 		m_IsInitialized = true;
 		RegisterRemoteCommands();
+
+		// The renderer outlives the console's use of these pointers (it is a static singleton).
+		Console* pConsole = Console::Get();
+		if (!pConsole->GetVariable("r.asyncCompute"))
+			pConsole->AddVar("r.asyncCompute", m_GraphSettings.asyncCompute, Console::Flag::NONE,
+				"Render graph passes for the async compute queue run on it. 0: they run on the graphics queue.");
+		if (!pConsole->GetVariable("r.copyQueue"))
+			pConsole->AddVar("r.copyQueue", m_GraphSettings.copyQueue, Console::Flag::NONE,
+				"Render graph passes for the copy queue run on it. 0: they run on the graphics queue.");
 
 #if RS_PROFILER_ENABLED
 		// The render thread times the GPU frames now, so they line up with the frames it records.
@@ -130,6 +140,7 @@ namespace RS
 			m_pBuilding = std::make_unique<FrameData>();
 		}
 		pFrame->frameIndex = ++m_SubmittedFrames;
+		pFrame->graphSettings = m_GraphSettings;
 #if RS_PROFILER_ENABLED
 		pFrame->profilerFrameIndex = Profiler::GetFrameIndex();
 #endif
@@ -193,9 +204,11 @@ namespace RS
 	{
 #if RS_REMOTE_CONTROL_ENABLED
 		RemoteControl::RegisterCommand({ "renderer.graph",
-			"The render graph of the next rendered frame: its passes (queue, culled or not, resources read and written with "
-			"their states, dependencies, barriers recorded before the pass), its resources (transient or imported, size, "
-			"format) and the barriers at the end of the graph.",
+			"The render graph of the next rendered frame: its passes (queue asked for and queue it ran on, batch, culled or "
+			"not, resources read and written with their states, dependencies, barriers recorded before the pass and on which "
+			"queue), its resources (transient or imported, size, format), its batches (one command context each, in the order "
+			"they were started, with the GPU waits on other queues' batches before them), the barriers at the end of the "
+			"graph and the queue settings (r.asyncCompute, r.copyQueue).",
 			R"({"type":"object","properties":{}})" },
 			[](const nlohmann::json&, RemoteControl::Reply reply)
 			{
@@ -330,7 +343,7 @@ namespace RS
 				{});
 		}
 
-		std::unique_ptr<RHI::CommandContext> pContext = graph.Execute(m_ResourcePool, "Frame");
+		std::unique_ptr<RHI::CommandContext> pContext = graph.Execute(m_ResourcePool, "Frame", frame.graphSettings);
 		if (m_GraphDumpRequested.exchange(false))
 		{
 			nlohmann::json json = graph.ToJson();
