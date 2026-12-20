@@ -1,5 +1,5 @@
 // Sprites of a level (Scene/SpriteRenderer.cpp). Vertices are in world space; one draw per run of sprites that share a
-// texture.
+// texture. The same shader is used with and without a depth test.
 
 struct ViewData
 {
@@ -28,5 +28,7 @@ PSInput VertexMain(float3 position : POSITION, float4 color : COLOR, float2 uv :
 
 float4 PixelMain(PSInput input) : SV_TARGET
 {
-    return spriteTexture.Sample(linearSampler, input.uv) * input.color;
+    float4 color = spriteTexture.Sample(linearSampler, input.uv) * input.color;
+    clip(color.a - 1.0 / 255.0); // Fully transparent pixels write no depth, so sprites behind them still show.
+    return color;
 }

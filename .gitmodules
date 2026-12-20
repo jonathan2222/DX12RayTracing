@@ -17,3 +17,6 @@
 [submodule "Externals/stb"]
 	path = Externals/stb
 	url = https://github.com/nothings/stb.git
+[submodule "Externals/ImGuizmo"]
+	path = Externals/ImGuizmo
+	url = https://github.com/CedricGuillemet/ImGuizmo.git

@@ -3,24 +3,37 @@
 #include "Graphics/RHI/RHI.h"
 #include "Scene/SpriteRenderer.h"
 
+#include "EditorCamera.h"
 #include "EditorWindow.h"
 
 namespace RSE
 {
 	/*
-		Shows the open level through a 2D editor camera, and lets the user place and move its entities.
+		Shows the open level and lets the user place and move its entities. The level is 3D (a sprite is a flat
+		rectangle placed by its entity's 3D transform); the toolbar switches the camera between a 2D and a 3D view.
 
+		Both views:
 		- Mouse wheel: zoom around the cursor. Middle mouse drag: pan.
-		- Left click: select the topmost sprite under the cursor (hidden and locked layers are skipped); drag to move it.
+		- Left click: select the sprite under the cursor (hidden and locked layers are skipped), or the marker of an
+		  entity without a sprite. Drag to move it, parallel to the view.
+		- The selected entity shows a gizmo: W move, E rotate, R scale. Hold Ctrl to snap.
 		- Right click: add a sprite or an entity at the cursor, duplicate or delete.
 		- F: frame the selected entity. Delete and Ctrl+D as in the Hierarchy.
 
+		2D view (EditorCamera::Mode::View2D): orthographic, looking down -Z. Sprites are drawn in the level's draw order.
+		Right drag pans. The gizmo works in the XY plane.
+
+		3D view: perspective. Sprites are sorted by depth and depth tested. Right drag or Alt + left drag orbits,
+		Shift + right drag pans, and W/A/S/D/Q/E move the camera while the right button is held.
+
 		The level is rendered in Update() into an offscreen texture that follows the window size; Render() shows it and
-		draws the grid and the selection outline on top with ImGui.
+		draws the grid, the selection outline and the gizmo on top with ImGui.
 	*/
 	class Canvas : public EditorWindow
 	{
 	public:
+		enum class GizmoOperation { Translate, Rotate, Scale };
+
 		Canvas(const std::string& name, bool enabled) : EditorWindow(name, enabled) {}
 
 		virtual void Init() override;
@@ -31,41 +44,70 @@ namespace RSE
 		virtual void Render() override;
 
 	private:
-		void CreateRenderTarget(uint32 width, uint32 height);
-		void DrawToolbar();
-		void HandleInput(const ImVec2& imageMin, const ImVec2& imageSize);
-		void DrawGrid(ImDrawList* pDrawList, const ImVec2& imageMin, const ImVec2& imageSize) const;
-		void DrawSelection(ImDrawList* pDrawList) const;
-		void DrawContextMenu();
+		struct PickResult
+		{
+			RS::ECS::Entity	entity;
+			glm::vec3		point = glm::vec3(0.f);	// Where the ray hit, in world space.
+		};
 
-		glm::mat4 GetViewProjection(float width, float height) const;
-		glm::vec2 ScreenToWorld(const ImVec2& screen) const;
-		ImVec2 WorldToScreen(const glm::vec2& world) const;
-		RS::ECS::Entity PickEntity(const glm::vec2& world) const;
-		// The four corners of the entity's sprite in world space (XY). False if it has no sprite.
-		bool GetSpriteCorners(RS::ECS::Entity entity, glm::vec2 outCorners[4]) const;
+		void CreateRenderTargets(uint32 width, uint32 height);
+		void DrawToolbar();
+		void HandleInput(bool hovered, bool active);
+		void HandleShortcuts();
+		void DrawGrid(ImDrawList* pDrawList) const;
+		void DrawEntityMarkers(ImDrawList* pDrawList) const;
+		void DrawSelection(ImDrawList* pDrawList) const;
+		void DrawGizmo();
+		void DrawContextMenu();
+		void SetCameraMode(EditorCamera::Mode mode);
+
+		// Draws a world space line, cut where it goes behind the camera.
+		void DrawWorldLine(ImDrawList* pDrawList, const glm::mat4& viewProjection, const glm::vec3& a, const glm::vec3& b, ImU32 color, float thickness = 1.f) const;
+		glm::vec2 ScreenToViewport(const ImVec2& screen) const;
+		ImVec2 ViewportToScreen(const glm::vec2& viewport) const;
+		// The point under the cursor on the plane Z = 0, or the camera's focus if the ray misses it.
+		glm::vec3 GetPointOnGround(const glm::vec2& viewportPixel) const;
+		PickResult PickEntity(const glm::vec2& viewportPixel) const;
+		// The four corners of the entity's sprite in world space. False if it has no sprite.
+		bool GetSpriteCorners(RS::ECS::Entity entity, glm::vec3 outCorners[4]) const;
+		bool IsEntityEditable(RS::ECS::Entity entity) const;
 		void FrameSelection();
+		// Writes a new world matrix of an entity back to its TransformComponent.
+		void SetWorldMatrix(RS::ECS::Entity entity, const glm::mat4& world, GizmoOperation operation);
 
 		void RegisterRemoteCommands();
 
 	private:
 		RS::SpriteRenderer						m_SpriteRenderer;
 		RS::RHI::Ref<RS::RHI::Texture>			m_pRenderTarget;
+		RS::RHI::Ref<RS::RHI::Texture>			m_pDepthTarget;
 
-		// Size of the ImGui window content, the render target is resized to it in Update().
+		// Size of the ImGui window content, the render targets are resized to it in Update().
 		uint32									m_WantedWidth = 0;
 		uint32									m_WantedHeight = 0;
 
-		// Editor camera: the world point at the center of the view, and pixels per world unit.
-		glm::vec2								m_CameraCenter = glm::vec2(0.f);
-		float									m_Zoom = 1.f;
+		EditorCamera							m_Camera;
 		bool									m_ShowGrid = true;
 
-		// Where the image was drawn last frame, for converting between screen and world.
+		// Where the image was drawn last frame, for converting between screen and viewport pixels.
 		ImVec2									m_ImageMin = ImVec2(0, 0);
 		ImVec2									m_ImageSize = ImVec2(0, 0);
 
+		// Dragging an entity with the left mouse button: it follows the cursor on a plane facing the camera.
 		RS::ECS::Entity							m_DraggedEntity;
-		glm::vec2								m_ContextMenuWorld = glm::vec2(0.f);
+		glm::vec3								m_DragPlanePoint = glm::vec3(0.f);
+		glm::vec3								m_DragPlaneNormal = glm::vec3(0.f, 0.f, 1.f);
+		bool									m_Orbiting = false;	// Alt + left drag.
+
+		glm::vec3								m_ContextMenuWorld = glm::vec3(0.f);
+
+		// Gizmo of the selected entity.
+		GizmoOperation							m_GizmoOperation = GizmoOperation::Translate;
+		bool									m_GizmoLocal = false;		// Axes of the entity instead of the world.
+		bool									m_GizmoSnap = false;		// Ctrl inverts it while held.
+		float									m_SnapTranslate = 10.f;		// World units.
+		float									m_SnapRotate = 15.f;		// Degrees.
+		float									m_SnapScale = 0.1f;
+		bool									m_GizmoHot = false;			// The mouse was over the gizmo, or it was in use, last frame.
 	};
 }

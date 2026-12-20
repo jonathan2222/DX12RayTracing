@@ -62,7 +62,8 @@ Engine commands (tool name = command name with `_` for `.`):
 | `scene.move_entity` | Reparent, move to a layer, or reorder among siblings. |
 | `scene.create_layer` / `scene.update_layer` / `scene.destroy_layer` / `scene.new_level` | Layers (name, visible, locked, draw order) and a fresh level. |
 | `editor.select` / `editor.get_selection` | The editor's selection (Editor only). |
-| `editor.canvas_view` | The editor canvas camera: center and zoom, and the visible world rectangle (Editor only). |
+| `editor.canvas_view` | The editor canvas camera: 2D or 3D mode, the 2D center and zoom, the 3D target, distance, yaw and pitch (Editor only). |
+| `editor.gizmo` | The gizmo on the selected entity: operation, world or local axes, snapping (Editor only). |
 
 Everything a user can do in the console (toggled with §) an agent can do with `console_execute`: every command
 registered with `Console::AddVar` or `Console::AddFunction` is reachable, nothing has to be registered twice. Command

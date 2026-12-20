@@ -25,7 +25,7 @@ namespace RS
 		};
 	}
 
-	bool SpriteRenderer::Init(Format targetFormat)
+	bool SpriteRenderer::Init(Format targetFormat, Format depthFormat)
 	{
 		RHI::Device* pDevice = RHI::GetDevice();
 		RS_ASSERT(pDevice, "SpriteRenderer: the RHI device must be created first.");
@@ -74,6 +74,16 @@ namespace RS
 			return false;
 		}
 
+		if (depthFormat != Format::UNKNOWN)
+		{
+			pipelineDesc.name = "Sprite Pipeline (Depth)";
+			pipelineDesc.depthStencilState = RenderCore::DepthStateReadWrite;
+			pipelineDesc.depthStencilFormat = depthFormat;
+			m_pDepthPipeline = pDevice->CreateGraphicsPipeline(pipelineDesc);
+			if (!m_pDepthPipeline)
+				RS_LOG_ERROR("SpriteRenderer: failed to create the depth tested pipeline. 3D views draw without a depth test.");
+		}
+
 		const uint32 white = 0xFFFFFFFF;
 		m_pWhiteTexture = pDevice->CreateTexture2D("Sprite White", 1, 1, Format::RGBA8_UNORM, &white);
 		return true;
@@ -84,10 +94,12 @@ namespace RS
 		m_Textures.clear();
 		m_pWhiteTexture.reset();
 		m_pPipeline.reset();
+		m_pDepthPipeline.reset();
 		m_pBindingLayout.reset();
 	}
 
-	void SpriteRenderer::Render(RHI::CommandContext& context, const Level& level, const glm::mat4& viewProjection)
+	void SpriteRenderer::Render(RHI::CommandContext& context, const Level& level, const glm::mat4& viewProjection,
+		const SpriteRenderOptions& options)
 	{
 		m_LastSpriteCount = 0;
 		m_LastDrawCount = 0;
@@ -97,12 +109,9 @@ namespace RS
 		RS_PROFILE_SCOPE_G("Scene", "Sprites", 0);
 		const ECS::Registry& registry = level.GetRegistry();
 
-		// Build the vertices of every visible sprite, and the runs of sprites that share a texture.
-		struct Batch { RHI::Texture* pTexture; uint32 firstVertex; uint32 vertexCount; };
-		std::vector<SpriteVertex> vertices;
-		std::vector<Batch> batches;
-
-		static const glm::vec2 corners[6] = { {-0.5f, -0.5f}, {0.5f, -0.5f}, {0.5f, 0.5f}, {-0.5f, -0.5f}, {0.5f, 0.5f}, {-0.5f, 0.5f} };
+		// The visible sprites, in draw order.
+		struct Item { const SpriteComponent* pSprite; glm::mat4 world; float depth; };
+		std::vector<Item> items;
 		level.ForEachInDrawOrder([&](ECS::Entity entity, const Layer& layer, uint32)
 			{
 				if (!layer.visible)
@@ -112,28 +121,46 @@ namespace RS
 					return;
 				const WorldTransformComponent* pWorld = registry.TryGet<WorldTransformComponent>(entity);
 				const glm::mat4 world = pWorld ? pWorld->matrix : glm::mat4(1.f);
-
-				RHI::Texture* pTexture = pSprite->texture.empty() ? m_pWhiteTexture.get() : GetTexture(pSprite->texture);
-				if (batches.empty() || batches.back().pTexture != pTexture)
-					batches.push_back({ pTexture, (uint32)vertices.size(), 0 });
-
-				for (const glm::vec2& corner : corners)
-				{
-					SpriteVertex vertex;
-					vertex.position = glm::vec3(world * glm::vec4(corner * pSprite->size, 0.f, 1.f));
-					vertex.color = pSprite->color;
-					vertex.uv = glm::vec2(corner.x + 0.5f, 0.5f - corner.y); // Texture rows go down, Y goes up.
-					vertices.push_back(vertex);
-				}
-				batches.back().vertexCount += 6;
-				++m_LastSpriteCount;
+				const float depth = glm::dot(glm::vec3(world[3]) - options.cameraPosition, options.cameraForward);
+				items.push_back({ pSprite, world, depth });
 			});
+
+		const bool backToFront = options.order == SpriteRenderOptions::Order::BackToFront;
+		if (backToFront) // Stable, so sprites at the same depth keep their draw order.
+			std::stable_sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return a.depth > b.depth; });
+
+		// Build the vertices, and the runs of sprites that share a texture.
+		struct Batch { RHI::Texture* pTexture; uint32 firstVertex; uint32 vertexCount; };
+		std::vector<SpriteVertex> vertices;
+		std::vector<Batch> batches;
+		vertices.reserve(items.size() * 6);
+
+		static const glm::vec2 corners[6] = { {-0.5f, -0.5f}, {0.5f, -0.5f}, {0.5f, 0.5f}, {-0.5f, -0.5f}, {0.5f, 0.5f}, {-0.5f, 0.5f} };
+		for (const Item& item : items)
+		{
+			const SpriteComponent* pSprite = item.pSprite;
+			RHI::Texture* pTexture = pSprite->texture.empty() ? m_pWhiteTexture.get() : GetTexture(pSprite->texture);
+			if (batches.empty() || batches.back().pTexture != pTexture)
+				batches.push_back({ pTexture, (uint32)vertices.size(), 0 });
+
+			for (const glm::vec2& corner : corners)
+			{
+				SpriteVertex vertex;
+				vertex.position = glm::vec3(item.world * glm::vec4(corner * pSprite->size, 0.f, 1.f));
+				vertex.color = pSprite->color;
+				vertex.uv = glm::vec2(corner.x + 0.5f, 0.5f - corner.y); // Texture rows go down, Y goes up.
+				vertices.push_back(vertex);
+			}
+			batches.back().vertexCount += 6;
+			++m_LastSpriteCount;
+		}
 
 		if (vertices.empty())
 			return;
 
 		RS_RHI_SCOPED_EVENT(context, "Sprites");
-		context.SetPipeline(*m_pPipeline);
+		const bool depthTest = backToFront && options.depthTest && m_pDepthPipeline;
+		context.SetPipeline(depthTest ? *m_pDepthPipeline : *m_pPipeline);
 		const glm::mat4 viewProjectionT = glm::transpose(viewProjection); // Shaders use row-major packing.
 		context.SetPushConstants(Param::ViewData, viewProjectionT);
 		context.SetDynamicVertexBuffer(0, vertices.size(), sizeof(SpriteVertex), vertices.data());

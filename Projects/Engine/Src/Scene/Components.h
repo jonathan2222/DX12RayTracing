@@ -54,7 +54,8 @@ namespace RS
 		std::vector<ECS::Entity> children;	// In order; later children are drawn on top.
 	};
 
-	// A flat, colored and optionally textured rectangle centered on the entity, in the entity's XY plane.
+	// A flat, colored and optionally textured rectangle centered on the entity, in the entity's local XY plane: a plane
+	// in the 3D level that the entity's transform moves, turns and scales like anything else.
 	struct SpriteComponent
 	{
 		glm::vec2	size = glm::vec2(100.f, 100.f);	// World units.

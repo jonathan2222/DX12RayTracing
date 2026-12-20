@@ -342,7 +342,7 @@ RS::LayerId RSE::Editor::GetTargetLayer()
     return pLevel->GetLayers().front().id;
 }
 
-RS::ECS::Entity RSE::Editor::AddEntity(const std::string& name, bool withSprite, RS::ECS::Entity parent, std::optional<glm::vec2> worldPosition)
+RS::ECS::Entity RSE::Editor::AddEntity(const std::string& name, bool withSprite, RS::ECS::Entity parent, std::optional<glm::vec3> worldPosition)
 {
     RS::Level* pLevel = GetLevel();
     if (!pLevel)
@@ -359,8 +359,8 @@ RS::ECS::Entity RSE::Editor::AddEntity(const std::string& name, bool withSprite,
         glm::mat4 parentWorld(1.f);
         if (const RS::WorldTransformComponent* pParentWorld = registry.TryGet<RS::WorldTransformComponent>(parent))
             parentWorld = pParentWorld->matrix;
-        const glm::vec4 local = glm::inverse(parentWorld) * glm::vec4(worldPosition->x, worldPosition->y, 0.f, 1.f);
-        registry.Get<RS::TransformComponent>(entity).position = glm::vec3(local.x, local.y, 0.f);
+        const glm::vec4 local = glm::inverse(parentWorld) * glm::vec4(*worldPosition, 1.f);
+        registry.Get<RS::TransformComponent>(entity).position = glm::vec3(local);
     }
 
     if (withSprite)
