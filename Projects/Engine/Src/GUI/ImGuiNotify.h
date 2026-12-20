@@ -209,25 +209,26 @@ public:
 
 	IMGUI_NOTIFY_INLINE auto get_type() -> const ImGuiToastType& { return this->type; };
 
-	IMGUI_NOTIFY_INLINE auto get_color() -> const ImVec4&
+	IMGUI_NOTIFY_INLINE auto get_color() -> ImVec4
 	{
 		switch (this->type)
 		{
 		case ImGuiToastType_None:
-			return { 255, 255, 255, 255 }; // White
+			return { 1.f, 1.f, 1.f, 1.f }; // White
 		case ImGuiToastType_Success:
-			return { 0, 255, 0, 255 }; // Green
+			return { 0.f, 1.f, 0.f, 1.f }; // Green
 		case ImGuiToastType_Warning:
-			return { 255, 255, 0, 255 }; // Yellow
+			return { 1.f, 1.f, 0.f, 1.f }; // Yellow
 		case ImGuiToastType_Error:
-			return { 255, 0, 0, 255 }; // Red
+			return { 1.f, 0.f, 0.f, 1.f }; // Red
 		case ImGuiToastType_Critical:
-			return { 127, 0, 0, 255 }; // Dark red
+			return { 0.5f, 0.f, 0.f, 1.f }; // Dark red
 		case ImGuiToastType_Info:
-			return { 0, 157, 255, 255 }; // Light Blue
+			return { 0.f, 157.f / 255.f, 1.f, 1.f }; // Light Blue
 		case ImGuiToastType_Debug:
-			return { 0, 127, 0, 255 }; // Dark Green
+			return { 0.f, 0.5f, 0.f, 1.f }; // Dark Green
 		}
+		return { 1.f, 1.f, 1.f, 1.f };
 	}
 
 	IMGUI_NOTIFY_INLINE auto get_icon() -> const char*
@@ -249,13 +250,14 @@ public:
 		case ImGuiToastType_Debug:
 			return reinterpret_cast<const char*>(u8"\uF188");// u8"\uE490";
 		}
+		return NULL;
 	}
 
 	IMGUI_NOTIFY_INLINE auto get_content() -> char* { return this->content; };
 
 	IMGUI_NOTIFY_INLINE auto get_elapsed_time() { return GetTickCount64() - this->creation_time; }
 
-	IMGUI_NOTIFY_INLINE auto get_phase() -> const ImGuiToastPhase&
+	IMGUI_NOTIFY_INLINE auto get_phase() -> ImGuiToastPhase
 	{
 		const auto elapsed = get_elapsed_time();
 
@@ -281,7 +283,7 @@ public:
 		}
 	}
 
-	IMGUI_NOTIFY_INLINE auto get_fade_percent() -> const float
+	IMGUI_NOTIFY_INLINE auto get_fade_percent() -> float
 	{
 		const auto phase = get_phase();
 		const auto elapsed = get_elapsed_time();

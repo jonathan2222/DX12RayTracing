@@ -132,6 +132,13 @@ void RSE::Editor::Render()
         ImGui::ShowDemoWindow(&m_ShowImGuiDemoWindow);
     if (m_ShowToastDemoWindow)
         RenderToastDemo();
+
+    // Notifications last so they are drawn on top of every other window.
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 5.f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(43.f / 255.f, 43.f / 255.f, 43.f / 255.f, 100.f / 255.f));
+    ImGui::RenderNotifications();
+    ImGui::PopStyleVar(1);
+    ImGui::PopStyleColor(1);
 }
 
 void RSE::Editor::Present()
