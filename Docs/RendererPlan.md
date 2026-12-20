@@ -1,0 +1,128 @@
+# RS Renderer — Implementation Plan
+
+A renderer for the engine with its own render thread. GPU work is described as a **render graph**: passes (tasks) declare the resources they read and write and the queue they run on (graphics, async compute or copy). The graph orders them, inserts barriers and adds fences between queues. Meshes live in shared, bindless geometry buffers that are uploaded on the copy queue.
+
+## Goals
+
+- The game thread never records GPU commands. It hands an immutable `FrameData` to the render thread.
+- Passes run on the graphics, compute or copy queue. Dependencies come from resource reads and writes, so they don't have to be written by hand.
+- Barriers and fences between queues are worked out by the graph, not by the features.
+- A mesh system: assets, handles, shared geometry buffers, uploads in the background, and a `MeshComponent` in the ECS.
+- Debuggable: a `-singleThreadedRender` launch argument, an `r.asyncCompute` cvar, RenderDoc events and profiler scopes per pass, and a graph dump over RemoteControl.
+- Only RHI types, so a Vulkan backend can be added later.
+
+## Starting point (December 2026)
+
+| Area | Today |
+|---|---|
+| Frame loop | `EngineLoop::Run` calls the app's `Tick`. Each app records with `BeginCommandContext` and calls `SwapChain::Present` on the game thread. |
+| Queues | `RHI::QueueType::Graphics/Compute/Copy` exist. Fence values carry their queue type in bits 56–63. The RHI has no GPU-side wait between queues. |
+| Resource state | Each resource has one tracked state (`DXGPUResource::m_UsageState`). `Transition` and `SetBindings` change it. This isn't safe with parallel recording or across queues. |
+| Jobs | `Core/ThreadPool.h` is empty. |
+| Meshes | `FBXLoader` returns `Mesh*` (interleaved `Vertex`). Sandbox makes a vertex buffer by hand. No component, handle or shared storage. |
+| Shaders | `.rshader` + `ShaderBindings`, bindless through `ResourceDescriptorHeap`. |
+
+## Decisions
+
+These are the defaults this plan uses. Change them here if needed.
+
+1. The game thread may run **one frame** ahead of the render thread.
+2. Meshes use **split streams** (positions, attributes, indices) in shared buffers, read in shaders through bindless.
+3. Apps keep an escape hatch: a **custom pass** with a raw `CommandContext` lambda. Built-in features use `RenderFeature`.
+4. The RHI gets an **explicit-state mode** for contexts. The render graph uses it. Global state tracking stays for code that is not ported, and can be removed once everything uses the graph.
+
+## 1. Threads and frame pipelining
+
+```
+Game thread:    [Tick N+1 → Extract N+1] ──push──►
+Render thread:              [Build graph N → Record → Submit → Present N]
+GPU:                                    [Frame N-1 ........]
+```
+
+- **Game thread:** input, ECS systems and ImGui building as before. At the end of the frame, *Extract* writes `FrameData` (camera, render objects, lights, a copy of the ImGui draw data, debug primitives). It is pushed into a queue with room for one frame. The game thread blocks when the queue is full.
+- **Render thread:** takes `FrameData`, builds and compiles the graph, records, submits and presents. It owns the swap chain, `Device::BeginFrame` and the deferred releases.
+- **GPU frames in flight:** before reusing per-frame buffers, the render thread waits on the fence of frame N−k (k = 2, configurable).
+- **Game → render commands:** resize, shader hot reload, mesh/texture create and destroy, and cvar changes go through a command queue that the render thread drains at the start of each frame.
+- **Lifetimes:** `FrameData` holds `Ref<>`s. GPU memory is released through a fence-keyed queue.
+- **`-singleThreadedRender`:** runs the same code inline on the game thread, for debugging and determinism.
+
+## 2. Render graph
+
+```cpp
+struct GBufferData { RGTexture albedo, depth; };
+
+graph.AddPass<GBufferData>("GBuffer", RGQueue::Graphics,
+    [&](RGBuilder& b, GBufferData& d) {
+        d.albedo = b.Create("Albedo", RGTextureDesc::Target(w, h, Format::RGBA8_UNORM));
+        d.depth  = b.Create("Depth",  RGTextureDesc::Depth(w, h));
+        b.WriteRenderTarget(d.albedo);
+        b.WriteDepth(d.depth);
+        b.Read(meshes.GetPositionBuffer(), RGUsage::ShaderResource);
+    },
+    [=](const GBufferData& d, RGContext& ctx) { /* draws */ });
+
+graph.AddPass<CullData>("LightCulling", RGQueue::AsyncCompute, ...);   // reads GBuffer depth
+graph.AddPass<...>("Present", RGQueue::Graphics, ...).SideEffect();
+```
+
+**Building**
+- Resources are handles: **transient** (created from a pool, valid for one frame) or **imported** (swap chain, history buffers, mesh buffers), with an incoming and an outgoing state.
+- `b.DependsOn(pass)` covers ordering that doesn't go through a resource.
+- `.SideEffect()` marks passes that must never be culled (present, readbacks, profiler resolves).
+
+**Compiling**
+1. Cull passes whose output nothing reads, unless they have side effects.
+2. Topological order, keeping declaration order where the dependencies allow.
+3. Walk each resource's accesses and insert transitions and UAV barriers. Recorded in the RHI's explicit-state mode.
+4. Split each queue's passes into batches. A cross-queue read ends the producer's batch with a signal and starts the consumer's batch with a GPU wait. Redundant waits are dropped.
+5. Compute and copy queues can't use graphics states (RT, DSV, pixel shader resource). Those transitions are moved to the graphics queue at the handoff. Vulkan ownership transfers go in the same place.
+6. Transient memory: a pool keyed on the description, recycled after the frame fence. Aliasing later.
+
+**Running:** one `CommandContext` per batch, submitted in order with the waits. Each pass gets a RenderDoc/PIX event and a profiler GPU scope.
+
+**Queue choice:** `Graphics` by default. `AsyncCompute` falls back to graphics when `r.asyncCompute 0`. `Copy` is for in-frame copies; streaming goes through the `UploadManager`.
+
+**Debugging:** `renderer.graph` RemoteControl command (JSON: passes, queues, resources, barriers, fences) and an ImGui window with per-pass GPU times.
+
+**Features:** sprites, text, ImGui, meshes and later ray tracing are `RenderFeature`s with `AddPasses(RenderGraph&, const FrameData&)`.
+
+## 3. Copy queue and uploads
+
+`UploadManager` on the render thread: data → staging ring → copy-queue context → submit → the fence is stored on the asset. The asset is `Ready` when `IsFenceComplete` says so. Passes skip assets that aren't ready, and never stall. A pass that needs an asset this frame imports it with a wait on the copy fence.
+
+Textures end the upload in `COMMON`/`COPY_DEST`. The graph's incoming state for imported resources handles the first transition. Mip generation is a follow-up compute pass. Small per-frame data (constants, instance data) stays on the dynamic allocator.
+
+## 4. Mesh system
+
+- **`MeshAsset` (CPU):** vertex streams, indices, submeshes (index range + material slot), bounds. Loaded with `FBXLoader`. Addressed by `MeshHandle` (index + generation).
+- **Shared geometry buffers:** `Positions` (float3), `Attributes` (normal, uv, later tangent), `Indices` (uint32), suballocated with an offset allocator. Positions are separate so depth, shadow and BLAS passes read less. Each mesh has a `GPUMeshInfo` (offsets, counts, bounds) in a structured buffer. Shaders fetch vertices through bindless, so there are no input layouts or per-mesh vertex buffers.
+- **`MeshRegistry` (render thread):** `Requested → Uploading → Ready → PendingFree`. Create and destroy come from the game thread through the command queue.
+- **ECS:** `MeshComponent { MeshHandle mesh; MaterialHandle material; bool castShadows; }`, reflected for the editor and `scene_set_components`. Extract turns it plus `WorldTransformComponent` into `RenderObject`s. Instance data (world matrix, transposed for row-major shaders, mesh id, material id) is uploaded once per frame.
+- **Scene handoff:** a full snapshot per frame to start with. A persistent render-side scene with dirty updates only if profiling shows the copy matters.
+- **Later:** BLAS builds per mesh on async compute after the upload fence, a TLAS per frame, GPU culling and indirect draws.
+
+## 5. Phases
+
+| Phase | Work | Done when |
+|---|---|---|
+| **0. RHI prerequisites** | Cross-queue GPU wait. Explicit-state mode for contexts. Thread-safety audit (descriptor allocators, `ResourceTracker`, PSO creation, deferred release, profiler). Tests. | Contexts on different queues sync correctly under the debug layer. |
+| **1. Render thread** | `Renderer`, `FrameData`, command queue, frame pacing, `-singleThreadedRender`. Present, resize and ImGui on the render thread. Existing app rendering wrapped in a legacy pass. | All apps look the same; the profiler shows the render thread; `-quitAfterFrames` stays clean. |
+| **2. Render graph (graphics queue)** | Builder, compile, execute, transient pool. Port sprite, text, ImGui and present. `renderer.graph`. | No manual `Transition` in features; named passes in RenderDoc. |
+| **3. Multiple queues** | Async compute and copy in the graph, cross-queue fences, queue state limits, `r.asyncCompute`, a test compute pass. | Overlap visible on the GPU timeline; same image with the cvar on and off. |
+| **4. Meshes** | `MeshAsset`, `MeshRegistry`, geometry buffers, `UploadManager`, `MeshComponent`, bindless mesh `.rshader`. | Sandbox's FBX models render via `MeshComponent`; entities can be added from the editor and MCP. |
+| **5. Scaling** | Job system, parallel recording, transient aliasing, GPU culling. | Driven by profiler numbers. |
+| **6. Ray tracing** | BLAS/TLAS passes, DXR pipeline in the RHI. | — |
+
+## Progress
+
+### Phase 0 — done (2026-12-20)
+
+- **Fence values** are RHI-defined: `RHI::MakeFenceValue/GetFenceQueue/GetFenceCounter` (queue type in bits 56–63). The DX12 queues use this encoding.
+- **GPU waits between queues:** `CommandContext::AddQueueWait(fence)` (applied at the next Flush/Finish, under the queue's submit lock) and `Device::QueueWait(queue, fence)`. Waits on the own queue, on complete fences and on 0 are skipped; a wait on a value that was never submitted is logged and skipped instead of hanging the queue.
+- **A real copy queue:** `QueueType::Copy` contexts now run on the D3D12 copy queue (they used to run on the direct queue).
+- **Queue rules:** `RHI::GetQueueResourceStates/IsStateValidOnQueue/AdaptStateToQueue/IsStateCompatible`. Commands a queue cannot run (draws on compute, dispatches on copy, ...) are logged and skipped. Automatic transitions with states the queue cannot use are logged instead of reaching the debug layer. Shader resources on the compute queue use `NonPixelShaderResource` only.
+- **Explicit state tracking:** `BeginCommandContext(name, queue, StateTracking::Explicit)`, `CommandContext::Barrier(resource, before, after)` and `RequireState`. Commands check the declared states instead of reading the global ones. The declared states are written back on submit. `SetBindings` uses `RequireState`. `SwapChain::Present` given an explicit or non-graphics context submits it and presents with its own context.
+- **Thread safety:** fence completion is an atomic that only grows; CPU waits block without the shared event, so threads can wait for different values at once; debug message flushing has a lock; deferred-release callbacks run outside the lock.
+- **Tests:** `UnitTests/Src/Tests/RHIQueueTests.cpp` (`[queues]`): fence encoding, queue states, copy→graphics and compute→graphics waits, explicit barriers on one and two queues, error reporting, refused commands, and 6 threads submitting to all queues.
+
+Not covered yet: copy-queue timestamps (the profiler skips the copy queue), subresource barriers, and split barriers with explicit tracking.

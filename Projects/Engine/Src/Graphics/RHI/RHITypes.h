@@ -46,6 +46,24 @@ namespace RS::RHI
 	RS_RHI_FLAG_OPERATORS(ResourceState);
 	std::string ToString(ResourceState state);
 
+	// States that write to the resource. Only one of them can be used at a time, and not together with read states.
+	constexpr ResourceState WriteResourceStates = ResourceState::RenderTarget | ResourceState::UnorderedAccess | ResourceState::DepthWrite
+		| ResourceState::CopyDest | ResourceState::ResolveDest;
+	bool IsWriteState(ResourceState state);
+	enum class QueueType : uint32;
+	// The states a queue can transition resources to and from (Common is allowed everywhere):
+	// - Graphics: all.
+	// - Compute: VertexAndConstantBuffer, UnorderedAccess, NonPixelShaderResource, IndirectArgument, CopyDest, CopySource.
+	// - Copy: CopyDest, CopySource.
+	ResourceState GetQueueResourceStates(QueueType queue);
+	bool IsStateValidOnQueue(ResourceState state, QueueType queue);
+	// The state to use on 'queue' when a command needs 'state': ShaderResource becomes NonPixelShaderResource on the
+	// compute queue (there is no pixel shader there). Other states are returned as they are.
+	ResourceState AdaptStateToQueue(ResourceState state, QueueType queue);
+	// True if a resource in state 'current' can be used by a command that needs 'required' without a barrier: the states
+	// are equal, or both are read states and 'current' includes every state in 'required'.
+	bool IsStateCompatible(ResourceState current, ResourceState required);
+
 	enum class BufferUsage : uint32
 	{
 		None			= 0,
@@ -95,6 +113,44 @@ namespace RS::RHI
 		Copy,		// Copy queue. Only copy commands.
 	};
 	const char* ToString(QueueType type);
+	constexpr uint32 QueueTypeCount = 3;
+
+	/*
+		Fence values
+
+		CommandContext::Finish/Flush return a fence value: the point on the queue where that context's work is done.
+		Each queue counts its own values. The top 8 bits hold the QueueType, so a fence value alone says which queue
+		signals it, and values of different queues never compare equal. A counter of 0 is always complete.
+
+		Wait on the CPU with Device::WaitForFence. Make another queue wait on the GPU with CommandContext::AddQueueWait
+		or Device::QueueWait.
+	*/
+	constexpr uint32 FenceQueueShift = 56;
+	constexpr uint64 FenceCounterMask = (1ull << FenceQueueShift) - 1;
+	constexpr uint64 MakeFenceValue(QueueType queue, uint64 counter) { return ((uint64)queue << FenceQueueShift) | (counter & FenceCounterMask); }
+	constexpr QueueType GetFenceQueue(uint64 fenceValue) { return (QueueType)(fenceValue >> FenceQueueShift); }
+	constexpr uint64 GetFenceCounter(uint64 fenceValue) { return fenceValue & FenceCounterMask; }
+
+	/*
+		How a command context knows the state of the resources it uses.
+
+		Automatic: the context transitions resources to the state each command needs, using the state the resource
+		tracks globally (Resource::GetCurrentState). Simple, but only safe when one thread records commands that use a
+		resource at a time, and when that work is submitted in the order it is recorded.
+
+		Explicit: the caller (the render graph) declares every state change with CommandContext::Barrier. Commands do
+		not transition anything. They only check, and log an error when a resource is used in a state no Barrier put
+		it in. The global state is not read while recording, so contexts can be recorded on several threads and for
+		several queues at once. When the context is submitted, the last declared state of each resource becomes its
+		global state, so Automatic contexts submitted later start from the right state. Keep the resources of an
+		Explicit context alive until it is submitted.
+	*/
+	enum class StateTracking : uint32
+	{
+		Automatic,
+		Explicit,
+	};
+	const char* ToString(StateTracking tracking);
 
 	enum class IndexFormat : uint32
 	{

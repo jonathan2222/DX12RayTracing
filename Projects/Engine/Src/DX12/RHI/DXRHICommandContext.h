@@ -14,11 +14,12 @@ namespace RS::DX12
 	class DXRHICommandContext : public RHI::CommandContext, public RHI::Experimental::ExperimentalCommandContext
 	{
 	public:
-		DXRHICommandContext(const std::string& name, RHI::QueueType queueType);
+		DXRHICommandContext(const std::string& name, RHI::QueueType queueType, RHI::StateTracking stateTracking);
 		~DXRHICommandContext() override;
 
 		uint64 Flush(bool waitForCompletion = false) override;
 		uint64 Finish(bool waitForCompletion = false) override;
+		void AddQueueWait(uint64 fenceValue) override;
 
 		// Debug
 		void BeginEvent(const std::string& name) override;
@@ -27,6 +28,8 @@ namespace RS::DX12
 
 		// Barriers
 		void Transition(RHI::Resource& resource, RHI::ResourceState newState, bool flushImmediate = false) override;
+		void Barrier(RHI::Resource& resource, RHI::ResourceState before, RHI::ResourceState after, bool flushImmediate = false) override;
+		void RequireState(RHI::Resource& resource, RHI::ResourceState state) override;
 		void UAVBarrier(RHI::Resource& resource, bool flushImmediate = false) override;
 		void FlushBarriers() override;
 
@@ -110,6 +113,11 @@ namespace RS::DX12
 
 	private:
 		bool CheckOpen(const char* pFunction) const;
+		// Bit masks of RHI::QueueType for CheckQueue.
+		static constexpr uint32 QueueGraphics = 1u << (uint32)RHI::QueueType::Graphics;
+		static constexpr uint32 QueueCompute = 1u << (uint32)RHI::QueueType::Compute;
+		static constexpr uint32 QueueCopy = 1u << (uint32)RHI::QueueType::Copy;
+		bool CheckQueue(const char* pFunction, uint32 allowedQueues) const;
 		bool CheckPipelineBound(const char* pFunction, bool compute) const;
 		DXComputeContext& Compute() { return m_pContext->GetComputeContext(); }
 		DXGraphicsContext& Graphics() { return m_pContext->GetGraphicsContext(); }

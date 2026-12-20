@@ -119,11 +119,18 @@ namespace RS::RHI
 		virtual uint32 GetNullBindlessIndex(ShaderBindingKind kind) const = 0;
 
 		// ------------------------------------------------ Commands ------------------------------------------------
-		std::unique_ptr<CommandContext> BeginCommandContext(const std::string& name, QueueType queueType = QueueType::Graphics);
+		// Contexts can be begun, recorded and finished on any thread. With StateTracking::Automatic, two threads must not
+		// record commands that use the same resource at the same time (see StateTracking in RHITypes.h).
+		std::unique_ptr<CommandContext> BeginCommandContext(const std::string& name, QueueType queueType = QueueType::Graphics,
+			StateTracking stateTracking = StateTracking::Automatic);
 
-		// Wait on the CPU until the GPU reached the fence value returned by CommandContext::Finish/Flush.
+		// Wait on the CPU until the GPU reached the fence value returned by CommandContext::Finish/Flush (any queue).
 		virtual void WaitForFence(uint64 fenceValue) = 0;
 		virtual bool IsFenceComplete(uint64 fenceValue) = 0;
+		// Make 'queue' wait on the GPU until 'fenceValue' (from another queue) is reached. Work submitted to 'queue'
+		// after this call runs after the wait; the CPU does not wait. Prefer CommandContext::AddQueueWait, which ties
+		// the wait to the context that needs it.
+		virtual void QueueWait(QueueType queue, uint64 fenceValue) = 0;
 		// Wait until the GPU finished all submitted work.
 		virtual void WaitForIdle() = 0;
 		// Ticks per second of the timestamp queries on the given queue.
@@ -166,7 +173,7 @@ namespace RS::RHI
 		virtual Ref<TextureView> CreateTextureViewImpl(const Ref<Texture>& pTexture, const TextureViewDesc& desc) = 0;
 		// Releases objects the device created itself. Called by Destroy before Shutdown.
 		void ReleaseDeviceObjects();
-		virtual std::unique_ptr<CommandContext> BeginCommandContextImpl(const std::string& name, QueueType queueType) = 0;
+		virtual std::unique_ptr<CommandContext> BeginCommandContextImpl(const std::string& name, QueueType queueType, StateTracking stateTracking) = 0;
 
 	protected:
 		DeviceDesc m_Desc;

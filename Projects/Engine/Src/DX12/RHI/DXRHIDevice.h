@@ -38,6 +38,7 @@ namespace RS::DX12
 
 		void WaitForFence(uint64 fenceValue) override;
 		bool IsFenceComplete(uint64 fenceValue) override;
+		void QueueWait(RHI::QueueType queue, uint64 fenceValue) override;
 		void WaitForIdle() override;
 		uint64 GetTimestampFrequency(RHI::QueueType queueType = RHI::QueueType::Graphics) override;
 		bool GetClockCalibration(RHI::QueueType queueType, uint64& gpuTicks, uint64& cpuTicks) override;
@@ -66,7 +67,7 @@ namespace RS::DX12
 		RHI::Ref<RHI::QueryHeap> CreateQueryHeapImpl(const RHI::QueryHeapDesc& desc) override;
 		RHI::Ref<RHI::BufferView> CreateBufferViewImpl(const RHI::Ref<RHI::Buffer>& pBuffer, const RHI::BufferViewDesc& desc) override;
 		RHI::Ref<RHI::TextureView> CreateTextureViewImpl(const RHI::Ref<RHI::Texture>& pTexture, const RHI::TextureViewDesc& desc) override;
-		std::unique_ptr<RHI::CommandContext> BeginCommandContextImpl(const std::string& name, RHI::QueueType queueType) override;
+		std::unique_ptr<RHI::CommandContext> BeginCommandContextImpl(const std::string& name, RHI::QueueType queueType, RHI::StateTracking stateTracking) override;
 
 	private:
 		void QueryCapabilities();

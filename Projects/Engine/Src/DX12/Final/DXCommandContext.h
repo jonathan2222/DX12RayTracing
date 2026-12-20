@@ -39,6 +39,8 @@
 #include <vector>
 #include <queue>
 #include <mutex>
+#include <unordered_map>
+#include <unordered_set>
 
 //class Texture;
 namespace RS::DX12
@@ -123,6 +125,23 @@ namespace RS::DX12
         static void DestroyAllContexts(void);
 
         static DXCommandContext& Begin(const std::wstring ID = L"");
+        // A context for any queue type (direct, compute or copy).
+        static DXCommandContext& Begin(D3D12_COMMAND_LIST_TYPE Type, const std::wstring& ID);
+
+        // The queue waits on the GPU for FenceValue (any queue) before the next Flush/Finish executes this context's list.
+        void AddQueueWait(uint64_t FenceValue) { m_PendingWaits.push_back(FenceValue); }
+
+        /*
+            Explicit state tracking (RHI::StateTracking::Explicit). Set right after Begin. While on:
+            - TransitionResource (also when called by copy, clear and bind functions) does not read or change the
+              resource's global state. It checks the state declared by ExplicitTransition in this context and logs an
+              error if the resource was never declared or is in an incompatible state.
+            - ExplicitTransition records a barrier from a given state, and declares the state for the checks.
+            - Flush and Finish write the declared states back to the resources' global states.
+        */
+        void SetExplicitStateTracking(bool Enable) { m_ExplicitStates = Enable; }
+        bool IsExplicitStateTracking() const { return m_ExplicitStates; }
+        void ExplicitTransition(DXGPUResource& Resource, D3D12_RESOURCE_STATES Before, D3D12_RESOURCE_STATES After, bool FlushImmediate = false);
 
         // Flush existing commands to the GPU but keep the context alive
         uint64_t Flush(bool WaitForCompletion = false);
@@ -206,6 +225,10 @@ namespace RS::DX12
 
         void BindDescriptorHeaps(void);
         void BindBindlessHeap(void);
+        void AddTransitionBarrier(DXGPUResource& Resource, D3D12_RESOURCE_STATES Before, D3D12_RESOURCE_STATES After, D3D12_RESOURCE_BARRIER_FLAGS Flags, bool FlushImmediate);
+        void CheckExplicitState(DXGPUResource& Resource, D3D12_RESOURCE_STATES Required);
+        void WriteBackExplicitStates();
+        RHI::QueueType GetQueueType() const { return ToRHIQueueType(m_Type); }
 
         DXCommandListManager* m_OwningManager;
         ID3D12GraphicsCommandList* m_CommandList;
@@ -230,6 +253,12 @@ namespace RS::DX12
         void SetID(const std::wstring& ID) { m_ID = ID; }
 
         D3D12_COMMAND_LIST_TYPE m_Type;
+
+        std::vector<uint64_t> m_PendingWaits; // Applied by the next Flush/Finish.
+
+        bool m_ExplicitStates = false;
+        std::unordered_map<DXGPUResource*, D3D12_RESOURCE_STATES> m_DeclaredStates; // Explicit mode only.
+        std::unordered_set<DXGPUResource*> m_ReportedStateErrors;                   // One error per resource and context.
 
         // --------- Debug Hot-shader reloading ---------
         struct ShaderRecompileState
@@ -552,25 +581,25 @@ namespace RS::DX12
 
     inline void DXGraphicsContext::SetBufferSRV(UINT RootIndex, const DXGPUBuffer& SRV, UINT64 Offset)
     {
-        RS_ASSERT((SRV.m_UsageState & (D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)) != 0);
+        RS_ASSERT(m_ExplicitStates || (SRV.m_UsageState & (D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)) != 0);
         m_CommandList->SetGraphicsRootShaderResourceView(RootIndex, SRV.GetGpuVirtualAddress() + Offset);
     }
 
     inline void DXComputeContext::SetBufferSRV(UINT RootIndex, const DXGPUBuffer& SRV, UINT64 Offset)
     {
-        RS_ASSERT((SRV.m_UsageState & D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE) != 0);
+        RS_ASSERT(m_ExplicitStates || (SRV.m_UsageState & D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE) != 0);
         m_CommandList->SetComputeRootShaderResourceView(RootIndex, SRV.GetGpuVirtualAddress() + Offset);
     }
 
     inline void DXGraphicsContext::SetBufferUAV(UINT RootIndex, const DXGPUBuffer& UAV, UINT64 Offset)
     {
-        RS_ASSERT((UAV.m_UsageState & D3D12_RESOURCE_STATE_UNORDERED_ACCESS) != 0);
+        RS_ASSERT(m_ExplicitStates || (UAV.m_UsageState & D3D12_RESOURCE_STATE_UNORDERED_ACCESS) != 0);
         m_CommandList->SetGraphicsRootUnorderedAccessView(RootIndex, UAV.GetGpuVirtualAddress() + Offset);
     }
 
     inline void DXComputeContext::SetBufferUAV(UINT RootIndex, const DXGPUBuffer& UAV, UINT64 Offset)
     {
-        RS_ASSERT((UAV.m_UsageState & D3D12_RESOURCE_STATE_UNORDERED_ACCESS) != 0);
+        RS_ASSERT(m_ExplicitStates || (UAV.m_UsageState & D3D12_RESOURCE_STATE_UNORDERED_ACCESS) != 0);
         m_CommandList->SetComputeRootUnorderedAccessView(RootIndex, UAV.GetGpuVirtualAddress() + Offset);
     }
 

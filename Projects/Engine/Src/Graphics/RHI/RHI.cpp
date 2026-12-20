@@ -114,6 +114,53 @@ namespace RS::RHI
 		}
 	}
 
+	const char* ToString(StateTracking tracking)
+	{
+		return tracking == StateTracking::Explicit ? "Explicit" : "Automatic";
+	}
+
+	bool IsWriteState(ResourceState state)
+	{
+		return HasAnyFlag(state, WriteResourceStates);
+	}
+
+	ResourceState GetQueueResourceStates(QueueType queue)
+	{
+		using S = ResourceState;
+		switch (queue)
+		{
+		case QueueType::Compute:
+			return S::VertexAndConstantBuffer | S::UnorderedAccess | S::NonPixelShaderResource | S::IndirectArgument | S::CopyDest | S::CopySource;
+		case QueueType::Copy:
+			return S::CopyDest | S::CopySource;
+		default:
+			return (S)~0u;
+		}
+	}
+
+	bool IsStateValidOnQueue(ResourceState state, QueueType queue)
+	{
+		// Common is 0, so it is always a subset.
+		return HasAllFlags(GetQueueResourceStates(queue), state);
+	}
+
+	ResourceState AdaptStateToQueue(ResourceState state, QueueType queue)
+	{
+		if (queue == QueueType::Compute && HasAnyFlag(state, ResourceState::NonPixelShaderResource))
+			return state & ~ResourceState::PixelShaderResource;
+		return state;
+	}
+
+	bool IsStateCompatible(ResourceState current, ResourceState required)
+	{
+		if (current == required)
+			return true;
+		// Common (0) and write states need an exact match.
+		if (required == ResourceState::Common || IsWriteState(required) || IsWriteState(current))
+			return false;
+		return HasAllFlags(current, required);
+	}
+
 	const char* ToString(BindingType type)
 	{
 		switch (type)
@@ -458,7 +505,7 @@ namespace RS::RHI
 				}
 				else
 				{
-					Transition(pView->GetTexture(), IsWritable(entry.kind) ? ResourceState::UnorderedAccess : readState);
+					RequireState(pView->GetTexture(), IsWritable(entry.kind) ? ResourceState::UnorderedAccess : readState);
 				}
 			}
 			else
@@ -477,7 +524,7 @@ namespace RS::RHI
 				}
 				else if (pView->GetBuffer().GetDesc().memoryType == MemoryType::GPU)
 				{
-					Transition(pView->GetBuffer(), IsWritable(entry.kind) ? ResourceState::UnorderedAccess : readState);
+					RequireState(pView->GetBuffer(), IsWritable(entry.kind) ? ResourceState::UnorderedAccess : readState);
 				}
 			}
 
@@ -915,9 +962,9 @@ namespace RS::RHI
 		return pHeap;
 	}
 
-	std::unique_ptr<CommandContext> Device::BeginCommandContext(const std::string& name, QueueType queueType)
+	std::unique_ptr<CommandContext> Device::BeginCommandContext(const std::string& name, QueueType queueType, StateTracking stateTracking)
 	{
-		std::unique_ptr<CommandContext> pContext = BeginCommandContextImpl(name, queueType);
+		std::unique_ptr<CommandContext> pContext = BeginCommandContextImpl(name, queueType, stateTracking);
 		RS_RHI_ASSERT(pContext != nullptr, "Failed to begin command context '{}' on the {} queue.", name, ToString(queueType));
 		return pContext;
 	}

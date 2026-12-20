@@ -9,24 +9,27 @@
 #include "DX12/DXFormat.h"
 
 #define DX_RHI_CHECK_OPEN(...) if (!CheckOpen(__FUNCTION__)) return __VA_ARGS__
+// Skips (and logs) commands the context's queue cannot run.
+#define DX_RHI_CHECK_QUEUE(allowedQueues) if (!CheckQueue(__FUNCTION__, allowedQueues)) return
 
 namespace RS::DX12
 {
 	static D3D12_COMMAND_LIST_TYPE ToContextType(RHI::QueueType queueType)
 	{
-		// Copy work runs on the direct queue. MiniEngine contexts bind descriptor heaps, which copy lists cannot do.
-		return queueType == RHI::QueueType::Compute ? D3D12_COMMAND_LIST_TYPE_COMPUTE : D3D12_COMMAND_LIST_TYPE_DIRECT;
+		switch (queueType)
+		{
+		case RHI::QueueType::Compute:	return D3D12_COMMAND_LIST_TYPE_COMPUTE;
+		case RHI::QueueType::Copy:		return D3D12_COMMAND_LIST_TYPE_COPY;
+		default:						return D3D12_COMMAND_LIST_TYPE_DIRECT;
+		}
 	}
 
-	DXRHICommandContext::DXRHICommandContext(const std::string& name, RHI::QueueType queueType)
-		: RHI::CommandContext(name, queueType)
+	DXRHICommandContext::DXRHICommandContext(const std::string& name, RHI::QueueType queueType, RHI::StateTracking stateTracking)
+		: RHI::CommandContext(name, queueType, stateTracking)
 	{
-		const std::wstring wName = Utils::ToWString(name);
-		if (ToContextType(queueType) == D3D12_COMMAND_LIST_TYPE_COMPUTE)
-			m_pContext = &DXComputeContext::Begin(wName, true);
-		else
-			m_pContext = &DXCommandContext::Begin(wName);
+		m_pContext = &DXCommandContext::Begin(ToContextType(queueType), Utils::ToWString(name));
 		RS_ASSERT(m_pContext != nullptr, "[DX12] Failed to allocate a command context for '{}'.", name);
+		m_pContext->SetExplicitStateTracking(stateTracking == RHI::StateTracking::Explicit);
 		// Every context starts with an event, such that each context is a named region in RenderDoc and PIX.
 		m_pContext->PIXBeginEvent(Utils::ToWString(name).c_str());
 	}
@@ -49,6 +52,15 @@ namespace RS::DX12
 			return false;
 		}
 		return true;
+	}
+
+	bool DXRHICommandContext::CheckQueue(const char* pFunction, uint32 allowedQueues) const
+	{
+		const uint32 queueBit = 1u << (uint32)m_QueueType;
+		if (allowedQueues & queueBit)
+			return true;
+		RS_RHI_LOG_ERROR("{}: cannot be recorded on '{}', a {} queue context. The command is skipped.", pFunction, m_Name, RHI::ToString(m_QueueType));
+		return false;
 	}
 
 	bool DXRHICommandContext::CheckPipelineBound(const char* pFunction, bool compute) const
@@ -113,11 +125,43 @@ namespace RS::DX12
 		m_pContext->PIXSetMarker(Utils::ToWString(name).c_str());
 	}
 
+	void DXRHICommandContext::AddQueueWait(uint64 fenceValue)
+	{
+		DX_RHI_CHECK_OPEN();
+		if (RHI::GetFenceQueue(fenceValue) == m_QueueType || RHI::GetFenceCounter(fenceValue) == 0)
+			return; // Work on one queue already runs in order.
+		m_pContext->AddQueueWait(fenceValue);
+	}
+
 	// ================================================== Barriers ==================================================
 	void DXRHICommandContext::Transition(RHI::Resource& resource, RHI::ResourceState newState, bool flushImmediate)
 	{
 		DX_RHI_CHECK_OPEN();
+		if (m_StateTracking == RHI::StateTracking::Explicit)
+		{
+			RS_RHI_LOG_ERROR("Transition('{}', {}) on '{}': contexts with explicit state tracking need Barrier(resource, before, after).",
+				resource.GetName(), RHI::ToString(newState), m_Name);
+			return;
+		}
 		m_pContext->TransitionResource(ToDXResource(resource), ToDXResourceState(newState), flushImmediate);
+	}
+
+	void DXRHICommandContext::Barrier(RHI::Resource& resource, RHI::ResourceState before, RHI::ResourceState after, bool flushImmediate)
+	{
+		DX_RHI_CHECK_OPEN();
+		if (m_StateTracking != RHI::StateTracking::Explicit)
+		{
+			RS_RHI_LOG_ERROR("Barrier('{}', {} -> {}) on '{}': only contexts with explicit state tracking take barriers. Use Transition.",
+				resource.GetName(), RHI::ToString(before), RHI::ToString(after), m_Name);
+			return;
+		}
+		m_pContext->ExplicitTransition(ToDXResource(resource), ToDXResourceState(before), ToDXResourceState(after), flushImmediate);
+	}
+
+	void DXRHICommandContext::RequireState(RHI::Resource& resource, RHI::ResourceState state)
+	{
+		DX_RHI_CHECK_OPEN();
+		m_pContext->TransitionResource(ToDXResource(resource), ToDXResourceState(state));
 	}
 
 	void DXRHICommandContext::UAVBarrier(RHI::Resource& resource, bool flushImmediate)
@@ -259,6 +303,7 @@ namespace RS::DX12
 	void DXRHICommandContext::ClearColor(RHI::Texture& target, const float color[4], const RHI::Rect* pRect)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics);
 		DXRHITextureResource& resource = ToDX(target).GetDXResource();
 		RS_RHI_VERIFY_VOID(resource.HasRTV(), "ClearColor: '{}' is not a render target (TextureUsage::RenderTarget).", target.GetName());
 
@@ -279,6 +324,7 @@ namespace RS::DX12
 	void DXRHICommandContext::ClearDepth(RHI::Texture& target)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics);
 		DXRHITextureResource& resource = ToDX(target).GetDXResource();
 		RS_RHI_VERIFY_VOID(resource.HasDSV(), "ClearDepth: '{}' is not a depth target (TextureUsage::DepthStencil).", target.GetName());
 		ClearDepthStencil(*m_pContext, resource, target, D3D12_CLEAR_FLAG_DEPTH);
@@ -287,6 +333,7 @@ namespace RS::DX12
 	void DXRHICommandContext::ClearStencil(RHI::Texture& target)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics);
 		DXRHITextureResource& resource = ToDX(target).GetDXResource();
 		RS_RHI_VERIFY_VOID(resource.HasDSV() && HasStencil(target.GetFormat()), "ClearStencil: '{}' has no stencil.", target.GetName());
 		ClearDepthStencil(*m_pContext, resource, target, D3D12_CLEAR_FLAG_STENCIL);
@@ -295,6 +342,7 @@ namespace RS::DX12
 	void DXRHICommandContext::ClearDepthAndStencil(RHI::Texture& target)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics);
 		DXRHITextureResource& resource = ToDX(target).GetDXResource();
 		RS_RHI_VERIFY_VOID(resource.HasDSV() && HasStencil(target.GetFormat()), "ClearDepthAndStencil: '{}' has no stencil.", target.GetName());
 		ClearDepthStencil(*m_pContext, resource, target, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL);
@@ -303,6 +351,7 @@ namespace RS::DX12
 	void DXRHICommandContext::ClearUAV(RHI::Buffer& target)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics | QueueCompute);
 		DXRHIBufferResource& resource = ToDX(target).GetDXResource();
 		RS_RHI_VERIFY_VOID(resource.HasUAV(), "ClearUAV: '{}' has no UAV (BufferUsage::UnorderedAccess).", target.GetName());
 		m_pContext->TransitionResource(resource, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, true);
@@ -314,6 +363,7 @@ namespace RS::DX12
 	void DXRHICommandContext::ClearUAV(RHI::Texture& target)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics | QueueCompute);
 		DXRHITextureResource& resource = ToDX(target).GetDXResource();
 		RS_RHI_VERIFY_VOID(resource.HasUAV(), "ClearUAV: '{}' has no UAV (TextureUsage::UnorderedAccess).", target.GetName());
 		m_pContext->TransitionResource(resource, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, true);
@@ -331,6 +381,7 @@ namespace RS::DX12
 	void DXRHICommandContext::SetPipeline(RHI::GraphicsPipeline& pipeline)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics);
 		RS_RHI_VERIFY_VOID(m_pContext->GetType() == D3D12_COMMAND_LIST_TYPE_DIRECT, "SetPipeline: graphics pipeline '{}' cannot be used on compute queue context '{}'.", pipeline.GetDesc().name, m_Name);
 		DXRHIGraphicsPipeline& dxPipeline = static_cast<DXRHIGraphicsPipeline&>(pipeline);
 		Graphics().SetRootSignature(dxPipeline.GetBindingLayout().GetRootSignature());
@@ -346,6 +397,7 @@ namespace RS::DX12
 	void DXRHICommandContext::SetPipeline(RHI::ComputePipeline& pipeline)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics | QueueCompute);
 		DXRHIComputePipeline& dxPipeline = static_cast<DXRHIComputePipeline&>(pipeline);
 		Compute().SetRootSignature(dxPipeline.GetBindingLayout().GetRootSignature());
 		Compute().SetPipelineState(dxPipeline.GetPSO());
@@ -358,6 +410,7 @@ namespace RS::DX12
 	void DXRHICommandContext::SetRenderTargets(std::span<RHI::Texture* const> colorTargets, RHI::Texture* pDepthTarget, bool depthReadOnly)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics);
 		RS_RHI_VERIFY_VOID(colorTargets.size() <= RHI::GraphicsPipelineDesc::MaxRenderTargets, "SetRenderTargets: {} targets given, the maximum is {}.",
 			colorTargets.size(), RHI::GraphicsPipelineDesc::MaxRenderTargets);
 
@@ -388,30 +441,35 @@ namespace RS::DX12
 	void DXRHICommandContext::SetViewport(const RHI::Viewport& viewport)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics);
 		Graphics().SetViewport(viewport.x, viewport.y, viewport.width, viewport.height, viewport.minDepth, viewport.maxDepth);
 	}
 
 	void DXRHICommandContext::SetScissor(const RHI::Rect& rect)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics);
 		Graphics().SetScissor((UINT)rect.left, (UINT)rect.top, (UINT)rect.right, (UINT)rect.bottom);
 	}
 
 	void DXRHICommandContext::SetPrimitiveTopology(RHI::PrimitiveTopology topology)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics);
 		Graphics().SetPrimitiveTopology(ToDXPrimitiveTopology(topology));
 	}
 
 	void DXRHICommandContext::SetStencilRef(uint32 stencilRef)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics);
 		Graphics().SetStencilRef(stencilRef);
 	}
 
 	void DXRHICommandContext::SetBlendFactor(const float factor[4])
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics);
 		m_pContext->GetCommandList()->OMSetBlendFactor(factor);
 	}
 
@@ -419,6 +477,7 @@ namespace RS::DX12
 	void DXRHICommandContext::SetPushConstants(uint32 parameterIndex, uint32 num32BitValues, const void* pData, uint32 destOffsetIn32BitValues)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics | QueueCompute);
 		ID3D12GraphicsCommandList* pList = m_pContext->GetCommandList();
 		if (m_IsComputeBound)
 			pList->SetComputeRoot32BitConstants(parameterIndex, num32BitValues, pData, destOffsetIn32BitValues);
@@ -429,6 +488,7 @@ namespace RS::DX12
 	void DXRHICommandContext::SetConstantBuffer(uint32 parameterIndex, RHI::Buffer& buffer, uint64 offset)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics | QueueCompute);
 		RS_RHI_VERIFY_VOID(offset % 256 == 0, "SetConstantBuffer: offset {} into '{}' must be a multiple of 256.", offset, buffer.GetName());
 		DXRHIBufferResource& resource = ToDX(buffer).GetDXResource();
 		if (buffer.GetDesc().memoryType == RHI::MemoryType::GPU)
@@ -443,6 +503,7 @@ namespace RS::DX12
 	void DXRHICommandContext::SetBufferSRV(uint32 parameterIndex, RHI::Buffer& buffer, uint64 offset)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics | QueueCompute);
 		DXRHIBufferResource& resource = ToDX(buffer).GetDXResource();
 		if (buffer.GetDesc().memoryType == RHI::MemoryType::GPU)
 			m_pContext->TransitionResource(resource, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
@@ -455,6 +516,7 @@ namespace RS::DX12
 	void DXRHICommandContext::SetBufferUAV(uint32 parameterIndex, RHI::Buffer& buffer, uint64 offset)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics | QueueCompute);
 		DXRHIBufferResource& resource = ToDX(buffer).GetDXResource();
 		m_pContext->TransitionResource(resource, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 		if (m_IsComputeBound)
@@ -466,6 +528,7 @@ namespace RS::DX12
 	void DXRHICommandContext::SetDynamicConstantBuffer(uint32 parameterIndex, uint64 sizeInBytes, const void* pData)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics | QueueCompute);
 		RS_RHI_VERIFY_VOID(pData != nullptr && sizeInBytes > 0, "SetDynamicConstantBuffer: no data.");
 		const D3D12_GPU_VIRTUAL_ADDRESS address = UploadTemporary(pData, sizeInBytes, D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT);
 		if (m_IsComputeBound)
@@ -477,6 +540,7 @@ namespace RS::DX12
 	void DXRHICommandContext::SetDynamicBufferSRV(uint32 parameterIndex, uint64 sizeInBytes, const void* pData)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics | QueueCompute);
 		RS_RHI_VERIFY_VOID(pData != nullptr && sizeInBytes > 0, "SetDynamicBufferSRV: no data.");
 		const D3D12_GPU_VIRTUAL_ADDRESS address = UploadTemporary(pData, sizeInBytes, 16);
 		ID3D12GraphicsCommandList* pList = m_pContext->GetCommandList();
@@ -489,6 +553,7 @@ namespace RS::DX12
 	void DXRHICommandContext::SetShaderResource(uint32 parameterIndex, uint32 offset, RHI::Texture& texture)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics | QueueCompute);
 		DXRHITextureResource& resource = ToDX(texture).GetDXResource();
 		RS_RHI_VERIFY_VOID(resource.HasSRV(), "SetShaderResource: '{}' has no SRV (TextureUsage::ShaderResource).", texture.GetName());
 		m_pContext->TransitionResource(resource, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
@@ -501,6 +566,7 @@ namespace RS::DX12
 	void DXRHICommandContext::SetShaderResource(uint32 parameterIndex, uint32 offset, RHI::Buffer& buffer)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics | QueueCompute);
 		DXRHIBufferResource& resource = ToDX(buffer).GetDXResource();
 		RS_RHI_VERIFY_VOID(resource.HasSRV(), "SetShaderResource: '{}' has no SRV (BufferUsage::ShaderResource).", buffer.GetName());
 		if (buffer.GetDesc().memoryType == RHI::MemoryType::GPU)
@@ -514,6 +580,7 @@ namespace RS::DX12
 	void DXRHICommandContext::SetUnorderedAccess(uint32 parameterIndex, uint32 offset, RHI::Texture& texture)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics | QueueCompute);
 		DXRHITextureResource& resource = ToDX(texture).GetDXResource();
 		RS_RHI_VERIFY_VOID(resource.HasUAV(), "SetUnorderedAccess: '{}' has no UAV (TextureUsage::UnorderedAccess).", texture.GetName());
 		m_pContext->TransitionResource(resource, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -526,6 +593,7 @@ namespace RS::DX12
 	void DXRHICommandContext::SetUnorderedAccess(uint32 parameterIndex, uint32 offset, RHI::Buffer& buffer)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics | QueueCompute);
 		DXRHIBufferResource& resource = ToDX(buffer).GetDXResource();
 		RS_RHI_VERIFY_VOID(resource.HasUAV(), "SetUnorderedAccess: '{}' has no UAV (BufferUsage::UnorderedAccess).", buffer.GetName());
 		m_pContext->TransitionResource(resource, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -538,6 +606,7 @@ namespace RS::DX12
 	void DXRHICommandContext::SetSampler(uint32 parameterIndex, uint32 offset, RHI::Sampler& sampler)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics | QueueCompute);
 		const D3D12_CPU_DESCRIPTOR_HANDLE handle = static_cast<DXRHISampler&>(sampler).GetHandle();
 		if (m_IsComputeBound)
 			Compute().SetDynamicSampler(parameterIndex, offset, handle);
@@ -549,6 +618,7 @@ namespace RS::DX12
 	void DXRHICommandContext::SetVertexBuffer(uint32 slot, RHI::Buffer& buffer, uint64 offsetInBytes)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics);
 		RS_RHI_VERIFY_VOID(HasAnyFlag(buffer.GetDesc().usage, RHI::BufferUsage::Vertex) || buffer.GetDesc().memoryType == RHI::MemoryType::Upload,
 			"SetVertexBuffer: '{}' was not created with BufferUsage::Vertex.", buffer.GetName());
 		RS_RHI_VERIFY_VOID(offsetInBytes < buffer.GetSize(), "SetVertexBuffer: offset {} is past the end of '{}'.", offsetInBytes, buffer.GetName());
@@ -561,6 +631,7 @@ namespace RS::DX12
 	void DXRHICommandContext::SetIndexBuffer(RHI::Buffer& buffer, uint64 offsetInBytes)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics);
 		const uint32 elementSize = buffer.GetDesc().elementSize;
 		RS_RHI_VERIFY_VOID(elementSize == 2 || elementSize == 4, "SetIndexBuffer: '{}' has element size {}, must be 2 (uint16) or 4 (uint32).", buffer.GetName(), elementSize);
 		RS_RHI_VERIFY_VOID(offsetInBytes < buffer.GetSize(), "SetIndexBuffer: offset {} is past the end of '{}'.", offsetInBytes, buffer.GetName());
@@ -573,6 +644,7 @@ namespace RS::DX12
 	void DXRHICommandContext::SetDynamicVertexBuffer(uint32 slot, uint64 vertexCount, uint32 vertexStride, const void* pData)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics);
 		RS_RHI_VERIFY_VOID(pData != nullptr && vertexCount > 0 && vertexStride > 0, "SetDynamicVertexBuffer: no data.");
 		const uint64 size = vertexCount * vertexStride;
 		D3D12_VERTEX_BUFFER_VIEW view = {};
@@ -585,6 +657,7 @@ namespace RS::DX12
 	void DXRHICommandContext::SetDynamicIndexBuffer(uint64 indexCount, RHI::IndexFormat format, const void* pData)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics);
 		RS_RHI_VERIFY_VOID(pData != nullptr && indexCount > 0, "SetDynamicIndexBuffer: no data.");
 		const uint32 indexSize = format == RHI::IndexFormat::UInt32 ? 4 : 2;
 		const uint64 size = indexCount * indexSize;
@@ -609,6 +682,7 @@ namespace RS::DX12
 	void DXRHICommandContext::DrawInstanced(uint32 vertexCountPerInstance, uint32 instanceCount, uint32 startVertex, uint32 startInstance)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics);
 		if (!CheckPipelineBound(__FUNCTION__, false))
 			return;
 		Graphics().DrawInstanced(vertexCountPerInstance, instanceCount, startVertex, startInstance);
@@ -617,6 +691,7 @@ namespace RS::DX12
 	void DXRHICommandContext::DrawIndexedInstanced(uint32 indexCountPerInstance, uint32 instanceCount, uint32 startIndex, int32 baseVertex, uint32 startInstance)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics);
 		if (!CheckPipelineBound(__FUNCTION__, false))
 			return;
 		Graphics().DrawIndexedInstanced(indexCountPerInstance, instanceCount, startIndex, baseVertex, startInstance);
@@ -625,6 +700,7 @@ namespace RS::DX12
 	void DXRHICommandContext::DrawIndirect(RHI::Buffer& argumentBuffer, uint64 argumentOffset)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics);
 		if (!CheckPipelineBound(__FUNCTION__, false))
 			return;
 		RS_RHI_VERIFY_VOID(HasAnyFlag(argumentBuffer.GetDesc().usage, RHI::BufferUsage::IndirectArgs), "DrawIndirect: '{}' was not created with BufferUsage::IndirectArgs.", argumentBuffer.GetName());
@@ -636,6 +712,7 @@ namespace RS::DX12
 	void DXRHICommandContext::Dispatch(uint32 groupCountX, uint32 groupCountY, uint32 groupCountZ)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics | QueueCompute);
 		if (!CheckPipelineBound(__FUNCTION__, true))
 			return;
 		RS_RHI_VERIFY_VOID(groupCountX > 0 && groupCountY > 0 && groupCountZ > 0, "Dispatch: group counts must be > 0 ({}, {}, {}).", groupCountX, groupCountY, groupCountZ);
@@ -645,6 +722,7 @@ namespace RS::DX12
 	void DXRHICommandContext::DispatchIndirect(RHI::Buffer& argumentBuffer, uint64 argumentOffset)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics | QueueCompute);
 		if (!CheckPipelineBound(__FUNCTION__, true))
 			return;
 		RS_RHI_VERIFY_VOID(HasAnyFlag(argumentBuffer.GetDesc().usage, RHI::BufferUsage::IndirectArgs), "DispatchIndirect: '{}' was not created with BufferUsage::IndirectArgs.", argumentBuffer.GetName());
@@ -657,6 +735,7 @@ namespace RS::DX12
 	void DXRHICommandContext::BeginQuery(RHI::QueryHeap& heap, uint32 index)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics | QueueCompute);
 		RS_RHI_VERIFY_VOID(heap.GetDesc().type != RHI::QueryType::Timestamp, "BeginQuery: timestamp queries have no begin. Use WriteTimestamp.");
 		RS_RHI_VERIFY_VOID(index < heap.GetDesc().count, "BeginQuery: index {} is out of range for '{}' ({} queries).", index, heap.GetDesc().name, heap.GetDesc().count);
 		m_pContext->GetCommandList()->BeginQuery(static_cast<DXRHIQueryHeap&>(heap).GetHeap(), ToDXQueryType(heap.GetDesc().type), index);
@@ -665,6 +744,7 @@ namespace RS::DX12
 	void DXRHICommandContext::EndQuery(RHI::QueryHeap& heap, uint32 index)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics | QueueCompute);
 		RS_RHI_VERIFY_VOID(index < heap.GetDesc().count, "EndQuery: index {} is out of range for '{}' ({} queries).", index, heap.GetDesc().name, heap.GetDesc().count);
 		m_pContext->GetCommandList()->EndQuery(static_cast<DXRHIQueryHeap&>(heap).GetHeap(), ToDXQueryType(heap.GetDesc().type), index);
 	}
@@ -678,6 +758,7 @@ namespace RS::DX12
 	void DXRHICommandContext::ResolveQueries(RHI::QueryHeap& heap, uint32 startIndex, uint32 count, RHI::Buffer& dest, uint64 destOffset)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics | QueueCompute);
 		RS_RHI_VERIFY_VOID(startIndex + count <= heap.GetDesc().count, "ResolveQueries: range [{}, {}) is out of range for '{}' ({} queries).", startIndex, startIndex + count, heap.GetDesc().name, heap.GetDesc().count);
 		RS_RHI_VERIFY_VOID(destOffset % 8 == 0, "ResolveQueries: the destination offset must be a multiple of 8.");
 		RS_RHI_VERIFY_VOID(destOffset + count * sizeof(uint64) <= dest.GetSize(), "ResolveQueries: '{}' is too small for {} results.", dest.GetName(), count);
@@ -692,6 +773,7 @@ namespace RS::DX12
 	void DXRHICommandContext::GenerateMips(RHI::Texture& texture)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics | QueueCompute);
 		DXRHITextureResource& resource = ToDX(texture).GetDXResource();
 		const RHI::TextureDesc& desc = texture.GetDesc();
 		if (resource.GetMipCount() <= 1)
@@ -751,6 +833,7 @@ namespace RS::DX12
 	void DXRHICommandContext::SetPredication(RHI::Buffer* pBuffer, uint64 offset, RHI::Experimental::PredicationOp op)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics | QueueCompute);
 		if (!pBuffer)
 		{
 			m_pContext->SetPredication(nullptr, 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
@@ -773,6 +856,7 @@ namespace RS::DX12
 		uint32 maxCommands, RHI::Buffer* pCountBuffer, uint64 countOffset)
 	{
 		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics | QueueCompute);
 		DXRHIBufferResource& args = ToDX(argumentBuffer).GetDXResource();
 		DXRHIBufferResource* pCount = pCountBuffer ? &ToDX(*pCountBuffer).GetDXResource() : nullptr;
 		m_pContext->TransitionResource(args, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);

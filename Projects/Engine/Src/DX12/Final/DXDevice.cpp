@@ -98,6 +98,7 @@ void RS::DX12::DXDevice::FlushDebugMessages()
     if (!m_pInfoQueue || m_UsesInfoQueueCallback)
         return;
 
+    std::lock_guard<std::mutex> lock(m_DebugMessageMutex);
     const UINT64 messageCount = m_pInfoQueue->GetNumStoredMessages();
     for (UINT64 i = 0; i < messageCount; ++i)
     {

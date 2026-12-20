@@ -21,8 +21,26 @@ namespace RS::RHI
 			ctx->Finish();
 
 		Binding functions take the parameter index in the BindingLayoutDesc of the bound pipeline.
-		Resources must be in the right state before they are used. Use Transition for that.
 		A context destroyed without Finish() is finished automatically and an error is logged.
+
+		Resource states (see StateTracking in RHITypes.h):
+		- Automatic (the default): commands transition the resources they use. Transition can also be called directly.
+		- Explicit: every state change is declared with Barrier(resource, before, after). Commands only check.
+
+		Queues: a Graphics context can record everything. A Compute context records compute, copy and clear UAV
+		commands. A Copy context records only copies, uploads, readbacks and debug events. Commands that the queue
+		cannot run log an error and are skipped. Resources can only be in the states GetQueueResourceStates allows.
+
+		Work on different queues runs in parallel. To make one queue wait for another, pass the fence value of the
+		producer's Finish/Flush to AddQueueWait on the consumer:
+
+			auto upload = device->BeginCommandContext("Upload", RHI::QueueType::Copy);
+			upload->UpdateBuffer(*pBuffer, 0, data, size);
+			const uint64 uploaded = upload->Finish();
+
+			auto ctx = device->BeginCommandContext("Use");
+			ctx->AddQueueWait(uploaded);	// The graphics queue waits on the GPU, the CPU does not.
+			...
 	*/
 	class CommandContext
 	{
@@ -31,6 +49,7 @@ namespace RS::RHI
 
 		const std::string& GetName() const { return m_Name; }
 		QueueType GetQueueType() const { return m_QueueType; }
+		StateTracking GetStateTracking() const { return m_StateTracking; }
 		bool IsFinished() const { return m_IsFinished; }
 
 		// ------------------------------------------------- Submission -------------------------------------------------
@@ -38,6 +57,10 @@ namespace RS::RHI
 		virtual uint64 Flush(bool waitForCompletion = false) = 0;
 		// Submit the recorded commands. The context cannot be used after this. Returns a fence value.
 		virtual uint64 Finish(bool waitForCompletion = false) = 0;
+		// Before this context's next submitted commands (Flush or Finish) run, its queue waits on the GPU until
+		// 'fenceValue' (from any queue) is reached. The CPU does not wait. Waits on this context's own queue, on
+		// complete fences and on 0 are skipped, since the queue already runs its work in order.
+		virtual void AddQueueWait(uint64 fenceValue) = 0;
 
 		// --------------------------------------------------- Debug ---------------------------------------------------
 		// Named regions and markers that show up in RenderDoc, PIX and other GPU debuggers.
@@ -46,7 +69,15 @@ namespace RS::RHI
 		virtual void SetMarker(const std::string& name) = 0;
 
 		// -------------------------------------------------- Barriers --------------------------------------------------
+		// Automatic tracking only: transition from the tracked state to 'newState'. An error with Explicit tracking.
 		virtual void Transition(Resource& resource, ResourceState newState, bool flushImmediate = false) = 0;
+		// Explicit tracking only: the resource is in 'before' and must be in 'after' for the next commands. 'before'
+		// equal to 'after' records no barrier, it only declares the state (for example for a resource the context
+		// uses in the state it already has). The states must be valid on this context's queue.
+		virtual void Barrier(Resource& resource, ResourceState before, ResourceState after, bool flushImmediate = false) = 0;
+		// The next command needs the resource in 'state'. Automatic tracking: transitions it if needed. Explicit
+		// tracking: logs an error if no Barrier put it in a compatible state (see IsStateCompatible).
+		virtual void RequireState(Resource& resource, ResourceState state) = 0;
 		// Wait for all unordered access writes to the resource to finish before the next access.
 		virtual void UAVBarrier(Resource& resource, bool flushImmediate = false) = 0;
 		virtual void FlushBarriers() = 0;
@@ -161,10 +192,12 @@ namespace RS::RHI
 		virtual Experimental::ExperimentalCommandContext* GetExperimental() = 0;
 
 	protected:
-		CommandContext(const std::string& name, QueueType queueType) : m_Name(name), m_QueueType(queueType) {}
+		CommandContext(const std::string& name, QueueType queueType, StateTracking stateTracking)
+			: m_Name(name), m_QueueType(queueType), m_StateTracking(stateTracking) {}
 
 		std::string m_Name;
 		QueueType m_QueueType;
+		StateTracking m_StateTracking;
 		bool m_IsFinished = false;
 
 		// The last bound pipelines, set by the backend in SetPipeline. Used to validate SetBindings.

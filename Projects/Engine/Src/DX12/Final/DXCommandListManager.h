@@ -18,12 +18,31 @@
 #include <queue>
 #include <mutex>
 #include <stdint.h>
+#include <atomic>
+#include <span>
 #include "DX12/Final/DXCommandAllocatorPool.h"
+#include "Graphics/RHI/RHITypes.h"
 
 #include "Core/FileWatcher.h" // Shader hot-reloading
 
 namespace RS::DX12
 {
+    // The RHI queue a D3D12 list type submits to. Its value is stored in the top bits of the queue's fence values
+    // (RHI::MakeFenceValue), so a fence value says which queue signals it.
+    inline RHI::QueueType ToRHIQueueType(D3D12_COMMAND_LIST_TYPE type)
+    {
+        switch (type)
+        {
+        case D3D12_COMMAND_LIST_TYPE_COMPUTE: return RHI::QueueType::Compute;
+        case D3D12_COMMAND_LIST_TYPE_COPY: return RHI::QueueType::Copy;
+        default: return RHI::QueueType::Graphics;
+        }
+    }
+
+    /*
+        A D3D12 command queue and its fence. Thread safe: lists can be submitted and fences checked or waited on from
+        any thread. Fence values are RHI fence values (see RHI::MakeFenceValue in RHITypes.h).
+    */
     class DXCommandQueue
     {
         friend class DXCommandListManager;
@@ -43,18 +62,26 @@ namespace RS::DX12
 
         uint64_t IncrementFence(void);
         bool IsFenceComplete(uint64_t FenceValue);
+        // The GPU queue waits until FenceValue (of any queue) is reached. Work submitted after this runs after the wait.
         void StallForFence(uint64_t FenceValue);
         void StallForProducer(DXCommandQueue& Producer);
+        // The CPU waits until FenceValue (of this queue) is reached.
         void WaitForFence(uint64_t FenceValue);
         void WaitForIdle(void) { WaitForFence(IncrementFence()); }
 
         ID3D12CommandQueue* GetCommandQueue() { return m_CommandQueue; }
+        D3D12_COMMAND_LIST_TYPE GetType() const { return m_Type; }
 
-        uint64_t GetNextFenceValue() { return m_NextFenceValue; }
+        // The value the next submission signals. Values below it are submitted (but maybe not complete).
+        uint64_t GetNextFenceValue() const { return m_NextFenceValue.load(std::memory_order_acquire); }
 
     private:
 
-        uint64_t ExecuteCommandList(ID3D12CommandList* List);
+        // Makes this queue wait for the fences in Waits (skipping its own, complete and unsubmitted ones), then
+        // executes the list and signals. The waits and the execution are one atomic step for this queue.
+        uint64_t ExecuteCommandList(ID3D12CommandList* List, std::span<const uint64_t> Waits = {});
+        // Called with m_FenceMutex held.
+        void StallForFenceLocked(uint64_t FenceValue);
         ID3D12CommandAllocator* RequestAllocator(void);
         void DiscardAllocator(uint64_t FenceValueForReset, ID3D12CommandAllocator* Allocator);
 
@@ -63,14 +90,12 @@ namespace RS::DX12
         const D3D12_COMMAND_LIST_TYPE m_Type;
 
         DXCommandAllocatorPool m_AllocatorPool;
-        std::mutex m_FenceMutex;
-        std::mutex m_EventMutex;
+        std::mutex m_FenceMutex; // Orders Wait, ExecuteCommandLists and Signal calls on the queue.
 
         // Lifetime of these objects is managed by the descriptor cache
         ID3D12Fence* m_pFence;
-        uint64_t m_NextFenceValue;
-        uint64_t m_LastCompletedFenceValue;
-        HANDLE m_FenceEventHandle;
+        std::atomic<uint64_t> m_NextFenceValue;          // Written under m_FenceMutex.
+        std::atomic<uint64_t> m_LastCompletedFenceValue; // Only grows. A cache of m_pFence->GetCompletedValue().
 
     };
 
@@ -107,10 +132,21 @@ namespace RS::DX12
             ID3D12GraphicsCommandList** List,
             ID3D12CommandAllocator** Allocator);
 
+        // The queue that signals FenceValue (from the queue type in its top bits).
+        DXCommandQueue& GetQueueForFence(uint64_t FenceValue)
+        {
+            switch (RHI::GetFenceQueue(FenceValue))
+            {
+            case RHI::QueueType::Compute: return m_ComputeQueue;
+            case RHI::QueueType::Copy: return m_CopyQueue;
+            default: return m_GraphicsQueue;
+            }
+        }
+
         // Test to see if a fence has already been reached
         bool IsFenceComplete(uint64_t FenceValue)
         {
-            return GetQueue(D3D12_COMMAND_LIST_TYPE(FenceValue >> 56)).IsFenceComplete(FenceValue);
+            return GetQueueForFence(FenceValue).IsFenceComplete(FenceValue);
         }
 
         // The CPU will wait for a fence to reach a specified value

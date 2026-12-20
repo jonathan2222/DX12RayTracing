@@ -53,6 +53,15 @@ namespace RS::DX12
 				m_pDisplay->Present(presentSource, nullptr);
 				return;
 			}
+			if (pContext->GetQueueType() != RHI::QueueType::Graphics || pContext->GetStateTracking() != RHI::StateTracking::Automatic)
+			{
+				// The display records into the context with automatic state tracking on the graphics queue. Submit this
+				// one (its states become the tracked states) and present with a context of the display's own.
+				const uint64 fence = pContext->Finish();
+				DXCore::GetCommandListManager()->GetGraphicsQueue().StallForFence(fence);
+				m_pDisplay->Present(presentSource, nullptr);
+				return;
+			}
 			// The display finishes the wrapped context. Close the context's own event first.
 			DXGraphicsContext& dxContext = pDXContext->GetDXGraphicsContext();
 			dxContext.PIXEndEvent();
@@ -199,6 +208,14 @@ namespace RS::DX12
 	bool DXRHIDevice::IsFenceComplete(uint64 fenceValue)
 	{
 		return DXCore::GetCommandListManager()->IsFenceComplete(fenceValue);
+	}
+
+	void DXRHIDevice::QueueWait(RHI::QueueType queue, uint64 fenceValue)
+	{
+		DXCommandListManager* pManager = DXCore::GetCommandListManager();
+		DXCommandQueue& waitingQueue = queue == RHI::QueueType::Compute ? pManager->GetComputeQueue()
+			: queue == RHI::QueueType::Copy ? pManager->GetCopyQueue() : pManager->GetGraphicsQueue();
+		waitingQueue.StallForFence(fenceValue);
 	}
 
 	void DXRHIDevice::WaitForIdle()
@@ -372,8 +389,8 @@ namespace RS::DX12
 		return DXRHINullViews::GetIndex(kind);
 	}
 
-	std::unique_ptr<RHI::CommandContext> DXRHIDevice::BeginCommandContextImpl(const std::string& name, RHI::QueueType queueType)
+	std::unique_ptr<RHI::CommandContext> DXRHIDevice::BeginCommandContextImpl(const std::string& name, RHI::QueueType queueType, RHI::StateTracking stateTracking)
 	{
-		return std::make_unique<DXRHICommandContext>(name, queueType);
+		return std::make_unique<DXRHICommandContext>(name, queueType, stateTracking);
 	}
 }

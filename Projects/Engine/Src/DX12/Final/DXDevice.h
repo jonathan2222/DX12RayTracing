@@ -72,5 +72,6 @@ namespace RS::DX12
 		ID3D12InfoQueue*	m_pInfoQueue = nullptr;
 		DWORD				m_InfoQueueCallbackCookie = 0;
 		bool				m_UsesInfoQueueCallback = false;
+		std::mutex			m_DebugMessageMutex; // FlushDebugMessages is called by contexts finished on any thread.
 	};
 }

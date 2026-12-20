@@ -23,6 +23,7 @@
 //#include "EngineProfiling.h"
 #include "DX12/Final/DXUploadBuffer.h"
 #include "DX12/Final/DXReadbackBuffer.h"
+#include "DX12/Final/DXConversions.h"
 
 //#pragma warning(push)
 //#pragma warning(disable:4100) // unreferenced formal parameters in PIXCopyEventArguments() (WinPixEventRuntime.1.0.200127001)
@@ -32,6 +33,28 @@
 #include "DX12/Final/DXCore.h"
 
 using namespace RS::DX12;
+
+#pragma comment(lib, "dxguid.lib") // WKPDID_D3DDebugObjectNameW
+
+namespace
+{
+    // The name given with ID3D12Object::SetName, for error messages.
+    std::string GetDebugName(ID3D12Object* pObject)
+    {
+        if (!pObject)
+            return "<null>";
+        wchar_t name[256] = {};
+        UINT size = sizeof(name) - sizeof(wchar_t);
+        if (FAILED(pObject->GetPrivateData(WKPDID_D3DDebugObjectNameW, &size, name)))
+            return "<unnamed>";
+        return RS::Utils::ToString(std::wstring(name, size / sizeof(wchar_t)));
+    }
+
+    std::string StateName(D3D12_RESOURCE_STATES state)
+    {
+        return RS::RHI::ToString(FromDXResourceState(state));
+    }
+}
 
 void DXContextManager::DestroyAllContexts(void)
 {
@@ -113,6 +136,13 @@ DXCommandContext& DXCommandContext::Begin(const std::wstring ID)
     return *NewContext;
 }
 
+DXCommandContext& DXCommandContext::Begin(D3D12_COMMAND_LIST_TYPE Type, const std::wstring& ID)
+{
+    DXCommandContext* NewContext = DXCore::GetContextManager()->AllocateContext(Type);
+    NewContext->SetID(ID);
+    return *NewContext;
+}
+
 DXComputeContext& DXComputeContext::Begin(const std::wstring& ID, bool Async)
 {
     DXComputeContext& NewContext = DXCore::GetContextManager()->AllocateContext(
@@ -129,7 +159,10 @@ uint64_t DXCommandContext::Flush(bool WaitForCompletion)
 
     RS_ASSERT(m_CurrentAllocator != nullptr);
 
-    uint64_t FenceValue = DXCore::GetCommandListManager()->GetQueue(m_Type).ExecuteCommandList(m_CommandList);
+    uint64_t FenceValue = DXCore::GetCommandListManager()->GetQueue(m_Type).ExecuteCommandList(m_CommandList, m_PendingWaits);
+    m_PendingWaits.clear();
+    if (m_ExplicitStates)
+        WriteBackExplicitStates();
 
     if (WaitForCompletion)
         DXCore::GetCommandListManager()->WaitForFence(FenceValue);
@@ -160,7 +193,7 @@ uint64_t DXCommandContext::Flush(bool WaitForCompletion)
 
 uint64_t DXCommandContext::Finish(bool WaitForCompletion)
 {
-    RS_ASSERT(m_Type == D3D12_COMMAND_LIST_TYPE_DIRECT || m_Type == D3D12_COMMAND_LIST_TYPE_COMPUTE);
+    RS_ASSERT(m_Type == D3D12_COMMAND_LIST_TYPE_DIRECT || m_Type == D3D12_COMMAND_LIST_TYPE_COMPUTE || m_Type == D3D12_COMMAND_LIST_TYPE_COPY);
 
     FlushResourceBarriers();
 
@@ -171,7 +204,13 @@ uint64_t DXCommandContext::Finish(bool WaitForCompletion)
 
     DXCommandQueue& Queue = DXCore::GetCommandListManager()->GetQueue(m_Type);
 
-    uint64_t FenceValue = Queue.ExecuteCommandList(m_CommandList);
+    uint64_t FenceValue = Queue.ExecuteCommandList(m_CommandList, m_PendingWaits);
+    m_PendingWaits.clear();
+    if (m_ExplicitStates)
+        WriteBackExplicitStates();
+    m_ExplicitStates = false;
+    m_DeclaredStates.clear();
+    m_ReportedStateErrors.clear();
     Queue.DiscardAllocator(FenceValue, m_CurrentAllocator);
     m_CurrentAllocator = nullptr;
 
@@ -244,6 +283,10 @@ void DXCommandContext::Reset(void)
     m_CurComputeRootSignature = nullptr;
     m_CurPipelineState = nullptr;
     m_NumBarriersToFlush = 0;
+    m_PendingWaits.clear();
+    m_ExplicitStates = false;
+    m_DeclaredStates.clear();
+    m_ReportedStateErrors.clear();
 
     BindDescriptorHeaps();
     BindBindlessHeap();
@@ -585,33 +628,40 @@ void DXCommandContext::TransitionResource(DXGPUResource& Resource, D3D12_RESOURC
 {
     // Note: One cannot transition the same resource multiple times within the same command list before executing it. It only remembers the last transition!
 
-    D3D12_RESOURCE_STATES OldState = Resource.m_UsageState;
+    // There is no pixel shader on the compute queue, so shader resources are only non pixel shader resources there.
+    if (m_Type == D3D12_COMMAND_LIST_TYPE_COMPUTE && (NewState & D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+        NewState &= ~D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 
-    if (m_Type == D3D12_COMMAND_LIST_TYPE_COMPUTE)
+    if (m_ExplicitStates)
     {
-        RS_ASSERT((OldState & VALID_COMPUTE_QUEUE_RESOURCE_STATES) == OldState);
-        RS_ASSERT((NewState & VALID_COMPUTE_QUEUE_RESOURCE_STATES) == NewState);
+        // The caller declared the states with ExplicitTransition. Only check them.
+        CheckExplicitState(Resource, NewState);
+        if (FlushImmediate)
+            FlushResourceBarriers();
+        return;
     }
+
+    D3D12_RESOURCE_STATES OldState = Resource.m_UsageState;
 
     if (OldState != NewState)
     {
-        RS_ASSERT(m_NumBarriersToFlush < 16, "Exceeded arbitrary limit on buffered barriers");
-        D3D12_RESOURCE_BARRIER& BarrierDesc = m_ResourceBarrierBuffer[m_NumBarriersToFlush++];
-
-        BarrierDesc.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-        BarrierDesc.Transition.pResource = Resource.GetResource();
-        BarrierDesc.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-        BarrierDesc.Transition.StateBefore = OldState;
-        BarrierDesc.Transition.StateAfter = NewState;
+        const RHI::QueueType queue = GetQueueType();
+        if (!RHI::IsStateValidOnQueue(FromDXResourceState(OldState), queue) || !RHI::IsStateValidOnQueue(FromDXResourceState(NewState), queue))
+        {
+            // Recording the barrier would make the debug layer (or the driver) fail. Report it in our words instead.
+            if (m_ReportedStateErrors.insert(&Resource).second)
+                RS_LOG_ERROR("[DX12] Context '{}': '{}' is in state {} and needs state {}, but the {} queue can only use {}. "
+                    "Transition it on the graphics queue first (to Common to share it with other queues), or record with explicit state tracking.",
+                    Utils::ToString(m_ID), GetDebugName(Resource.GetResource()), StateName(OldState), StateName(NewState),
+                    RHI::ToString(queue), RHI::ToString(RHI::GetQueueResourceStates(queue)));
+            return;
+        }
 
         // Check to see if we already started the transition
-        if (NewState == Resource.m_TransitioningState)
-        {
-            BarrierDesc.Flags = D3D12_RESOURCE_BARRIER_FLAG_END_ONLY;
+        const bool EndsSplitBarrier = NewState == Resource.m_TransitioningState;
+        AddTransitionBarrier(Resource, OldState, NewState, EndsSplitBarrier ? D3D12_RESOURCE_BARRIER_FLAG_END_ONLY : D3D12_RESOURCE_BARRIER_FLAG_NONE, false);
+        if (EndsSplitBarrier)
             Resource.m_TransitioningState = (D3D12_RESOURCE_STATES)-1;
-        }
-        else
-            BarrierDesc.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
 
         Resource.m_UsageState = NewState;
     }
@@ -622,8 +672,82 @@ void DXCommandContext::TransitionResource(DXGPUResource& Resource, D3D12_RESOURC
         FlushResourceBarriers();
 }
 
+void DXCommandContext::AddTransitionBarrier(DXGPUResource& Resource, D3D12_RESOURCE_STATES Before, D3D12_RESOURCE_STATES After, D3D12_RESOURCE_BARRIER_FLAGS Flags, bool FlushImmediate)
+{
+    if (m_NumBarriersToFlush == 16)
+        FlushResourceBarriers();
+
+    D3D12_RESOURCE_BARRIER& BarrierDesc = m_ResourceBarrierBuffer[m_NumBarriersToFlush++];
+    BarrierDesc.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    BarrierDesc.Flags = Flags;
+    BarrierDesc.Transition.pResource = Resource.GetResource();
+    BarrierDesc.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    BarrierDesc.Transition.StateBefore = Before;
+    BarrierDesc.Transition.StateAfter = After;
+
+    if (FlushImmediate || m_NumBarriersToFlush == 16)
+        FlushResourceBarriers();
+}
+
+void DXCommandContext::ExplicitTransition(DXGPUResource& Resource, D3D12_RESOURCE_STATES Before, D3D12_RESOURCE_STATES After, bool FlushImmediate)
+{
+    RS_ASSERT(m_ExplicitStates, "[DX12] ExplicitTransition needs explicit state tracking.");
+
+    const RHI::QueueType queue = GetQueueType();
+    if (!RHI::IsStateValidOnQueue(FromDXResourceState(Before), queue) || !RHI::IsStateValidOnQueue(FromDXResourceState(After), queue))
+    {
+        RS_LOG_ERROR("[DX12] Context '{}': barrier of '{}' from {} to {} is not possible on the {} queue, which can only use {}. The barrier is skipped.",
+            Utils::ToString(m_ID), GetDebugName(Resource.GetResource()), StateName(Before), StateName(After),
+            RHI::ToString(queue), RHI::ToString(RHI::GetQueueResourceStates(queue)));
+        return;
+    }
+
+    auto it = m_DeclaredStates.find(&Resource);
+    if (it != m_DeclaredStates.end() && it->second != Before)
+        RS_LOG_ERROR("[DX12] Context '{}': barrier of '{}' from {}, but the last barrier in this context left it in {}.",
+            Utils::ToString(m_ID), GetDebugName(Resource.GetResource()), StateName(Before), StateName(it->second));
+
+    if (Before != After)
+        AddTransitionBarrier(Resource, Before, After, D3D12_RESOURCE_BARRIER_FLAG_NONE, FlushImmediate);
+    else if (FlushImmediate)
+        FlushResourceBarriers();
+    m_DeclaredStates[&Resource] = After;
+}
+
+void DXCommandContext::CheckExplicitState(DXGPUResource& Resource, D3D12_RESOURCE_STATES Required)
+{
+    auto it = m_DeclaredStates.find(&Resource);
+    if (it != m_DeclaredStates.end() && RHI::IsStateCompatible(FromDXResourceState(it->second), FromDXResourceState(Required)))
+        return;
+    if (!m_ReportedStateErrors.insert(&Resource).second)
+        return; // One error per resource, so a broken pass does not flood the log.
+
+    if (it == m_DeclaredStates.end())
+        RS_LOG_ERROR("[DX12] Context '{}' (explicit state tracking) uses '{}' as {} without a Barrier that declares its state.",
+            Utils::ToString(m_ID), GetDebugName(Resource.GetResource()), StateName(Required));
+    else
+        RS_LOG_ERROR("[DX12] Context '{}' (explicit state tracking) uses '{}' as {}, but the last Barrier left it in {}.",
+            Utils::ToString(m_ID), GetDebugName(Resource.GetResource()), StateName(Required), StateName(it->second));
+}
+
+void DXCommandContext::WriteBackExplicitStates()
+{
+    // Automatic contexts submitted after this one continue from the declared states.
+    for (const auto& [pResource, state] : m_DeclaredStates)
+    {
+        pResource->m_UsageState = state;
+        pResource->m_TransitioningState = (D3D12_RESOURCE_STATES)-1;
+    }
+}
+
 void DXCommandContext::BeginResourceTransition(DXGPUResource& Resource, D3D12_RESOURCE_STATES NewState, bool FlushImmediate)
 {
+    if (m_ExplicitStates)
+    {
+        RS_LOG_ERROR("[DX12] Context '{}': split barriers are not supported with explicit state tracking.", Utils::ToString(m_ID));
+        return;
+    }
+
     // If it's already transitioning, finish that transition
     if (Resource.m_TransitioningState != (D3D12_RESOURCE_STATES)-1)
         TransitionResource(Resource, Resource.m_TransitioningState);

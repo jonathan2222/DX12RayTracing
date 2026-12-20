@@ -21,8 +21,8 @@ RS::DX12::DXCommandQueue::DXCommandQueue(D3D12_COMMAND_LIST_TYPE type) :
     m_Type(type),
     m_CommandQueue(nullptr),
     m_pFence(nullptr),
-    m_NextFenceValue((uint64_t)type << 56 | 1),
-    m_LastCompletedFenceValue((uint64_t)type << 56),
+    m_NextFenceValue(RHI::MakeFenceValue(ToRHIQueueType(type), 1)),
+    m_LastCompletedFenceValue(RHI::MakeFenceValue(ToRHIQueueType(type), 0)),
     m_AllocatorPool(type)
 {
 }
@@ -46,10 +46,10 @@ void RS::DX12::DXCommandQueue::Create(ID3D12Device* pDevice)
 
     DXCall(pDevice->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_pFence)));
     m_pFence->SetName(L"CommandListManager::m_pFence");
-    m_pFence->Signal((uint64_t)m_Type << 56);
+    m_pFence->Signal(RHI::MakeFenceValue(ToRHIQueueType(m_Type), 0));
 
-    m_FenceEventHandle = CreateEvent(nullptr, false, false, nullptr);
-    RS_ASSERT(m_FenceEventHandle != NULL);
+    const wchar_t* pQueueName = m_Type == D3D12_COMMAND_LIST_TYPE_COMPUTE ? L"Compute Queue" : m_Type == D3D12_COMMAND_LIST_TYPE_COPY ? L"Copy Queue" : L"Graphics Queue";
+    m_CommandQueue->SetName(pQueueName);
 
     m_AllocatorPool.Create(pDevice);
 
@@ -63,8 +63,6 @@ void RS::DX12::DXCommandQueue::Shutdown()
 
     m_AllocatorPool.Shutdown();
 
-    CloseHandle(m_FenceEventHandle);
-
     m_pFence->Release();
     m_pFence = nullptr;
 
@@ -75,31 +73,59 @@ void RS::DX12::DXCommandQueue::Shutdown()
 uint64_t RS::DX12::DXCommandQueue::IncrementFence()
 {
     std::lock_guard<std::mutex> lockGuard(m_FenceMutex);
-    m_CommandQueue->Signal(m_pFence, m_NextFenceValue);
-    return m_NextFenceValue++;
+    const uint64_t value = m_NextFenceValue.load(std::memory_order_relaxed);
+    m_CommandQueue->Signal(m_pFence, value);
+    m_NextFenceValue.store(value + 1, std::memory_order_release);
+    return value;
+}
+
+static void UpdateLastCompleted(std::atomic<uint64_t>& lastCompleted, uint64_t completed)
+{
+    // Only grows, even when several threads update it at once.
+    uint64_t last = lastCompleted.load(std::memory_order_relaxed);
+    while (completed > last && !lastCompleted.compare_exchange_weak(last, completed, std::memory_order_relaxed))
+    {
+    }
 }
 
 bool RS::DX12::DXCommandQueue::IsFenceComplete(uint64_t fenceValue)
 {
-    // Avoid querying the fence value by testing against the last one seen.
-    // The max() is to protect against an unlikely race condition that could cause the last
-    // completed fence value to regress.
-    if (fenceValue > m_LastCompletedFenceValue)
-        m_LastCompletedFenceValue = std::max(m_LastCompletedFenceValue, m_pFence->GetCompletedValue());
+    RS_ASSERT(RHI::GetFenceQueue(fenceValue) == ToRHIQueueType(m_Type), "[DX12] Fence value of the {} queue checked on the {} queue.",
+        RHI::ToString(RHI::GetFenceQueue(fenceValue)), RHI::ToString(ToRHIQueueType(m_Type)));
 
-    return fenceValue <= m_LastCompletedFenceValue;
+    // Avoid querying the fence value by testing against the last one seen.
+    if (fenceValue <= m_LastCompletedFenceValue.load(std::memory_order_relaxed))
+        return true;
+
+    UpdateLastCompleted(m_LastCompletedFenceValue, m_pFence->GetCompletedValue());
+    return fenceValue <= m_LastCompletedFenceValue.load(std::memory_order_relaxed);
 }
 
-void RS::DX12::DXCommandQueue::StallForFence(uint64_t FenceValue)
+void RS::DX12::DXCommandQueue::StallForFenceLocked(uint64_t fenceValue)
 {
-    DXCommandQueue& producer = DXCore::GetCommandListManager()->GetQueue((D3D12_COMMAND_LIST_TYPE)(FenceValue >> 56));
-    m_CommandQueue->Wait(producer.m_pFence, FenceValue);
+    DXCommandQueue& producer = DXCore::GetCommandListManager()->GetQueueForFence(fenceValue);
+    if (&producer == this || RHI::GetFenceCounter(fenceValue) == 0 || producer.IsFenceComplete(fenceValue))
+        return; // The queue runs its own work in order, and complete fences need no wait.
+
+    if (fenceValue >= producer.GetNextFenceValue())
+    {
+        // Nothing was submitted that signals this value yet. Waiting could hang the queue forever.
+        RS_LOG_ERROR("[DX12] The {} queue was asked to wait for fence {} of the {} queue, which has not been submitted yet. The wait is skipped.",
+            RHI::ToString(ToRHIQueueType(m_Type)), RHI::GetFenceCounter(fenceValue), RHI::ToString(RHI::GetFenceQueue(fenceValue)));
+        return;
+    }
+    m_CommandQueue->Wait(producer.m_pFence, fenceValue);
+}
+
+void RS::DX12::DXCommandQueue::StallForFence(uint64_t fenceValue)
+{
+    std::lock_guard<std::mutex> lockGuard(m_FenceMutex);
+    StallForFenceLocked(fenceValue);
 }
 
 void RS::DX12::DXCommandQueue::StallForProducer(DXCommandQueue& producer)
 {
-    RS_ASSERT(producer.m_NextFenceValue > 0);
-    m_CommandQueue->Wait(producer.m_pFence, producer.m_NextFenceValue - 1);
+    StallForFence(producer.GetNextFenceValue() - 1);
 }
 
 void RS::DX12::DXCommandQueue::WaitForFence(uint64_t fenceValue)
@@ -107,33 +133,29 @@ void RS::DX12::DXCommandQueue::WaitForFence(uint64_t fenceValue)
     if (IsFenceComplete(fenceValue))
         return;
 
-    // TODO:  Think about how this might affect a multi-threaded situation.  Suppose thread A
-    // wants to wait for fence 100, then thread B comes along and wants to wait for 99.  If
-    // the fence can only have one event set on completion, then thread B has to wait for 
-    // 100 before it knows 99 is ready.  Maybe insert sequential events?
-    {
-        std::lock_guard<std::mutex> lockGuard(m_EventMutex);
-
-        m_pFence->SetEventOnCompletion(fenceValue, m_FenceEventHandle);
-        WaitForSingleObject(m_FenceEventHandle, INFINITE);
-        m_LastCompletedFenceValue = fenceValue;
-    }
+    // A null event makes the call block until the fence is reached. Unlike one shared event, this lets several
+    // threads wait for different values at the same time.
+    DXCall(m_pFence->SetEventOnCompletion(fenceValue, nullptr));
+    UpdateLastCompleted(m_LastCompletedFenceValue, fenceValue);
 }
 
-uint64_t RS::DX12::DXCommandQueue::ExecuteCommandList(ID3D12CommandList* pList)
+uint64_t RS::DX12::DXCommandQueue::ExecuteCommandList(ID3D12CommandList* pList, std::span<const uint64_t> waits)
 {
+    DXCall(((ID3D12GraphicsCommandList*)pList)->Close());
+
     std::lock_guard<std::mutex> lockGuard(m_FenceMutex);
 
-    DXCall(((ID3D12GraphicsCommandList*)pList)->Close());
+    for (uint64_t wait : waits)
+        StallForFenceLocked(wait);
 
     // Kickoff the command list
     m_CommandQueue->ExecuteCommandLists(1, &pList);
 
-    // Signal the next fence value (with the GPU)
-    m_CommandQueue->Signal(m_pFence, m_NextFenceValue);
-
-    // And increment the fence value.  
-    return m_NextFenceValue++;
+    // Signal the next fence value (with the GPU), and increment it.
+    const uint64_t value = m_NextFenceValue.load(std::memory_order_relaxed);
+    m_CommandQueue->Signal(m_pFence, value);
+    m_NextFenceValue.store(value + 1, std::memory_order_release);
+    return value;
 }
 
 ID3D12CommandAllocator* RS::DX12::DXCommandQueue::RequestAllocator()
@@ -196,6 +218,5 @@ void RS::DX12::DXCommandListManager::CreateNewCommandList(D3D12_COMMAND_LIST_TYP
 
 void RS::DX12::DXCommandListManager::WaitForFence(uint64_t fenceValue)
 {
-    DXCommandQueue& producer = DXCore::GetCommandListManager()->GetQueue((D3D12_COMMAND_LIST_TYPE)(fenceValue >> 56));
-    producer.WaitForFence(fenceValue);
+    GetQueueForFence(fenceValue).WaitForFence(fenceValue);
 }

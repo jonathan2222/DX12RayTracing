@@ -134,17 +134,22 @@ void RS::DX12::DXCore::ProcessDeferredReleases()
     if (!IsInitialized())
         return;
 
-    std::lock_guard<std::mutex> lock(m_sPendingReleasesMutex);
-    auto it = std::partition(m_sPendingReleases.begin(), m_sPendingReleases.end(), [](const PendingRelease& release)
-        {
-            return !(m_sCommandListManager.GetGraphicsQueue().IsFenceComplete(release.graphicsFence)
-                && m_sCommandListManager.GetComputeQueue().IsFenceComplete(release.computeFence)
-                && m_sCommandListManager.GetCopyQueue().IsFenceComplete(release.copyFence));
-        });
-    for (auto done = it; done != m_sPendingReleases.end(); ++done)
-        if (done->callback)
-            done->callback();
-    m_sPendingReleases.erase(it, m_sPendingReleases.end());
+    // Take the finished releases out under the lock, and run them without it: a callback can free more objects.
+    std::vector<PendingRelease> done;
+    {
+        std::lock_guard<std::mutex> lock(m_sPendingReleasesMutex);
+        auto it = std::stable_partition(m_sPendingReleases.begin(), m_sPendingReleases.end(), [](const PendingRelease& release)
+            {
+                return !(m_sCommandListManager.GetGraphicsQueue().IsFenceComplete(release.graphicsFence)
+                    && m_sCommandListManager.GetComputeQueue().IsFenceComplete(release.computeFence)
+                    && m_sCommandListManager.GetCopyQueue().IsFenceComplete(release.copyFence));
+            });
+        done.assign(std::make_move_iterator(it), std::make_move_iterator(m_sPendingReleases.end()));
+        m_sPendingReleases.erase(it, m_sPendingReleases.end());
+    }
+    for (PendingRelease& release : done)
+        if (release.callback)
+            release.callback();
 }
 
 void RS::DX12::DXCore::IdleGPU()
