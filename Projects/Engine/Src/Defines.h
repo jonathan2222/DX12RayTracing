@@ -68,33 +68,31 @@ concept VecSizeConstant = ForceUIntType<T> && requires (T t) {
 	#define RS_INTERNAL_ASSERT_ALWAYS(...)
 #else
 	#ifdef RS_CONFIG_DEVELOPMENT
-		inline void RS_ASSERT_INTERNAL_LogCritical(const char* pFileName, int line, const char* pFuncName)
+		// A failed assert logs a critical line ("Assertion failed: <expression>: <message>") and flushes every log sink,
+		// so the log file holds it even if the process dies at the assert.
+		inline void RS_ASSERT_INTERNAL_LogCritical(const char* pFileName, int line, const char* pFuncName, const char* pExpression)
 		{
-			RS_UNUSED(pFileName);
-			RS_UNUSED(line);
-			RS_UNUSED(pFuncName);
+			RS::Logger::LogAssertFailure(pFileName, line, pFuncName, pExpression, {});
 		}
 		template<typename... Args>
-		inline void RS_ASSERT_INTERNAL_LogCritical(const char* pFileName, int line, const char* pFuncName, std::format_string<Args...> fmt, Args&&... arguments)
+		inline void RS_ASSERT_INTERNAL_LogCritical(const char* pFileName, int line, const char* pFuncName, const char* pExpression, std::format_string<Args...> fmt, Args&&... arguments)
 		{
-			RS::Logger::GetMultiLogger()->log(spdlog::source_loc{ pFileName, line, pFuncName }, spdlog::level::critical, fmt, std::forward<Args>(arguments)...);
-			LOG_FLUSH();
+			RS::Logger::LogAssertFailure(pFileName, line, pFuncName, pExpression, std::format(fmt, std::forward<Args>(arguments)...));
 		}
 		template<typename T>
-		inline void RS_ASSERT_INTERNAL_LogCritical(const char* pFileName, int line, const char* pFuncName, const T& msg)
+		inline void RS_ASSERT_INTERNAL_LogCritical(const char* pFileName, int line, const char* pFuncName, const char* pExpression, const T& msg)
 		{
-			RS::Logger::GetMultiLogger()->log(spdlog::source_loc{ pFileName, line, pFuncName }, spdlog::level::critical, msg);
-			LOG_FLUSH();
+			RS::Logger::LogAssertFailure(pFileName, line, pFuncName, pExpression, std::format("{}", msg));
 		}
 		#define RS_INTERNAL_LOG_CRITICAL(...)
 		#ifdef RS_CROSS_PLATFORM_PREPROCESSOR
 			#define _RS_ASSERT_INTERNAL_LogCritical(file, line, ...) RS_ASSERT_INTERNAL_LogCritical(file, line, __VA_ARGS__)
-			#define RS_INTERNAL_ASSERT(exp, ...) {if(!(exp)){ _RS_ASSERT_INTERNAL_LogCritical(__FILE__, __LINE__, SPDLOG_FUNCTION, ## __VA_ARGS__); } assert(exp); }
-			#define RS_INTERNAL_ASSERT_ALWAYS(...) { _RS_ASSERT_INTERNAL_LogCritical(__FILE__, __LINE__, SPDLOG_FUNCTION, ## __VA_ARGS__); assert(false); }
+			#define RS_INTERNAL_ASSERT(exp, ...) {if(!(exp)){ _RS_ASSERT_INTERNAL_LogCritical(__FILE__, __LINE__, SPDLOG_FUNCTION, #exp, ## __VA_ARGS__); } assert(exp); }
+			#define RS_INTERNAL_ASSERT_ALWAYS(...) { _RS_ASSERT_INTERNAL_LogCritical(__FILE__, __LINE__, SPDLOG_FUNCTION, nullptr, ## __VA_ARGS__); assert(false); }
 		#else
-			#define RS_INTERNAL_ASSERT(exp, ...) {if(!(exp)){ RS_ASSERT_INTERNAL_LogCritical(__FILE__, __LINE__, SPDLOG_FUNCTION, __VA_ARGS__); } assert(exp); }
-			#define RS_INTERNAL_ASSERT_ALWAYS(...) { RS_ASSERT_INTERNAL_LogCritical(__FILE__, __LINE__, SPDLOG_FUNCTION, __VA_ARGS__); assert(false); }
-		#endif	
+			#define RS_INTERNAL_ASSERT(exp, ...) {if(!(exp)){ RS_ASSERT_INTERNAL_LogCritical(__FILE__, __LINE__, SPDLOG_FUNCTION, #exp, __VA_ARGS__); } assert(exp); }
+			#define RS_INTERNAL_ASSERT_ALWAYS(...) { RS_ASSERT_INTERNAL_LogCritical(__FILE__, __LINE__, SPDLOG_FUNCTION, nullptr, __VA_ARGS__); assert(false); }
+		#endif
 	#else
 		#define RS_INTERNAL_ASSERT(exp, ...) {assert(exp);}
 		#define RS_INTERNAL_ASSERT_ALWAYS(...) {assert(false);}

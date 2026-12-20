@@ -42,6 +42,7 @@ Engine commands (tool name = command name with `_` for `.`):
 | `engine.quit` | Closes the application normally. The bridge answers when the process has exited. |
 | `console.execute` | Runs a command line in the engine console exactly as a user typing it (read or write a variable, call a function with arguments). Answers `ok` and the lines the command printed, each with a level (`info`, `warning`, `error`). |
 | `console.list` | The console's commands: name, function or variable, type, value and read only (variables), documentation. Filter by name and kind. |
+| `log.tail` | The newest log lines (`[time] [level] [file:line] message`) from the 10000 the application keeps in memory, plus the log file's path. Filter by `level` and text; pass the returned `next` as `since` to follow the log. Leaves out the remote control's own lines about `log.tail` calls. Each run writes its own log file, `Debug/Logs/<Project>_<Computer>_<Config>_<yyyy-mm-dd_HH-MM-SS>.txt` (the start time). Log files older than 2 days are deleted at startup (`Log/MaxAgeDays` in the config, or `-logMaxAgeDays N`; 0 keeps them all). |
 | `profiler.status` | Frame counter, history size, frozen, overlay state, recording progress, last CPU/GPU frame time, threads. |
 | `profiler.frames` | Frame time summary over the newest N frames: avg/min/p50/p90/p95/p99/max of the CPU and GPU frame time, FPS, hitches and the slowest frames. |
 | `profiler.stats` | Per timer avg/min/p50/p95/max/last, exclusive time, calls per frame, longest call, percent of the frame. Filter, type, sort and limit. |

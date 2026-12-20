@@ -37,6 +37,7 @@ std::shared_ptr<EngineLoop> EngineLoop::Get()
 void EngineLoop::Init()
 {
     Console::Get()->Init();
+    Logger::DeleteOldLogs(); // Needs the launch arguments and the config, which the application's main sets up before this.
 
 #if RS_REMOTE_CONTROL_ENABLED
     // Early, so EngineMCP sees the application while it is still loading. Commands run in Run, once per frame.

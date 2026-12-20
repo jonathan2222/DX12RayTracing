@@ -5,6 +5,7 @@
 #include "TestEnvironment.h"
 #include "Catch2/catch_amalgamated.hpp"
 
+#include "Core/CorePlatform.h"
 #include "Core/Remote/RemoteControl.h"
 #include "Profiler/Profiler.h"
 
@@ -16,6 +17,7 @@
 #include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <thread>
 
 using json = nlohmann::json;
@@ -214,6 +216,84 @@ TEST_CASE("Remote control serves clients over TCP", "[remote]")
 	CHECK(echoResult["result"]["value"] == "abc");
 	REQUIRE(laterResult.contains("result"));
 	CHECK_FALSE(RemoteControl::IsRunning());
+}
+
+TEST_CASE("Remote log.tail returns the newest log lines", "[remote][log]")
+{
+	// A marker no other test logs, so the filter finds only these lines.
+	const std::string marker = std::format("LogTailTest{}", GetTickCount64());
+	LOG_INFO("{} first", marker);
+	LOG_WARNING("{} second", marker);
+	LOG_INFO("{} third", marker);
+
+	json response = RemoteControl::ExecuteForTest("log.tail", { {"filter", marker} });
+	REQUIRE(response.contains("result"));
+	json result = response["result"];
+	REQUIRE(result["lines"].size() == 3);
+	CHECK(result["lines"][0].get<std::string>().find(marker + " first") != std::string::npos);
+	CHECK(result["lines"][1].get<std::string>().find("[warning]") != std::string::npos);
+	CHECK(result["lines"][2].get<std::string>().find(marker + " third") != std::string::npos);
+	CHECK(std::filesystem::path(result["file"].get<std::string>()).filename().string().find(CorePlatform::Get()->GetComputerNameStr()) != std::string::npos);
+
+	// 'lines' keeps the newest, 'level' drops lower levels, 'filter' ignores case.
+	std::string lowerMarker = marker;
+	for (char& c : lowerMarker)
+		c = (char)std::tolower((unsigned char)c);
+	response = RemoteControl::ExecuteForTest("log.tail", { {"filter", lowerMarker}, {"lines", 1} });
+	REQUIRE(response["result"]["lines"].size() == 1);
+	CHECK(response["result"]["lines"][0].get<std::string>().find(marker + " third") != std::string::npos);
+	response = RemoteControl::ExecuteForTest("log.tail", { {"filter", marker}, {"level", "warning"} });
+	REQUIRE(response["result"]["lines"].size() == 1);
+	CHECK(response["result"]["lines"][0].get<std::string>().find(marker + " second") != std::string::npos);
+
+	// 'since' with the returned 'next' gives only newer lines.
+	const uint64 next = Logger::GetRecentLines(0, 1).next;
+	LOG_INFO("{} fourth", marker);
+	response = RemoteControl::ExecuteForTest("log.tail", { {"filter", marker}, {"since", next} });
+	REQUIRE(response["result"]["lines"].size() == 1);
+	CHECK(response["result"]["lines"][0].get<std::string>().find(marker + " fourth") != std::string::npos);
+	CHECK(response["result"]["dropped"] == 0);
+
+	response = RemoteControl::ExecuteForTest("log.tail", { {"level", "loud"} });
+	CHECK(response.contains("error"));
+}
+
+TEST_CASE("A failed assert logs its expression and message", "[log]")
+{
+	const std::string marker = std::format("AssertLogTest{}", GetTickCount64());
+	Logger::LogAssertFailure(__FILE__, __LINE__, "Test", "value == 3", marker);
+	const Logger::RecentLines recent = Logger::GetRecentLines(0, 1, spdlog::level::critical, marker);
+	REQUIRE(recent.lines.size() == 1);
+	CHECK(recent.lines[0].text.find("Assertion failed: value == 3: " + marker) != std::string::npos);
+}
+
+TEST_CASE("Old log files are deleted", "[log]")
+{
+	namespace fs = std::filesystem;
+	const fs::path directory = fs::temp_directory_path() / std::format("RSLogCleanupTest{}", GetTickCount64());
+	fs::create_directories(directory);
+	const auto write = [&](const std::string& name, std::chrono::hours age)
+		{
+			std::ofstream(directory / name) << "log";
+			fs::last_write_time(directory / name, fs::file_time_type::clock::now() - age);
+		};
+	write("old.txt", std::chrono::hours(72));
+	write("oldButCurrent.txt", std::chrono::hours(72));
+	write("new.txt", std::chrono::hours(1));
+	write("old.cfg", std::chrono::hours(72)); // Not a log file.
+
+	CHECK(Logger::DeleteOldLogFiles(directory, 0.0) == 0); // 0 keeps everything.
+	CHECK(Logger::DeleteOldLogFiles(directory, 2.0, directory / "oldButCurrent.txt") == 1);
+	CHECK_FALSE(fs::exists(directory / "old.txt"));
+	CHECK(fs::exists(directory / "oldButCurrent.txt"));
+	CHECK(fs::exists(directory / "new.txt"));
+	CHECK(fs::exists(directory / "old.cfg"));
+
+	// Fractions of a day work: 0.5 days deletes the file but not the one hour old one.
+	CHECK(Logger::DeleteOldLogFiles(directory, 0.5) == 1);
+	CHECK(fs::exists(directory / "new.txt"));
+
+	fs::remove_all(directory);
 }
 
 #if RS_PROFILER_ENABLED

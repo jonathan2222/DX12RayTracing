@@ -35,7 +35,17 @@ int main(int argc, char* argv[])
     RS::ImGuiRenderer::Get()->Release();
     pEngineLook->Release();
 
+    // Save the window state and the settings other systems put in the config (profiler, log), as the Editor does.
+    displayDesc = RS::Display::Get()->GetDescription();
+    RS::Config::Map["Display/InitialState/Title"] = displayDesc.Title;
+    RS::Config::Map["Display/InitialState/DefaultWidth"] = displayDesc.Width;
+    RS::Config::Map["Display/InitialState/DefaultHeight"] = displayDesc.Height;
+    RS::Config::Map["Display/InitialState/Fullscreen"] = displayDesc.Fullscreen;
+    RS::Config::Map["Display/Settings/WindowedFullscreen"] = displayDesc.UseWindowedFullscreen;
+    RS::Config::Map["Display/Settings/VSync"] = displayDesc.VSync;
+
     RS::Display::Get()->Release();
+    RS::Config::Get()->Destroy();
     RS::LaunchArguments::Release();
     return 0;
 }

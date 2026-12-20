@@ -3,13 +3,23 @@
 #include <spdlog/sinks/stdout_color_sinks.h>
 #include <spdlog/sinks/ansicolor_sink.h>
 #include <spdlog/sinks/basic_file_sink.h>
+#include <spdlog/pattern_formatter.h>
 
 #if defined(RS_PLATFORM_WINDOWS) && defined(LOG_ENABLE_WINDOWS_DEBUGGER_LOGGING)
 #include <spdlog/sinks/msvc_sink.h>
 #include <spdlog/pattern_formatter.h>
 #endif
 
+#include "Core/Config.h"
 #include "Core/CorePlatform.h"
+#include "Core/LaunchArguments.h"
+#include "Core/Remote/RemoteControl.h"
+
+#include <algorithm>
+#include <charconv>
+#include <cctype>
+#include <ctime>
+#include <filesystem>
 
 using namespace RS;
 
@@ -42,6 +52,16 @@ public:
 protected:
     void sink_it_(const spdlog::details::log_msg& msg) override
     {
+        {
+            // Keep the message for Logger::GetRecentLines (log.tail).
+            spdlog::memory_buf_t lineText;
+            m_LineFormatter.format(msg, lineText);
+            std::lock_guard<std::mutex> lock(Logger::s_RecentMutex);
+            Logger::s_RecentLines.push_back({ Logger::s_NextLineIndex++, msg.level, std::string(lineText.data(), lineText.size()) });
+            if (Logger::s_RecentLines.size() > Logger::RECENT_LINE_CAPACITY)
+                Logger::s_RecentLines.pop_front();
+        }
+
         spdlog::memory_buf_t formatted;
         spdlog::sinks::base_sink<std::mutex>::formatter_->format(msg, formatted);
         formatted.push_back('\0'); // add a null terminator for OutputDebugString
@@ -57,7 +77,83 @@ protected:
     }
 
     void flush_() override {}
+
+private:
+    spdlog::pattern_formatter m_LineFormatter{ "[%T.%e] [%l] [%s:%#] %v", spdlog::pattern_time_type::local, "" };
 };
+
+namespace
+{
+    // <Project>_<Computer>_<Config>_<yyyy-mm-dd_HH-MM-SS>.txt: one file per run, named by when it started. The project is
+    // the executable's name (Sandbox, Game1, Editor, ...).
+    std::string MakeLogFileName()
+    {
+        char modulePath[MAX_PATH] = {};
+        GetModuleFileNameA(nullptr, modulePath, MAX_PATH);
+        const std::string projectName = std::filesystem::path(modulePath).stem().string();
+
+        const std::time_t now = std::time(nullptr);
+        std::tm localTime = {};
+        localtime_s(&localTime, &now);
+        char date[32] = {};
+        std::strftime(date, sizeof(date), "%Y-%m-%d_%H-%M-%S", &localTime);
+
+        return projectName + "_" + CorePlatform::Get()->GetComputerNameStr() + "_" + CorePlatform::Get()->GetConfigurationAsStr() + "_" + date + ".txt";
+    }
+
+    std::string ToLower(std::string text)
+    {
+        std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+        return text;
+    }
+
+#if RS_REMOTE_CONTROL_ENABLED
+    void RegisterRemoteCommands()
+    {
+        RemoteControl::RegisterCommand({ "log.tail",
+            "The newest lines of the application's log (everything LOG_* printed), oldest first, each as "
+            "\"[time] [level] [file:line] message\". Leaves out the remote control's lines about log.tail calls. The application keeps the newest 10000 lines in memory; the whole log is "
+            "in the file it returns. To follow the log, pass the returned 'next' as 'since' in the next call; 'dropped' "
+            "counts the lines after 'since' that no longer are in memory.",
+            R"({"type":"object","properties":{)"
+            R"("lines":{"type":"integer","minimum":1,"maximum":10000,"description":"Most lines to return (the newest ones). Default 100."},)"
+            R"("since":{"type":"integer","minimum":0,"description":"Only lines with this index or later. Default 0."},)"
+            R"("level":{"type":"string","enum":["trace","debug","info","warning","error","critical"],"description":"Lowest level to return. Default trace."},)"
+            R"("filter":{"type":"string","description":"Only lines containing this text (not case sensitive)."})"
+            R"(}})" },
+            [](const nlohmann::json& params, RemoteControl::Reply reply)
+            {
+                const std::string levelName = params.value("level", std::string("trace"));
+                const spdlog::level::level_enum minLevel = spdlog::level::from_str(levelName);
+                if (minLevel == spdlog::level::off && levelName != "off")
+                {
+                    reply.Error("Unknown level '" + levelName + "'.");
+                    return;
+                }
+
+                // Leave out RemoteControl's lines about log.tail requests: they quote the filter, so they would match it,
+                // and an agent following the log would mostly read its own calls.
+                const auto isLogTailRequest = [](const Logger::Line& line)
+                    {
+                        return line.text.find("[RemoteControl]") != std::string::npos && line.text.find("'log.tail'") != std::string::npos;
+                    };
+                const Logger::RecentLines recent = Logger::GetRecentLines(params.value("since", (uint64_t)0),
+                    std::clamp<size_t>(params.value("lines", (size_t)100), 1, Logger::RECENT_LINE_CAPACITY), minLevel,
+                    params.value("filter", std::string()), isLogTailRequest);
+
+                nlohmann::json lines = nlohmann::json::array();
+                for (const Logger::Line& line : recent.lines)
+                    lines.push_back(line.text);
+                reply.Ok({
+                    {"lines", std::move(lines)},
+                    {"next", recent.next},
+                    {"dropped", recent.dropped},
+                    {"file", std::filesystem::absolute(Logger::GetFilePath()).lexically_normal().string()},
+                });
+            });
+    }
+#endif
+}
 
 void Logger::Init()
 {
@@ -82,11 +178,9 @@ void Logger::Init()
     consoleSink->set_level(spdlog::level::trace);
     consoleSink->set_pattern("%^[%T.%e] [%s:%#] [%l] %v%$");
 
-    const std::string computerName = CorePlatform::Get()->GetComputerNameStr();
-    const std::string configuration = CorePlatform::Get()->GetConfigurationAsStr();
-    const std::string logFilePath = Engine::GetDebugFilePath() + "Logs/" + computerName + "_" + configuration + ".txt";
+    s_FilePath = Engine::GetDebugFilePath() + "Logs/" + MakeLogFileName();
 
-    auto fileSink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(logFilePath, true);
+    auto fileSink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(s_FilePath);
     fileSink->set_level(spdlog::level::trace);
     fileSink->set_pattern("%^[%T.%e] [%s:%#] [%l] %v%$");
 
@@ -103,9 +197,116 @@ void Logger::Init()
     spdlog::register_logger(s_MultiLogger);
 
     spdlog::flush_every(std::chrono::seconds(LOG_FLUSH_INTERVAL));
+
+#if RS_REMOTE_CONTROL_ENABLED
+    RegisterRemoteCommands();
+#endif
 }
 
 void RS::Logger::Flush()
 {
-    s_MultiLogger->flush();
+    if (s_MultiLogger)
+        s_MultiLogger->flush();
+}
+
+void Logger::DeleteOldLogs()
+{
+    const std::string configKey = "Log/MaxAgeDays";
+    if (!Config::Map.IsOfType<float>(configKey))
+        Config::Map[configKey] = DEFAULT_LOG_MAX_AGE_DAYS; // Missing (or of another type): write the default so it shows in the config file.
+    float maxAgeDays = (float)*Config::Map.GetIfExists(configKey);
+
+    const std::vector<std::string> args = LaunchArguments::GetArgs(LaunchParams::logMaxAgeDays);
+    if (!args.empty())
+    {
+        float value = 0.f;
+        const auto [end, error] = std::from_chars(args[0].data(), args[0].data() + args[0].size(), value);
+        if (error == std::errc() && end == args[0].data() + args[0].size())
+            maxAgeDays = value;
+        else
+            LOG_WARNING("-logMaxAgeDays needs a number of days, got '{}'. Using {}.", args[0], maxAgeDays);
+    }
+
+    if (s_FilePath.empty() || maxAgeDays <= 0.f)
+        return;
+    const std::filesystem::path current(s_FilePath);
+    const uint32_t deleted = DeleteOldLogFiles(current.parent_path(), maxAgeDays, current);
+    if (deleted > 0)
+        LOG_INFO("Deleted {} log file{} older than {} days.", deleted, deleted == 1 ? "" : "s", maxAgeDays);
+}
+
+uint32_t Logger::DeleteOldLogFiles(const std::filesystem::path& directory, double maxAgeDays, const std::filesystem::path& keep)
+{
+    if (maxAgeDays <= 0.0)
+        return 0;
+
+    namespace fs = std::filesystem;
+    const auto maxAge = std::chrono::duration_cast<fs::file_time_type::duration>(std::chrono::duration<double, std::ratio<86400>>(maxAgeDays));
+    const fs::file_time_type cutoff = fs::file_time_type::clock::now() - maxAge;
+
+    std::error_code error;
+    uint32_t deleted = 0;
+    for (const fs::directory_entry& entry : fs::directory_iterator(directory, error))
+    {
+        if (!entry.is_regular_file(error) || entry.path().extension() != ".txt")
+            continue;
+        if (!keep.empty() && fs::equivalent(entry.path(), keep, error))
+            continue;
+        const fs::file_time_type lastWrite = entry.last_write_time(error);
+        if (error || lastWrite >= cutoff)
+            continue;
+        if (fs::remove(entry.path(), error))
+            deleted++;
+        else
+            LOG_WARNING("Could not delete the old log file '{}': {}", entry.path().string(), error.message());
+    }
+    return deleted;
+}
+
+Logger::RecentLines Logger::GetRecentLines(uint64_t since, size_t maxCount, spdlog::level::level_enum minLevel, const std::string& filter,
+    const std::function<bool(const Line&)>& skip)
+{
+    const std::string lowerFilter = ToLower(filter);
+
+    RecentLines result;
+    std::lock_guard<std::mutex> lock(s_RecentMutex);
+    result.next = s_NextLineIndex;
+    const uint64_t oldestKept = s_RecentLines.empty() ? s_NextLineIndex : s_RecentLines.front().index;
+    result.dropped = since < oldestKept ? oldestKept - since : 0;
+
+    // Walk from the newest line back, so 'maxCount' keeps the newest matches.
+    for (auto it = s_RecentLines.rbegin(); it != s_RecentLines.rend() && result.lines.size() < maxCount; ++it)
+    {
+        if (it->index < since)
+            break;
+        if (it->level < minLevel)
+            continue;
+        if (!lowerFilter.empty() && ToLower(it->text).find(lowerFilter) == std::string::npos)
+            continue;
+        if (skip && skip(*it))
+            continue;
+        result.lines.push_back(*it);
+    }
+    std::reverse(result.lines.begin(), result.lines.end());
+    return result;
+}
+
+void Logger::LogAssertFailure(const char* pFileName, int line, const char* pFuncName, const char* pExpression, const std::string& message)
+{
+    std::string text = "Assertion failed";
+    if (pExpression)
+        text += std::string(": ") + pExpression;
+    if (!message.empty())
+        text += ": " + message;
+
+    if (s_MultiLogger)
+    {
+        s_MultiLogger->log(spdlog::source_loc{ pFileName, line, pFuncName }, spdlog::level::critical, "{}", text);
+        s_MultiLogger->flush();
+    }
+    else
+    {
+        std::fprintf(stderr, "%s(%d): %s\n", pFileName, line, text.c_str());
+        std::fflush(stderr);
+    }
 }

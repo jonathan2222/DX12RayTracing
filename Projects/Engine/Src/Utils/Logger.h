@@ -15,6 +15,8 @@
 #pragma warning( pop )
 
 #include <memory>
+#include <deque>
+#include <filesystem>
 
 class rs_hook_sink;
 namespace RS
@@ -24,6 +26,25 @@ namespace RS
 	public:
 		using Listener = std::function<void(const std::string&, spdlog::level::level_enum)>;
 
+		// One logged message as kept in memory for GetRecentLines (and the log.tail remote command).
+		struct Line
+		{
+			uint64_t index = 0;	// 0 for the first message since Init, then +1 per message.
+			spdlog::level::level_enum level = spdlog::level::info;
+			std::string text;	// "[time] [file:line] message", without the level.
+		};
+
+		struct RecentLines
+		{
+			std::vector<Line> lines;	// Oldest first.
+			uint64_t next = 0;			// Pass as 'since' to get only newer lines next time.
+			uint64_t dropped = 0;			// Lines at or after 'since' that are no longer in memory.
+		};
+
+		static constexpr size_t RECENT_LINE_CAPACITY = 10000;
+
+		// Opens a new log file for this run, Debug/Logs/<Project>_<Computer>_<Config>_<yyyy-mm-dd_HH-MM-SS>.txt (the
+		// start time), and keeps the newest RECENT_LINE_CAPACITY messages in memory.
 		static void Init();
 
 		static std::shared_ptr<spdlog::logger> GetMultiLogger()
@@ -32,6 +53,29 @@ namespace RS
 		}
 
 		static void Flush();
+
+		static constexpr float DEFAULT_LOG_MAX_AGE_DAYS = 2.f;
+
+		// Deletes the log files in this run's log folder that were last written more than N days ago. N is the launch
+		// argument -logMaxAgeDays N, else the config value Log/MaxAgeDays (written to the config with the default
+		// DEFAULT_LOG_MAX_AGE_DAYS if it is missing). 0 or less keeps every file. Needs LaunchArguments and Config.
+		static void DeleteOldLogs();
+
+		// Deletes the .txt files in 'directory' last written more than 'maxAgeDays' days ago, except 'keep'. Returns how
+		// many it deleted. 'maxAgeDays' <= 0 deletes nothing.
+		static uint32_t DeleteOldLogFiles(const std::filesystem::path& directory, double maxAgeDays, const std::filesystem::path& keep = {});
+
+		// The path of the log file, empty before Init.
+		static const std::string& GetFilePath() { return s_FilePath; }
+
+		// The newest messages with index >= 'since' and level >= 'minLevel' whose text contains 'filter' (case
+		// insensitive, empty = all) and that 'skip' (if given) returns false for. At most 'maxCount' lines, the newest
+		// ones. Thread safe; 'skip' runs with the lines locked and must not log.
+		static RecentLines GetRecentLines(uint64_t since, size_t maxCount, spdlog::level::level_enum minLevel = spdlog::level::trace,
+			const std::string& filter = {}, const std::function<bool(const Line&)>& skip = {});
+
+		// Logs "Assertion failed: <expression>: <message>" as critical and flushes. Used by RS_ASSERT. 'pExpression' may be null.
+		static void LogAssertFailure(const char* pFileName, int line, const char* pFuncName, const char* pExpression, const std::string& message);
 
 		static void AddListener(Listener listener)
 		{
@@ -43,6 +87,10 @@ namespace RS
 		static std::shared_ptr<spdlog::logger> s_MultiLogger;
 		static std::vector<Listener> s_Callbacks;
 		inline static std::mutex s_LoggerMutex;
+		inline static std::string s_FilePath;
+		inline static std::mutex s_RecentMutex;
+		inline static std::deque<Line> s_RecentLines;
+		inline static uint64_t s_NextLineIndex = 0;
 		friend class rs_hook_sink;
 	};
 }
