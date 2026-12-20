@@ -175,6 +175,15 @@ void SandboxApp::CreateLevel()
     MeshComponent& suzanneMesh = registry.Add<MeshComponent>(m_Suzanne);
     suzanneMesh.mesh = "Suzanne.fbx";
     suzanneMesh.texture = m_pPatternPipeline ? PatternTextureName : "NullTexture.png";
+
+    // A floor below the models (and below the mesh grid) that their ray traced shadows fall on.
+    ECS::Entity ground = m_Level.CreateEntity("Ground", layer);
+    TransformComponent& groundTransform = registry.Get<TransformComponent>(ground);
+    groundTransform.position = glm::vec3(0.f, -0.6f, 2.f);
+    groundTransform.scale = glm::vec3(8.f, 1.f, 8.f);
+    MeshComponent& groundMesh = registry.Add<MeshComponent>(ground);
+    groundMesh.mesh = "@Plane";
+    groundMesh.color = glm::vec4(0.6f, 0.6f, 0.65f, 1.f);
 }
 
 void SandboxApp::UpdateMeshGrid(int32 size)

@@ -99,6 +99,8 @@ namespace RS::RHI
 		static BufferDesc StructuredBuffer(const std::string& name, uint64 elementCount, uint32 elementSize, bool unorderedAccess = false);
 		static BufferDesc RawBuffer(const std::string& name, uint64 sizeInBytes, bool unorderedAccess = false);
 		static BufferDesc UploadBuffer(const std::string& name, uint64 sizeInBytes);
+		// Storage for a ray tracing acceleration structure. Get the size from Device::GetAccelerationStructureSizes.
+		static BufferDesc AccelerationStructure(const std::string& name, uint64 sizeInBytes);
 		static BufferDesc ReadbackBuffer(const std::string& name, uint64 sizeInBytes);
 	};
 
@@ -117,6 +119,9 @@ namespace RS::RHI
 		virtual void* Map() = 0;
 		virtual void Unmap() = 0;
 		bool IsMapped() const { return m_IsMapped; }
+
+		// The address of the buffer in GPU memory. Acceleration structures point to each other with it (RaytracingInstance).
+		virtual uint64 GetGPUAddress() const = 0;
 
 		// Helper for upload buffers: Map, copy and Unmap. Returns false if the write failed.
 		bool Write(const void* pData, uint64 sizeInBytes, uint64 offsetInBytes = 0);
@@ -219,6 +224,7 @@ namespace RS::RHI
 		Structured,		// StructuredBuffer<T>. The stride is the buffer's elementSize unless 'stride' is set.
 		Raw,			// ByteAddressBuffer. firstElement and elementCount count 4 byte words.
 		Typed,			// Buffer<T>, using 'format'.
+		AccelerationStructure,	// RaytracingAccelerationStructure. Always the whole buffer, read only.
 	};
 	const char* ToString(BufferViewType type);
 
@@ -278,6 +284,88 @@ namespace RS::RHI
 		Ref<Texture> m_pOwner;	// Keeps the texture alive. Null for default views, which the texture owns.
 		TextureViewDesc m_Desc;
 		uint32 m_BindlessIndex = InvalidBindlessIndex;
+	};
+
+	// ---------------------------------------------------- Ray tracing ----------------------------------------------------
+	/*
+		Acceleration structures are buffers (BufferDesc::AccelerationStructure) the GPU builds from geometry:
+		- A bottom level structure (BLAS) holds triangles, for example one mesh.
+		- A top level structure (TLAS) holds instances of bottom level structures: a transform each (RaytracingInstance).
+		Shaders trace rays against a TLAS with inline ray tracing (RayQuery), bound with RSE_ACCELERATION_STRUCTURE_BINDING.
+
+			RHI::AccelerationStructureInputs inputs;
+			inputs.type = RHI::AccelerationStructureType::BottomLevel;
+			inputs.triangles = { triangles };
+			const RHI::AccelerationStructureSizes sizes = device->GetAccelerationStructureSizes(inputs);
+			auto pBlas = device->CreateBuffer(RHI::BufferDesc::AccelerationStructure("Mesh BLAS", sizes.resultSize));
+			auto pScratch = device->CreateBuffer(RHI::BufferDesc::RawBuffer("Scratch", sizes.scratchSize, true));
+			context->BuildAccelerationStructure(inputs, *pBlas, *pScratch);
+
+		Needs Capabilities::supportsRaytracing; RayQuery in shaders needs Capabilities::supportsInlineRaytracing.
+	*/
+	enum class AccelerationStructureType : uint32
+	{
+		BottomLevel,
+		TopLevel,
+	};
+
+	enum class AccelerationStructureFlags : uint32
+	{
+		None			= 0,
+		PreferFastTrace	= 1 << 0,	// Slower build, faster rays. Good for structures that are built once.
+		PreferFastBuild	= 1 << 1,	// Faster build, slower rays. Good for structures that are rebuilt every frame.
+	};
+	RS_RHI_FLAG_OPERATORS(AccelerationStructureFlags);
+
+	// Triangles for a bottom level structure. Positions are float3 (Format::RGB32_FLOAT).
+	struct RaytracingTriangles
+	{
+		Buffer* pVertices = nullptr;	// Read as a shader resource (NonPixelShaderResource).
+		uint64 vertexOffset = 0;		// Bytes.
+		uint32 vertexStride = 12;
+		uint32 vertexCount = 0;
+		Buffer* pIndices = nullptr;		// Optional. Without it every three vertices are a triangle.
+		uint64 indexOffset = 0;			// Bytes.
+		uint32 indexCount = 0;
+		IndexFormat indexFormat = IndexFormat::UInt32;
+		bool opaque = true;				// Opaque geometry never runs any-hit shaders, which makes rays faster.
+	};
+
+	struct AccelerationStructureInputs
+	{
+		AccelerationStructureType type = AccelerationStructureType::BottomLevel;
+		AccelerationStructureFlags flags = AccelerationStructureFlags::None;
+		std::vector<RaytracingTriangles> triangles;	// Bottom level: one entry per geometry.
+		Buffer* pInstances = nullptr;		// Top level: RaytracingInstance array, read as NonPixelShaderResource (or upload memory).
+		uint64 instanceOffset = 0;			// Bytes, a multiple of 16.
+		uint32 instanceCount = 0;			// Top level. 0 builds an empty structure: every ray misses.
+	};
+
+	struct AccelerationStructureSizes
+	{
+		uint64 resultSize = 0;		// Bytes of the acceleration structure buffer.
+		uint64 scratchSize = 0;		// Bytes of the temporary UnorderedAccess buffer the build needs.
+	};
+
+	// One instance in a top level structure, as the GPU reads it (64 bytes). Can also be written by a shader.
+	struct RaytracingInstance
+	{
+		float transform[3][4] = { { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 1, 0 } };	// Rows of the object to world matrix.
+		uint32 instanceID : 24 = 0;			// SV_InstanceID / RayQuery::CommittedInstanceID in shaders.
+		uint32 mask : 8 = 0xFF;				// The ray's mask is ANDed with this; 0 hides the instance.
+		uint32 contributionToHitGroupIndex : 24 = 0;
+		uint32 flags : 8 = 0;				// RaytracingInstanceFlags.
+		uint64 accelerationStructure = 0;	// Buffer::GetGPUAddress of the bottom level structure.
+	};
+	static_assert(sizeof(RaytracingInstance) == 64, "RaytracingInstance must match the GPU layout.");
+
+	enum RaytracingInstanceFlags : uint32
+	{
+		RaytracingInstanceFlagNone					= 0,
+		RaytracingInstanceFlagTriangleCullDisable	= 1 << 0,
+		RaytracingInstanceFlagFrontCounterClockwise	= 1 << 1,
+		RaytracingInstanceFlagForceOpaque			= 1 << 2,
+		RaytracingInstanceFlagForceNonOpaque		= 1 << 3,
 	};
 
 	// ------------------------------------------------------ Sampler ------------------------------------------------------

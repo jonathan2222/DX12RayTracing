@@ -16,7 +16,7 @@ namespace RS::RHI::Experimental
 		Predication,			// Skip draws/dispatches based on a value in a buffer.
 		AliasingBarriers,		// Barriers between resources sharing the same memory.
 		ExecuteIndirect,		// Command signatures with several indirect commands per argument.
-		Raytracing,				// Hardware raytracing (DXR). Only reported, no RHI API yet.
+		Raytracing,				// Hardware ray tracing (DXR). The RHI has acceleration structures (RHIResources.h).
 		MeshShaders,			// Only reported, no RHI API yet.
 		VariableRateShading,	// Only reported, no RHI API yet.
 	};

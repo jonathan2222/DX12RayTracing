@@ -46,6 +46,7 @@ namespace RS::DX12
 
 		RHI::ResourceState GetCurrentState() const override;
 		void* GetNativeResource() const override { return (void*)m_Resource.GetResource(); }
+		uint64 GetGPUAddress() const override { return m_Resource.GetGpuVirtualAddress(); }
 
 		DXRHIBufferResource& GetDXResource() { return m_Resource; }
 
@@ -141,11 +142,18 @@ namespace RS::DX12
 	class DXRHINullViews
 	{
 	public:
-		static bool Create();
+		// 'raytracing': the device supports acceleration structures, so the null acceleration structure is a real one.
+		static bool Create(bool raytracing);
 		static void Destroy();
 		static uint32 GetIndex(RHI::ShaderBindingKind kind);
 	private:
-		inline static uint32 s_Indices[4] = { RHI::InvalidBindlessIndex, RHI::InvalidBindlessIndex, RHI::InvalidBindlessIndex, RHI::InvalidBindlessIndex };
+		static bool CreateEmptyScene(D3D12_CPU_DESCRIPTOR_HANDLE handle);
+
+		static constexpr uint32 Count = (uint32)RHI::ShaderBindingKind::AccelerationStructure + 1;
+		// The null acceleration structure: a built top level structure without instances. A null descriptor
+		// (location 0) is not safe to trace against on every driver.
+		inline static std::unique_ptr<DXRHIBufferResource> s_pEmptyScene;
+		inline static uint32 s_Indices[Count] = { RHI::InvalidBindlessIndex, RHI::InvalidBindlessIndex, RHI::InvalidBindlessIndex, RHI::InvalidBindlessIndex, RHI::InvalidBindlessIndex };
 	};
 
 	// ---------------------------------------------------- Others ----------------------------------------------------

@@ -244,6 +244,7 @@ namespace RS::RHI
 			case ShaderBindingKind::RWBuffer:	return "RWByteAddressBuffer";
 			case ShaderBindingKind::Texture:	return "Texture2D<float4>";
 			case ShaderBindingKind::RWTexture:	return "RWTexture2D<float4>";
+			case ShaderBindingKind::AccelerationStructure:	return "RaytracingAccelerationStructure";
 			default:							return "uint";
 			}
 		}
@@ -254,6 +255,14 @@ namespace RS::RHI
 			if (!IsResource(entry.kind))
 				return std::format("'{}' is a {} in the C++ struct '{}' and is declared there. Only resources go in the bindings block.",
 					decl.name, entry.kind == ShaderBindingKind::Scalar ? "scalar" : "constant", layoutName);
+
+			const bool isAccelerationStructure = decl.type == "RaytracingAccelerationStructure";
+			if (isAccelerationStructure != (entry.kind == ShaderBindingKind::AccelerationStructure))
+				return isAccelerationStructure
+					? std::format("'{} {}' needs RSE_ACCELERATION_STRUCTURE_BINDING in the C++ struct '{}'.", decl.type, decl.name, layoutName)
+					: std::format("'{} {}' is declared with RSE_ACCELERATION_STRUCTURE_BINDING in the C++ struct '{}', so its type must be RaytracingAccelerationStructure.", decl.type, decl.name, layoutName);
+			if (isAccelerationStructure)
+				return {};
 
 			const bool isTexture = decl.type.find("Texture") != std::string::npos;
 			const bool isBuffer = !isTexture && decl.type.find("Buffer") != std::string::npos;

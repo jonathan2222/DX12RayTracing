@@ -140,7 +140,7 @@ namespace RS::DX12
 
 		QueryCapabilities();
 
-		if (!DXRHINullViews::Create())
+		if (!DXRHINullViews::Create(m_Capabilities.supportsRaytracing))
 		{
 			RS_LOG_CRITICAL("[DX12] Failed to create the null views of the bindless descriptor heap.");
 			return false;
@@ -187,7 +187,15 @@ namespace RS::DX12
 
 		D3D12_FEATURE_DATA_D3D12_OPTIONS5 options5 = {};
 		if (SUCCEEDED(pDevice->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options5, sizeof(options5))))
+		{
 			m_Capabilities.supportsRaytracing = options5.RaytracingTier >= D3D12_RAYTRACING_TIER_1_0;
+			m_Capabilities.supportsInlineRaytracing = options5.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1;
+		}
+		if (m_Desc.disableRaytracing)
+		{
+			m_Capabilities.supportsRaytracing = false;
+			m_Capabilities.supportsInlineRaytracing = false;
+		}
 
 		D3D12_FEATURE_DATA_D3D12_OPTIONS6 options6 = {};
 		if (SUCCEEDED(pDevice->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS6, &options6, sizeof(options6))))
@@ -250,6 +258,24 @@ namespace RS::DX12
 		gpuTicks = gpu;
 		cpuTicks = cpu;
 		return true;
+	}
+
+	RHI::AccelerationStructureSizes DXRHIDevice::GetAccelerationStructureSizes(const RHI::AccelerationStructureInputs& inputs)
+	{
+		RHI::AccelerationStructureSizes sizes;
+		if (!m_Capabilities.supportsRaytracing)
+		{
+			RS_LOG_ERROR("[DX12] GetAccelerationStructureSizes: the device does not support ray tracing.");
+			return sizes;
+		}
+		DXAccelerationStructureInputs dxInputs;
+		ToDXAccelerationStructureInputs(inputs, dxInputs);
+		D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info = {};
+		DXCore::GetDevice()->GetRaytracingAccelerationStructurePrebuildInfo(&dxInputs.inputs, &info);
+		auto align = [](uint64 size) { return (size + D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT - 1) & ~(uint64)(D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT - 1); };
+		sizes.resultSize = align(std::max<uint64>(info.ResultDataMaxSizeInBytes, 1));
+		sizes.scratchSize = align(std::max<uint64>(info.ScratchDataSizeInBytes, 1));
+		return sizes;
 	}
 
 	RHI::MemoryInfo DXRHIDevice::GetMemoryInfo()

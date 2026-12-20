@@ -1,0 +1,71 @@
+// Ray tracing instances of the meshes (Scene/MeshRenderer.cpp). One thread per mesh instance: an instance whose
+// batch has a bottom level acceleration structure gets one entry in the top level structure's instance array, with
+// its world matrix and the address of the batch's structure. Instances of batches without a structure (not built
+// yet) are left out: their batch's firstRaytracingInstance is ~0.
+// The values (instanceCount) come from MeshRaytracingBindings in MeshRenderer.cpp.
+
+// The layouts of GpuMeshInstance, GpuMeshBatch and GpuRaytracingBatch in Scene/MeshRenderer.cpp.
+struct MeshInstance
+{
+    float4 world0;
+    float4 world1;
+    float4 world2;
+    float4 color;
+    uint batch;
+    uint3 padding;
+};
+
+struct MeshBatch
+{
+    float3 boundsCenter;
+    uint firstInstance;
+    float3 boundsExtents;
+    uint indexCount;
+};
+
+struct RaytracingBatch
+{
+    uint2 structure;                // GPU address of the batch's bottom level structure.
+    uint firstRaytracingInstance;   // Where the batch's instances start in 'raytracingInstances', or ~0.
+    uint padding;
+};
+
+// D3D12_RAYTRACING_INSTANCE_DESC (RHI::RaytracingInstance).
+struct RaytracingInstance
+{
+    float4 transform0;
+    float4 transform1;
+    float4 transform2;
+    uint instanceIdAndMask;         // Instance ID in the low 24 bits, the mask in the high 8.
+    uint hitGroupAndFlags;
+    uint2 structure;
+};
+
+bindings MeshRaytracingBindings
+{
+    StructuredBuffer<MeshInstance> instances;
+    StructuredBuffer<MeshBatch> batches;
+    StructuredBuffer<RaytracingBatch> raytracingBatches;
+    RWStructuredBuffer<RaytracingInstance> raytracingInstances;
+}
+
+[numthreads(64, 1, 1)]
+void ComputeMain(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= instanceCount)
+        return;
+
+    const MeshInstance instance = instances[id.x];
+    const RaytracingBatch batch = raytracingBatches[instance.batch];
+    if (batch.firstRaytracingInstance == 0xFFFFFFFF)
+        return;
+
+    RaytracingInstance result;
+    result.transform0 = instance.world0;
+    result.transform1 = instance.world1;
+    result.transform2 = instance.world2;
+    result.instanceIdAndMask = (id.x & 0xFFFFFF) | (0xFF << 24); // The ID is the mesh instance.
+    result.hitGroupAndFlags = 0;
+    result.structure = batch.structure;
+    raytracingInstances[batch.firstRaytracingInstance + id.x - batches[instance.batch].firstInstance] = result;
+}

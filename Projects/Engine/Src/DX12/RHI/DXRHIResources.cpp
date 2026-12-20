@@ -20,7 +20,8 @@ namespace RS::DX12
 		m_ElementSize = desc.elementSize;
 		m_BufferSize = (size_t)desc.GetSizeInBytes();
 
-		D3D12_RESOURCE_STATES initialState = D3D12_RESOURCE_STATE_COMMON;
+		const bool accelerationStructure = HasAnyFlag(desc.usage, RHI::BufferUsage::AccelerationStructure);
+		D3D12_RESOURCE_STATES initialState = accelerationStructure ? D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE : D3D12_RESOURCE_STATE_COMMON;
 		switch (desc.memoryType)
 		{
 		case RHI::MemoryType::Upload:
@@ -36,7 +37,8 @@ namespace RS::DX12
 			break;
 		}
 
-		m_ResourceFlags = HasAnyFlag(desc.usage, RHI::BufferUsage::UnorderedAccess) ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE;
+		// Acceleration structures are written by the build like an unordered access resource.
+		m_ResourceFlags = HasAnyFlag(desc.usage, RHI::BufferUsage::UnorderedAccess) || accelerationStructure ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE;
 		D3D12_RESOURCE_DESC resourceDesc = DescribeBuffer();
 
 		CD3DX12_HEAP_PROPERTIES heapProps(m_HeapType);
@@ -86,6 +88,9 @@ namespace RS::DX12
 
 	void DXRHIBufferResource::CreateDerivedViews()
 	{
+		if (HasAnyFlag(m_Desc.usage, RHI::BufferUsage::AccelerationStructure))
+			return; // Its only view is the bindless acceleration structure view (DXRHIBufferView).
+
 		const bool isRaw = HasAnyFlag(m_Desc.usage, RHI::BufferUsage::Raw);
 		const bool isTyped = m_Desc.format != Format::UNKNOWN;
 		const DXGI_FORMAT typedFormat = isTyped ? ToDXFormat(m_Desc.format) : DXGI_FORMAT_UNKNOWN;
@@ -529,6 +534,16 @@ namespace RS::DX12
 		m_BindlessIndex = index;
 		const D3D12_CPU_DESCRIPTOR_HANDLE handle = DXBindlessDescriptorHeap::GetHandle(index);
 
+		if (m_Desc.type == RHI::BufferViewType::AccelerationStructure)
+		{
+			D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
+			srvDesc.ViewDimension = D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE;
+			srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+			srvDesc.RaytracingAccelerationStructure.Location = pResource->GetGPUVirtualAddress();
+			DXCore::GetDevice()->CreateShaderResourceView(nullptr, &srvDesc, handle); // The resource is given by the address.
+			return true;
+		}
+
 		DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
 		uint32 stride = 0;
 		bool raw = false;
@@ -657,10 +672,10 @@ namespace RS::DX12
 		return true;
 	}
 
-	bool DXRHINullViews::Create()
+	bool DXRHINullViews::Create(bool raytracing)
 	{
 		ID3D12Device* pDevice = DXCore::GetDevice();
-		for (uint32 kind = 0; kind < 4; ++kind)
+		for (uint32 kind = 0; kind < Count; ++kind)
 		{
 			const uint32 index = DXBindlessDescriptorHeap::AllocatePersistent();
 			if (index == DXBindlessDescriptorHeap::InvalidIndex)
@@ -689,6 +704,23 @@ namespace RS::DX12
 				pDevice->CreateUnorderedAccessView(nullptr, nullptr, &desc, handle);
 				break;
 			}
+			case RHI::ShaderBindingKind::AccelerationStructure:
+			{
+				// An empty scene: every ray misses. Without ray tracing support, a buffer: such shaders never trace.
+				if (raytracing)
+				{
+					if (!CreateEmptyScene(handle))
+						return false;
+					break;
+				}
+				D3D12_SHADER_RESOURCE_VIEW_DESC desc = {};
+				desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+				desc.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+				desc.Format = DXGI_FORMAT_R32_TYPELESS;
+				desc.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
+				pDevice->CreateShaderResourceView(nullptr, &desc, handle);
+				break;
+			}
 			case RHI::ShaderBindingKind::Texture:
 			{
 				D3D12_SHADER_RESOURCE_VIEW_DESC desc = {};
@@ -712,8 +744,52 @@ namespace RS::DX12
 		return true;
 	}
 
+	bool DXRHINullViews::CreateEmptyScene(D3D12_CPU_DESCRIPTOR_HANDLE handle)
+	{
+		D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs = {};
+		inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
+		inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+		inputs.NumDescs = 0;
+		D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info = {};
+		DXCore::GetDevice()->GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &info);
+
+		s_pEmptyScene = std::make_unique<DXRHIBufferResource>();
+		DXRHIBufferResource scratch;
+		if (!s_pEmptyScene->Init(RHI::BufferDesc::AccelerationStructure("Empty Scene", std::max<uint64>(info.ResultDataMaxSizeInBytes, 256)), nullptr)
+			|| !scratch.Init(RHI::BufferDesc::RawBuffer("Empty Scene Scratch", std::max<uint64>(info.ScratchDataSizeInBytes, 256), true), nullptr))
+		{
+			RS_LOG_ERROR("[DX12] Failed to create the empty acceleration structure.");
+			return false;
+		}
+
+		DXCommandContext& context = DXCommandContext::Begin(L"Build Empty Scene");
+		context.TransitionResource(scratch, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, true);
+		Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList4> pList;
+		if (FAILED(context.GetCommandList()->QueryInterface(IID_PPV_ARGS(&pList))))
+		{
+			context.Finish(true);
+			RS_LOG_ERROR("[DX12] The command list has no ID3D12GraphicsCommandList4 interface.");
+			return false;
+		}
+		D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC build = {};
+		build.Inputs = inputs;
+		build.DestAccelerationStructureData = s_pEmptyScene->GetGpuVirtualAddress();
+		build.ScratchAccelerationStructureData = scratch.GetGpuVirtualAddress();
+		pList->BuildRaytracingAccelerationStructure(&build, 0, nullptr);
+		context.InsertUAVBarrier(*s_pEmptyScene, true);
+		context.Finish(true); // The scratch buffer is released when this returns.
+
+		D3D12_SHADER_RESOURCE_VIEW_DESC desc = {};
+		desc.ViewDimension = D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE;
+		desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+		desc.RaytracingAccelerationStructure.Location = s_pEmptyScene->GetGpuVirtualAddress();
+		DXCore::GetDevice()->CreateShaderResourceView(nullptr, &desc, handle);
+		return true;
+	}
+
 	void DXRHINullViews::Destroy()
 	{
+		s_pEmptyScene.reset();
 		for (uint32& index : s_Indices)
 		{
 			DXBindlessDescriptorHeap::FreePersistent(index);

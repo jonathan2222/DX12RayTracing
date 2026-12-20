@@ -1,8 +1,11 @@
 // Meshes of a level (Scene/MeshRenderer.cpp), instanced: one indirect draw per batch (mesh, submesh, texture).
 // Vertices are fetched from the MeshRegistry's shared buffers: there is no vertex buffer or input layout.
 // SV_VertexID walks the submesh's indices, SV_InstanceID the batch's visible instances that MeshCull.rshader wrote.
-// The values (viewProjection, lightDirection, ambient, vertexOffset, indexOffset, firstInstance) come from
+// The values (viewProjection, lightDirection, ambient, vertexOffset, indexOffset, firstInstance, shadowBias) come from
 // MeshBindings in MeshRenderer.cpp.
+// With RS_RAYTRACED_SHADOWS defined (GPUs with inline ray tracing), lit pixels trace a ray towards the light against
+// 'scene', the top level acceleration structure of the meshes: a hit puts the pixel in shadow. When 'scene' is not
+// set the shader gets an empty structure, so nothing is in shadow.
 
 // One per mesh instance and batch, written by MeshRenderer::Extract (GpuMeshInstance and GpuMeshBatch in
 // Scene/MeshRenderer.cpp; the layouts must match). The world matrix is stored as its three top rows.
@@ -38,12 +41,14 @@ bindings MeshBindings
     StructuredBuffer<MeshInstance> instances;
     StructuredBuffer<uint> visible;
     Texture2D<float4> albedo;
+    RaytracingAccelerationStructure scene;
 }
 
 struct PSInput
 {
     float4 position : SV_POSITION;
     float3 normal : NORMAL;
+    float3 worldPosition : WORLD_POSITION;
     float2 uv : UV;
     nointerpolation float4 color : COLOR;
 };
@@ -56,7 +61,9 @@ PSInput VertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     const MeshAttribute attribute = attributes[vertex];
 
     PSInput result;
-    result.position = mul(viewProjection, float4(mul(world, float4(positions[vertex], 1.0)), 1.0));
+    const float3 worldPosition = mul(world, float4(positions[vertex], 1.0));
+    result.position = mul(viewProjection, float4(worldPosition, 1.0));
+    result.worldPosition = worldPosition;
     result.normal = mul((float3x3)world, attribute.normal);
     result.uv = float2(attribute.uv.x, 1.0 - attribute.uv.y); // Model files have V going up, textures have rows going down.
     result.color = instance.color;
@@ -67,7 +74,23 @@ float4 PixelMain(PSInput input) : SV_TARGET
 {
     // Lit by the stored normals, whatever the winding: faces turned away from the light get the ambient light only.
     const float3 normal = normalize(input.normal);
-    const float diffuse = max(dot(normal, -lightDirection), 0.0);
+    float diffuse = max(dot(normal, -lightDirection), 0.0);
+#ifdef RS_RAYTRACED_SHADOWS
+    if (diffuse > 0.0)
+    {
+        // Start a little off the surface, towards the light, so the ray does not hit the triangle it starts on.
+        RayDesc ray;
+        ray.Origin = input.worldPosition + normal * shadowBias;
+        ray.Direction = -lightDirection;
+        ray.TMin = 0.0;
+        ray.TMax = 10000.0;
+        RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> query;
+        query.TraceRayInline(scene, RAY_FLAG_NONE, 0xFF, ray);
+        query.Proceed();
+        if (query.CommittedStatus() != COMMITTED_NOTHING)
+            diffuse = 0.0;
+    }
+#endif
     const float4 baseColor = albedo.Sample(LinearWrapSampler, input.uv) * input.color;
     return float4(baseColor.rgb * saturate(ambient + diffuse), baseColor.a);
 }

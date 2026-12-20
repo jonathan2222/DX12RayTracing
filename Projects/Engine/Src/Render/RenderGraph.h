@@ -123,6 +123,11 @@ namespace RS
 		RGTexture WriteRenderTarget(RGTexture texture) { return Write(texture, RHI::ResourceState::RenderTarget); }
 		RGTexture WriteDepth(RGTexture texture) { return Write(texture, RHI::ResourceState::DepthWrite); }
 		RGTexture ReadDepth(RGTexture texture) { return Read(texture, RHI::ResourceState::DepthRead); }
+		// Acceleration structures stay in one state: building is a write, tracing rays a read (RHIResources.h).
+		RGBuffer BuildAccelerationStructure(RGBuffer structure) { return Write(structure, RHI::ResourceState::AccelerationStructure); }
+		RGBuffer ReadAccelerationStructure(RGBuffer structure) { return Read(structure, RHI::ResourceState::AccelerationStructure); }
+		RGBuffer BuildAccelerationStructure(const RHI::Ref<RHI::Buffer>& pStructure) { return Write(pStructure, RHI::ResourceState::AccelerationStructure); }
+		RGBuffer ReadAccelerationStructure(const RHI::Ref<RHI::Buffer>& pStructure) { return Read(pStructure, RHI::ResourceState::AccelerationStructure); }
 
 		// Persistent resources: imported into the graph (once per resource) and accessed.
 		RGTexture Read(const RHI::Ref<RHI::Texture>& pTexture, RHI::ResourceState state = RHI::ResourceState::ShaderResource);

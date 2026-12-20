@@ -307,7 +307,8 @@ namespace RS
 			return;
 		}
 		const Resource& resource = m_Resources[resourceIndex];
-		if (write != RHI::IsWriteState(state))
+		// Acceleration structures have one state for building (a write) and tracing (a read).
+		if (state != RHI::ResourceState::AccelerationStructure && write != RHI::IsWriteState(state))
 		{
 			RS_LOG_ERROR("RenderGraph: pass '{}' {} '{}' as {}, which is a {} state.", pass.name, write ? "writes" : "reads", resource.name,
 				RHI::ToString(state), write ? "read" : "write");

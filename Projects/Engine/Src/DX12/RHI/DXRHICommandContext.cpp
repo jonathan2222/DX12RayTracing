@@ -3,6 +3,7 @@
 
 #include "DX12/RHI/DXRHIResources.h"
 #include "DX12/RHI/DXRHIPipeline.h"
+#include "Graphics/RHI/RHIDevice.h"
 #include "DX12/Final/DXCore.h"
 #include "DX12/Final/DXRenderCore.h"
 #include "DX12/Final/DXConversions.h"
@@ -729,6 +730,69 @@ namespace RS::DX12
 		DXRHIBufferResource& resource = ToDX(argumentBuffer).GetDXResource();
 		m_pContext->TransitionResource(resource, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
 		Compute().ExecuteIndirect(DXRenderCore::DispatchIndirectCommandSignature, resource, argumentOffset);
+	}
+
+	// ================================================ Ray tracing ================================================
+	void DXRHICommandContext::BuildAccelerationStructure(const RHI::AccelerationStructureInputs& inputs, RHI::Buffer& dest, RHI::Buffer& scratch, uint64 scratchOffset)
+	{
+		DX_RHI_CHECK_OPEN();
+		DX_RHI_CHECK_QUEUE(QueueGraphics | QueueCompute);
+		RS_RHI_VERIFY_VOID(RHI::GetDevice()->GetCapabilities().supportsRaytracing, "BuildAccelerationStructure: the device does not support ray tracing.");
+		RS_RHI_VERIFY_VOID(HasAnyFlag(dest.GetDesc().usage, RHI::BufferUsage::AccelerationStructure),
+			"BuildAccelerationStructure: '{}' was not created with BufferDesc::AccelerationStructure.", dest.GetName());
+		RS_RHI_VERIFY_VOID(HasAnyFlag(scratch.GetDesc().usage, RHI::BufferUsage::UnorderedAccess) && scratch.GetDesc().memoryType == RHI::MemoryType::GPU,
+			"BuildAccelerationStructure: the scratch buffer '{}' needs UnorderedAccess usage in GPU memory.", scratch.GetName());
+		RS_RHI_VERIFY_VOID(scratchOffset % D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT == 0, "BuildAccelerationStructure: the scratch offset {} is not a multiple of 256.", scratchOffset);
+		const bool topLevel = inputs.type == RHI::AccelerationStructureType::TopLevel;
+		RS_RHI_VERIFY_VOID(topLevel || !inputs.triangles.empty(), "BuildAccelerationStructure: bottom level structure '{}' has no triangles.", dest.GetName());
+		RS_RHI_VERIFY_VOID(!topLevel || inputs.instanceCount == 0 || inputs.pInstances, "BuildAccelerationStructure: top level structure '{}' has {} instances but no instance buffer.", dest.GetName(), inputs.instanceCount);
+		RS_RHI_VERIFY_VOID(!topLevel || inputs.instanceOffset % 16 == 0, "BuildAccelerationStructure: the instance offset {} is not a multiple of 16.", inputs.instanceOffset);
+		RS_RHI_VERIFY_VOID(!topLevel || !inputs.pInstances || inputs.instanceOffset + (uint64)inputs.instanceCount * sizeof(RHI::RaytracingInstance) <= inputs.pInstances->GetSize(),
+			"BuildAccelerationStructure: '{}' is too small for {} instances.", inputs.pInstances ? inputs.pInstances->GetName() : "", inputs.instanceCount);
+
+		const RHI::AccelerationStructureSizes sizes = RHI::GetDevice()->GetAccelerationStructureSizes(inputs);
+		RS_RHI_VERIFY_VOID(sizes.resultSize <= dest.GetSize(), "BuildAccelerationStructure: '{}' has {} bytes, the structure needs {}.", dest.GetName(), dest.GetSize(), sizes.resultSize);
+		RS_RHI_VERIFY_VOID(scratchOffset + sizes.scratchSize <= scratch.GetSize(), "BuildAccelerationStructure: '{}' has {} bytes from offset {}, the build needs {}.",
+			scratch.GetName(), scratch.GetSize() - std::min(scratch.GetSize(), scratchOffset), scratchOffset, sizes.scratchSize);
+
+		// The inputs are read as non pixel shader resources (upload memory is always readable).
+		auto requireInput = [&](RHI::Buffer* pBuffer)
+			{
+				if (pBuffer && pBuffer->GetDesc().memoryType == RHI::MemoryType::GPU)
+					m_pContext->TransitionResource(ToDX(*pBuffer).GetDXResource(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+			};
+		for (const RHI::RaytracingTriangles& triangles : inputs.triangles)
+		{
+			requireInput(triangles.pVertices);
+			requireInput(triangles.pIndices);
+		}
+		requireInput(inputs.pInstances);
+		DXRHIBufferResource& destResource = ToDX(dest).GetDXResource();
+		DXRHIBufferResource& scratchResource = ToDX(scratch).GetDXResource();
+		m_pContext->TransitionResource(destResource, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
+		m_pContext->TransitionResource(scratchResource, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+		// Earlier reads of the structure (a rebuild) and earlier uses of the scratch memory finish first.
+		m_pContext->InsertUAVBarrier(destResource);
+		m_pContext->InsertUAVBarrier(scratchResource);
+		m_pContext->FlushResourceBarriers();
+
+		Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList4> pList;
+		if (FAILED(m_pContext->GetCommandList()->QueryInterface(IID_PPV_ARGS(&pList))))
+		{
+			RS_RHI_LOG_ERROR("BuildAccelerationStructure: the command list has no ID3D12GraphicsCommandList4 interface.");
+			return;
+		}
+		DXAccelerationStructureInputs dxInputs;
+		ToDXAccelerationStructureInputs(inputs, dxInputs);
+		D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC desc = {};
+		desc.Inputs = dxInputs.inputs;
+		desc.DestAccelerationStructureData = dest.GetGPUAddress();
+		desc.ScratchAccelerationStructureData = scratch.GetGPUAddress() + scratchOffset;
+		pList->BuildRaytracingAccelerationStructure(&desc, 0, nullptr);
+
+		// The structure can be read, and the scratch memory reused, by the next command.
+		m_pContext->InsertUAVBarrier(destResource);
+		m_pContext->InsertUAVBarrier(scratchResource, true);
 	}
 
 	// ================================================== Queries ==================================================

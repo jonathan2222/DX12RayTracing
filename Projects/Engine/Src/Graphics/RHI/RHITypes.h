@@ -39,6 +39,9 @@ namespace RS::RHI
 		ResolveSource			= 1 << 12,
 		Present					= 1 << 13,
 		Predication				= 1 << 14,
+		// A ray tracing acceleration structure (BufferUsage::AccelerationStructure). Its only state: it is built and read
+		// in it, so a pass may read or write it in this state. Builds add the UAV barriers they need.
+		AccelerationStructure	= 1 << 15,
 
 		ShaderResource = NonPixelShaderResource | PixelShaderResource, // Read by any shader stage.
 		GenericRead = VertexAndConstantBuffer | IndexBuffer | ShaderResource | IndirectArgument | CopySource,
@@ -74,6 +77,9 @@ namespace RS::RHI
 		UnorderedAccess	= 1 << 4,	// Writable from shaders (RWStructuredBuffer...).
 		IndirectArgs	= 1 << 5,	// Can be used as arguments for DrawIndirect/DispatchIndirect.
 		Raw				= 1 << 6,	// View the buffer as a ByteAddressBuffer instead of a StructuredBuffer.
+		// Holds a ray tracing acceleration structure (BufferDesc::AccelerationStructure). Always in
+		// ResourceState::AccelerationStructure; its default view is a RaytracingAccelerationStructure.
+		AccelerationStructure = 1 << 7,
 	};
 	RS_RHI_FLAG_OPERATORS(BufferUsage);
 	std::string ToString(BufferUsage usage);

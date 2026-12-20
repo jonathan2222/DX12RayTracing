@@ -89,6 +89,9 @@ namespace RS::DX12
 		void Dispatch(uint32 groupCountX = 1, uint32 groupCountY = 1, uint32 groupCountZ = 1) override;
 		void DispatchIndirect(RHI::Buffer& argumentBuffer, uint64 argumentOffset = 0) override;
 
+		// Ray tracing
+		void BuildAccelerationStructure(const RHI::AccelerationStructureInputs& inputs, RHI::Buffer& dest, RHI::Buffer& scratch, uint64 scratchOffset = 0) override;
+
 		// Queries
 		void BeginQuery(RHI::QueryHeap& heap, uint32 index) override;
 		void EndQuery(RHI::QueryHeap& heap, uint32 index) override;

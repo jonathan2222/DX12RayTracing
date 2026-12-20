@@ -13,6 +13,7 @@ namespace RS::RHI
 		case ShaderBindingKind::RWBuffer:	return "RWBuffer";
 		case ShaderBindingKind::Texture:	return "Texture";
 		case ShaderBindingKind::RWTexture:	return "RWTexture";
+		case ShaderBindingKind::AccelerationStructure:	return "AccelerationStructure";
 		case ShaderBindingKind::Scalar:		return "Scalar";
 		case ShaderBindingKind::Constant:	return "Constant";
 		default:							return "Unknown";
@@ -99,7 +100,10 @@ namespace RS::RHI
 			{
 			case ShaderBindingKind::Buffer:
 			case ShaderBindingKind::RWBuffer:
+			case ShaderBindingKind::AccelerationStructure:
 			{
+				// BufferBindingT and AccelerationStructureBinding have the same layout: one BufferView pointer.
+				static_assert(sizeof(BufferBinding) == sizeof(AccelerationStructureBinding));
 				// BufferBindingT<true> and <false> have the same layout.
 				const BufferView* pView = ((const BufferBinding*)pMember)->GetView();
 				const uint32 index = pView ? pView->GetBindlessIndex() : missingIndex;

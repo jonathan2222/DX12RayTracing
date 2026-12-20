@@ -62,7 +62,7 @@ namespace RS::RHI
 			{ S::NonPixelShaderResource, "NonPixelShaderResource" }, { S::PixelShaderResource, "PixelShaderResource" },
 			{ S::IndirectArgument, "IndirectArgument" }, { S::CopyDest, "CopyDest" }, { S::CopySource, "CopySource" },
 			{ S::ResolveDest, "ResolveDest" }, { S::ResolveSource, "ResolveSource" },
-			{ S::Present, "Present" }, { S::Predication, "Predication" } }, "Common");
+			{ S::Present, "Present" }, { S::Predication, "Predication" }, { S::AccelerationStructure, "AccelerationStructure" } }, "Common");
 	}
 
 	std::string ToString(BufferUsage usage)
@@ -70,7 +70,8 @@ namespace RS::RHI
 		using U = BufferUsage;
 		return FlagsToString(usage, {
 			{ U::Vertex, "Vertex" }, { U::Index, "Index" }, { U::Constant, "Constant" }, { U::ShaderResource, "ShaderResource" },
-			{ U::UnorderedAccess, "UnorderedAccess" }, { U::IndirectArgs, "IndirectArgs" }, { U::Raw, "Raw" } }, "None");
+			{ U::UnorderedAccess, "UnorderedAccess" }, { U::IndirectArgs, "IndirectArgs" }, { U::Raw, "Raw" },
+			{ U::AccelerationStructure, "AccelerationStructure" } }, "None");
 	}
 
 	std::string ToString(TextureUsage usage)
@@ -130,7 +131,8 @@ namespace RS::RHI
 		switch (queue)
 		{
 		case QueueType::Compute:
-			return S::VertexAndConstantBuffer | S::UnorderedAccess | S::NonPixelShaderResource | S::IndirectArgument | S::CopyDest | S::CopySource;
+			return S::VertexAndConstantBuffer | S::UnorderedAccess | S::NonPixelShaderResource | S::IndirectArgument | S::CopyDest | S::CopySource
+				| S::AccelerationStructure;
 		case QueueType::Copy:
 			return S::CopyDest | S::CopySource;
 		default:
@@ -242,6 +244,16 @@ namespace RS::RHI
 		desc.elementCount = sizeInBytes / 4;
 		desc.elementSize = 4;
 		desc.usage = BufferUsage::ShaderResource | BufferUsage::Raw | (unorderedAccess ? BufferUsage::UnorderedAccess : BufferUsage::None);
+		return desc;
+	}
+
+	BufferDesc BufferDesc::AccelerationStructure(const std::string& name, uint64 sizeInBytes)
+	{
+		BufferDesc desc;
+		desc.name = name;
+		desc.elementCount = sizeInBytes;
+		desc.elementSize = 1;
+		desc.usage = BufferUsage::AccelerationStructure;
 		return desc;
 	}
 
@@ -369,7 +381,9 @@ namespace RS::RHI
 		std::unique_ptr<BufferView>& pView = m_pDefaultViews[writable ? 1 : 0];
 		if (!pView)
 		{
-			const BufferUsage needed = writable ? BufferUsage::UnorderedAccess : BufferUsage::ShaderResource;
+			const bool accelerationStructure = HasAnyFlag(m_Desc.usage, BufferUsage::AccelerationStructure);
+			RS_RHI_VERIFY(!(accelerationStructure && writable), nullptr, "Acceleration structure '{}' has no read/write view. Build it with BuildAccelerationStructure.", m_Desc.name);
+			const BufferUsage needed = accelerationStructure ? BufferUsage::AccelerationStructure : writable ? BufferUsage::UnorderedAccess : BufferUsage::ShaderResource;
 			RS_RHI_VERIFY(HasAnyFlag(m_Desc.usage, needed), nullptr, "Buffer '{}' has no {} usage, so it has no default {}view.",
 				m_Desc.name, writable ? "UnorderedAccess" : "ShaderResource", writable ? "read/write " : "");
 			pView = CreateDefaultView(writable);
@@ -405,6 +419,7 @@ namespace RS::RHI
 		case BufferViewType::Structured:	return "Structured";
 		case BufferViewType::Raw:			return "Raw";
 		case BufferViewType::Typed:			return "Typed";
+		case BufferViewType::AccelerationStructure:	return "AccelerationStructure";
 		default:							return "Unknown";
 		}
 	}
@@ -489,7 +504,26 @@ namespace RS::RHI
 				continue;
 
 			bool valid = true;
-			if (IsTexture(entry.kind))
+			if (entry.kind == ShaderBindingKind::AccelerationStructure)
+			{
+				// Optional: unset gives the shader an empty scene, so it can run without ray tracing.
+				BufferView* pView = ((const AccelerationStructureBinding*)(pSrc + entry.memberOffset))->GetView();
+				if (!pView)
+				{
+					valid = false;
+				}
+				else if (pView->GetDesc().type != BufferViewType::AccelerationStructure || pView->GetBindlessIndex() == InvalidBindlessIndex)
+				{
+					ReportOnce(entry, std::format("'{}' needs an acceleration structure, got a {} view of '{}'.", entry.name,
+						ToString(pView->GetDesc().type), pView->GetBuffer().GetName()));
+					valid = false;
+				}
+				else
+				{
+					RequireState(pView->GetBuffer(), ResourceState::AccelerationStructure);
+				}
+			}
+			else if (IsTexture(entry.kind))
 			{
 				TextureView* pView = ((const TextureBinding*)(pSrc + entry.memberOffset))->GetView();
 				if (!pView)
@@ -792,6 +826,11 @@ namespace RS::RHI
 	{
 		if (!Validation::ValidateBufferDesc(desc, pInitialData))
 			return nullptr;
+		if (HasAnyFlag(desc.usage, BufferUsage::AccelerationStructure) && !m_Capabilities.supportsRaytracing)
+		{
+			RS_RHI_LOG_ERROR("Invalid buffer '{}': the device does not support ray tracing (Capabilities::supportsRaytracing).", desc.name);
+			return nullptr;
+		}
 		Ref<Buffer> pBuffer = CreateBufferImpl(desc, pInitialData);
 		if (!pBuffer)
 			RS_RHI_LOG_ERROR("Failed to create buffer '{}'.", desc.name);

@@ -43,6 +43,7 @@ namespace RS::DX12
 		uint64 GetTimestampFrequency(RHI::QueueType queueType = RHI::QueueType::Graphics) override;
 		bool GetClockCalibration(RHI::QueueType queueType, uint64& gpuTicks, uint64& cpuTicks) override;
 		RHI::MemoryInfo GetMemoryInfo() override;
+		RHI::AccelerationStructureSizes GetAccelerationStructureSizes(const RHI::AccelerationStructureInputs& inputs) override;
 		void BeginFrame() override;
 		RHI::SwapChain* GetSwapChain() override { return m_pSwapChain.get(); }
 		void* GetNativeDevice() const override;

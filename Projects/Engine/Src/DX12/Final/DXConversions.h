@@ -35,4 +35,12 @@ namespace RS::DX12
 	D3D12_COMMAND_LIST_TYPE ToDXCommandListType(RHI::QueueType type);
 	D3D12_QUERY_TYPE ToDXQueryType(RHI::QueryType type);
 	D3D12_QUERY_HEAP_TYPE ToDXQueryHeapType(RHI::QueryType type);
+
+	// Acceleration structure inputs. The inputs point into 'geometries', which must outlive them.
+	struct DXAccelerationStructureInputs
+	{
+		D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs = {};
+		std::vector<D3D12_RAYTRACING_GEOMETRY_DESC> geometries;
+	};
+	void ToDXAccelerationStructureInputs(const RHI::AccelerationStructureInputs& inputs, DXAccelerationStructureInputs& out);
 }

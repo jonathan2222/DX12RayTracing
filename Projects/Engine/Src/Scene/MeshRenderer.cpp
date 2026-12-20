@@ -14,6 +14,7 @@
 #include <unordered_map>
 
 RS_ADD_GLOBAL_CONSOLE_VAR(bool, "r.meshCulling", g_MeshCulling, true, "Frustum culling of meshes on the GPU (MeshCull.rshader). 0: every mesh is drawn.");
+RS_ADD_GLOBAL_CONSOLE_VAR(bool, "r.raytracedShadows", g_RaytracedShadows, true, "Ray traced shadows of meshes (needs inline ray tracing, DXR 1.1). 0: no shadows and no acceleration structures.");
 
 namespace RS
 {
@@ -40,6 +41,20 @@ namespace RS
 
 		constexpr uint32 ArgsStride = 16; // { vertexCountPerInstance, instanceCount, startVertex, startInstance }
 
+		// The layout of RaytracingBatch in MeshRaytracingInstances.rshader.
+		struct GpuRaytracingBatch
+		{
+			uint32 structure[2];			// GPU address of the batch's BLAS.
+			uint32 firstRaytracingInstance;	// NoRaytracingInstance: the batch has no BLAS yet.
+			uint32 padding;
+		};
+		static_assert(sizeof(GpuRaytracingBatch) == 16);
+		constexpr uint32 NoRaytracingInstance = ~0u;
+		constexpr uint32 MaxBottomLevelBuildsPerFrame = 32;
+		constexpr uint64 BottomLevelUnusedLifetime = 600;	// Extracts. Then the BLAS of a mesh no longer drawn is freed.
+		constexpr uint64 StructureAlignment = 256;
+		uint64 AlignStructure(uint64 size) { return (size + StructureAlignment - 1) & ~(StructureAlignment - 1); }
+
 		struct MeshBindings : public RHI::ShaderBindings
 		{
 			RSE_BUFFER_BINDING(positions);
@@ -48,12 +63,23 @@ namespace RS
 			RSE_BUFFER_BINDING(instances);
 			RSE_BUFFER_BINDING(visible);
 			RSE_TEXTURE_BINDING(albedo);
+			RSE_ACCELERATION_STRUCTURE_BINDING(scene);
 			RSE_SCALAR_BINDING(glm::mat4, viewProjection);
 			RSE_SCALAR_BINDING(glm::vec3, lightDirection);
 			RSE_SCALAR_BINDING(float, ambient);
 			RSE_SCALAR_BINDING(uint32, vertexOffset);
 			RSE_SCALAR_BINDING(uint32, indexOffset);
 			RSE_SCALAR_BINDING(uint32, firstInstance);
+			RSE_SCALAR_BINDING(float, shadowBias);
+		};
+
+		struct MeshRaytracingBindings : public RHI::ShaderBindings
+		{
+			RSE_BUFFER_BINDING(instances);
+			RSE_BUFFER_BINDING(batches);
+			RSE_BUFFER_BINDING(raytracingBatches);
+			RSE_BUFFER_RW_BINDING(raytracingInstances);
+			RSE_SCALAR_BINDING(uint32, instanceCount);
 		};
 
 		struct MeshCullBindings : public RHI::ShaderBindings
@@ -99,6 +125,20 @@ namespace RS
 		std::vector<uint32> args;			// 4 per batch.
 		std::array<glm::vec4, 6> planes;
 		bool cull = true;
+
+		// Ray traced shadows.
+		bool raytracing = false;
+		std::vector<GpuRaytracingBatch> raytracingBatches;	// One per batch.
+		uint32 raytracingInstanceCount = 0;
+		struct BottomLevelBuild
+		{
+			RHI::AccelerationStructureInputs inputs;
+			RHI::Ref<RHI::Buffer> pStructure;
+			uint64 scratchOffset = 0;
+		};
+		std::vector<BottomLevelBuild> bottomLevelBuilds;
+		uint64 bottomLevelScratchSize = 0;
+		std::vector<RHI::Ref<RHI::Buffer>> usedBottomLevel;	// Each BLAS the TLAS points to, once.
 	};
 
 	bool MeshRenderer::Init(Format targetFormat, Format depthFormat)
@@ -165,6 +205,45 @@ namespace RS
 			if (!m_pDepthPipeline)
 				RS_LOG_ERROR("MeshRenderer: failed to create the depth tested pipeline. Meshes draw without a depth test.");
 		}
+
+		// Ray traced shadows: the same shader with RS_RAYTRACED_SHADOWS, and the pass that makes the TLAS instances.
+		if (pDevice->GetCapabilities().supportsInlineRaytracing)
+		{
+			RHI::ShaderDesc raytracingDesc;
+			raytracingDesc.path = "MeshRaytracingInstances.rshader";
+			raytracingDesc.bindings = &RHI::ShaderBindingLayout::Get<MeshRaytracingBindings>();
+			raytracingDesc.isInternalPath = true;
+			raytracingDesc.typeFlags = ShaderTypeFlag::Compute;
+			RHI::ComputePipelineDesc raytracingPipelineDesc;
+			raytracingPipelineDesc.name = "Mesh Ray Tracing Instances Pipeline";
+			raytracingPipelineDesc.shader = pDevice->CreateShader(raytracingDesc);
+
+			shaderDesc.defines = { "RS_RAYTRACED_SHADOWS" };
+			RHI::GraphicsPipelineDesc raytracedDesc = pipelineDesc;
+			raytracedDesc.shader = pDevice->CreateShader(shaderDesc);
+			if (raytracingPipelineDesc.shader && raytracedDesc.shader)
+			{
+				raytracedDesc.name = "Mesh Pipeline (Ray Traced Shadows)";
+				raytracedDesc.depthStencilState = RenderCore::DepthStateDisabled;
+				raytracedDesc.depthStencilFormat = Format::UNKNOWN;
+				m_pRaytracedPipeline = pDevice->CreateGraphicsPipeline(raytracedDesc);
+				if (m_pDepthPipeline)
+				{
+					raytracedDesc.name = "Mesh Pipeline (Depth, Ray Traced Shadows)";
+					raytracedDesc.depthStencilState = RenderCore::DepthStateReadWrite;
+					raytracedDesc.depthStencilFormat = depthFormat;
+					m_pRaytracedDepthPipeline = pDevice->CreateGraphicsPipeline(raytracedDesc);
+				}
+				m_pRaytracingPipeline = pDevice->CreateComputePipeline(raytracingPipelineDesc);
+			}
+			if (!m_pRaytracingPipeline || !m_pRaytracedPipeline || (m_pDepthPipeline && !m_pRaytracedDepthPipeline))
+			{
+				RS_LOG_ERROR("MeshRenderer: failed to create the ray traced shadow pipelines. Meshes draw without shadows.");
+				m_pRaytracingPipeline.reset();
+				m_pRaytracedPipeline.reset();
+				m_pRaytracedDepthPipeline.reset();
+			}
+		}
 		return true;
 	}
 
@@ -173,6 +252,10 @@ namespace RS
 		m_pPipeline.reset();
 		m_pDepthPipeline.reset();
 		m_pCullPipeline.reset();
+		m_pRaytracedPipeline.reset();
+		m_pRaytracedDepthPipeline.reset();
+		m_pRaytracingPipeline.reset();
+		m_BottomLevel.clear();
 	}
 
 	std::shared_ptr<const MeshDrawList> MeshRenderer::Extract(RenderGraph& graph, const Level& level, const glm::mat4& viewProjection,
@@ -182,6 +265,8 @@ namespace RS
 		auto pList = std::make_shared<MeshDrawList>();
 		m_LastMeshCount = 0;
 		m_LastBatchCount = 0;
+		m_LastRaytracingInstanceCount = 0;
+		++m_ExtractCount;
 		if (!m_pPipeline)
 			return pList;
 
@@ -378,7 +463,13 @@ namespace RS
 
 		pData->planes = GetFrustumPlanes(viewProjection);
 		pData->cull = g_MeshCulling;
-		list.pPipeline = options.depthTest && m_pDepthPipeline ? m_pDepthPipeline : m_pPipeline;
+		pData->raytracing = options.raytracedShadows && g_RaytracedShadows && m_pRaytracingPipeline;
+		const bool depthTest = options.depthTest && m_pDepthPipeline;
+		if (pData->raytracing)
+			list.pPipeline = depthTest ? m_pRaytracedDepthPipeline : m_pRaytracedPipeline;
+		else
+			list.pPipeline = depthTest ? m_pDepthPipeline : m_pPipeline;
+		list.shadowBias = options.shadowBias;
 		list.pPositions = meshes.GetPositionBuffer();
 		list.pAttributes = meshes.GetAttributeBuffer();
 		list.pIndices = meshes.GetIndexBuffer();
@@ -389,9 +480,81 @@ namespace RS
 		list.instanceCount = instanceCount;
 		m_LastMeshCount = list.meshCount;
 		m_LastBatchCount = (uint32)list.batches.size();
+		if (pData->raytracing)
+		{
+			PrepareBottomLevel(list, *pData);
+			list.raytracingInstanceCount = pData->raytracingInstanceCount;
+			m_LastRaytracingInstanceCount = pData->raytracingInstanceCount;
+		}
 
 		AddPasses(graph, list, std::move(pData));
 		return pList;
+	}
+
+	void MeshRenderer::PrepareBottomLevel(MeshDrawList& list, MeshUploadData& data)
+	{
+		RS_PROFILE_SCOPE_G("Renderer", "Extract Meshes: Ray Tracing", 0);
+		RHI::Device* pDevice = RHI::GetDevice();
+		data.raytracingBatches.resize(list.batches.size());
+		uint32 builds = 0;
+		uint32 instanceCount = 0;
+		for (size_t i = 0; i < list.batches.size(); ++i)
+		{
+			const MeshDrawList::Batch& batch = list.batches[i];
+			GpuRaytracingBatch& gpuBatch = data.raytracingBatches[i];
+			gpuBatch = GpuRaytracingBatch{ { 0, 0 }, NoRaytracingInstance, 0 };
+			const MeshGpuInfo& mesh = *batch.pMesh;
+			if (!mesh.uploaded.load(std::memory_order_acquire))
+				continue; // Built once its geometry is in the buffers.
+
+			auto it = m_BottomLevel.find(BottomLevelKey{ &mesh, batch.submesh });
+			if (it == m_BottomLevel.end())
+			{
+				if (builds >= MaxBottomLevelBuildsPerFrame)
+					continue; // Built in a later frame: until then the mesh casts no shadow.
+				const Submesh& submesh = mesh.submeshes[batch.submesh];
+				RHI::RaytracingTriangles triangles;
+				triangles.pVertices = list.pPositions.get();
+				triangles.vertexOffset = (uint64)mesh.vertexOffset * sizeof(glm::vec3);
+				triangles.vertexStride = sizeof(glm::vec3);
+				triangles.vertexCount = mesh.vertexCount;
+				triangles.pIndices = list.pIndices.get();
+				triangles.indexOffset = ((uint64)mesh.indexOffset + submesh.indexOffset) * sizeof(uint32);
+				triangles.indexCount = submesh.indexCount;
+				MeshUploadData::BottomLevelBuild build;
+				build.inputs.type = RHI::AccelerationStructureType::BottomLevel;
+				build.inputs.flags = RHI::AccelerationStructureFlags::PreferFastTrace; // Built once, traced every frame.
+				build.inputs.triangles = { triangles };
+				const RHI::AccelerationStructureSizes sizes = pDevice->GetAccelerationStructureSizes(build.inputs);
+				// A structure that cannot be made stays null in the cache, so it is not tried again every frame.
+				if (sizes.resultSize > 0)
+					build.pStructure = pDevice->CreateBuffer(RHI::BufferDesc::AccelerationStructure(std::format("BLAS {} {}", mesh.name, batch.submesh), sizes.resultSize));
+				if (build.pStructure)
+				{
+					build.scratchOffset = data.bottomLevelScratchSize;
+					data.bottomLevelScratchSize += AlignStructure(sizes.scratchSize);
+					data.bottomLevelBuilds.push_back(build);
+					++builds;
+				}
+				it = m_BottomLevel.emplace(BottomLevelKey{ &mesh, batch.submesh }, BottomLevel{ batch.pMesh, build.pStructure, 0 }).first;
+			}
+			BottomLevel& bottomLevel = it->second;
+			bottomLevel.lastUsed = m_ExtractCount;
+			if (!bottomLevel.pStructure)
+				continue;
+
+			const uint64 address = bottomLevel.pStructure->GetGPUAddress();
+			gpuBatch.structure[0] = (uint32)address;
+			gpuBatch.structure[1] = (uint32)(address >> 32);
+			gpuBatch.firstRaytracingInstance = instanceCount;
+			instanceCount += batch.instanceCount;
+			if (std::find(data.usedBottomLevel.begin(), data.usedBottomLevel.end(), bottomLevel.pStructure) == data.usedBottomLevel.end())
+				data.usedBottomLevel.push_back(bottomLevel.pStructure);
+		}
+		data.raytracingInstanceCount = instanceCount;
+
+		// Free the structures of meshes that were not drawn for a while. The RHI keeps them until the GPU is done.
+		std::erase_if(m_BottomLevel, [&](const auto& entry) { return m_ExtractCount - entry.second.lastUsed > BottomLevelUnusedLifetime; });
 	}
 
 	void MeshRenderer::AddPasses(RenderGraph& graph, MeshDrawList& list, std::shared_ptr<const MeshUploadData> pData)
@@ -400,7 +563,7 @@ namespace RS
 		const uint64 batchCapacity = RoundUpCount(list.batches.size());
 
 		// The instances, batches and draw arguments (instance counts of 0) for this frame.
-		struct UploadPassData { RGBuffer instances, batches, args; };
+		struct UploadPassData { RGBuffer instances, batches, args, raytracingBatches; };
 		const UploadPassData& upload = graph.AddPass<UploadPassData>("Mesh Instances", RGQueue::Copy,
 			[&](RGBuilder& builder, UploadPassData& data)
 			{
@@ -411,12 +574,17 @@ namespace RS
 				data.batches = builder.Write(builder.Create(RHI::BufferDesc::StructuredBuffer("Mesh Batches", batchCapacity, sizeof(GpuMeshBatch))),
 					RHI::ResourceState::CopyDest);
 				data.args = builder.Write(builder.Create(argsDesc), RHI::ResourceState::CopyDest);
+				if (pData->raytracingInstanceCount > 0)
+					data.raytracingBatches = builder.Write(builder.Create(RHI::BufferDesc::StructuredBuffer("Mesh Ray Tracing Batches", batchCapacity, sizeof(GpuRaytracingBatch))),
+						RHI::ResourceState::CopyDest);
 			},
 			[pData](const UploadPassData& data, RGContext& ctx)
 			{
 				ctx->UpdateBuffer(ctx.Get(data.instances), 0, pData->instances.data(), pData->instances.size() * sizeof(GpuMeshInstance));
 				ctx->UpdateBuffer(ctx.Get(data.batches), 0, pData->batches.data(), pData->batches.size() * sizeof(GpuMeshBatch));
 				ctx->UpdateBuffer(ctx.Get(data.args), 0, pData->args.data(), pData->args.size() * sizeof(uint32));
+				if (data.raytracingBatches.IsValid())
+					ctx->UpdateBuffer(ctx.Get(data.raytracingBatches), 0, pData->raytracingBatches.data(), pData->raytracingBatches.size() * sizeof(GpuRaytracingBatch));
 			});
 
 		// Each visible instance is appended to its batch and counted in the batch's draw arguments.
@@ -452,6 +620,85 @@ namespace RS
 		list.instances = cull.instances;
 		list.visible = cull.visible;
 		list.args = cull.args;
+
+		if (!pData->raytracing)
+			return;
+
+		// The bottom level structures of meshes that have none yet, from the shared geometry buffers.
+		if (!pData->bottomLevelBuilds.empty())
+		{
+			struct BottomLevelPassData { RGBuffer scratch; };
+			graph.AddPass<BottomLevelPassData>("Mesh BLAS Builds", RGQueue::AsyncCompute,
+				[&](RGBuilder& builder, BottomLevelPassData& data)
+				{
+					builder.Read(list.pPositions, RHI::ResourceState::NonPixelShaderResource);
+					builder.Read(list.pIndices, RHI::ResourceState::NonPixelShaderResource);
+					data.scratch = builder.Write(builder.Create(RHI::BufferDesc::RawBuffer("Mesh BLAS Scratch", RoundUpCount(pData->bottomLevelScratchSize), true)));
+					for (const MeshUploadData::BottomLevelBuild& build : pData->bottomLevelBuilds)
+						builder.BuildAccelerationStructure(build.pStructure);
+					builder.SideEffect(); // The structures are kept for later frames.
+				},
+				[pData](const BottomLevelPassData& data, RGContext& ctx)
+				{
+					RHI::Buffer& scratch = ctx.Get(data.scratch);
+					for (const MeshUploadData::BottomLevelBuild& build : pData->bottomLevelBuilds)
+						ctx->BuildAccelerationStructure(build.inputs, *build.pStructure, scratch, build.scratchOffset);
+				});
+		}
+		if (pData->raytracingInstanceCount == 0)
+			return; // No mesh has a structure yet: the shader traces against an empty scene.
+
+		// Every mesh instance with a BLAS becomes a TLAS instance (culled or not: off screen meshes cast shadows too).
+		const uint64 raytracingCapacity = RoundUpCount(pData->raytracingInstanceCount);
+		struct InstancePassData { RGBuffer raytracingInstances; };
+		const InstancePassData& instances = graph.AddPass<InstancePassData>("Mesh Ray Tracing Instances", RGQueue::AsyncCompute,
+			[&](RGBuilder& builder, InstancePassData& data)
+			{
+				builder.Read(upload.instances, RHI::ResourceState::NonPixelShaderResource);
+				builder.Read(upload.batches, RHI::ResourceState::NonPixelShaderResource);
+				builder.Read(upload.raytracingBatches, RHI::ResourceState::NonPixelShaderResource);
+				data.raytracingInstances = builder.Write(builder.Create(RHI::BufferDesc::StructuredBuffer("Mesh Ray Tracing Instances",
+					raytracingCapacity, sizeof(RHI::RaytracingInstance), true)));
+			},
+			[pPipeline = m_pRaytracingPipeline, upload, count = list.instanceCount](const InstancePassData& data, RGContext& ctx)
+			{
+				MeshRaytracingBindings bindings;
+				bindings.instances = ctx.GetRef(upload.instances);
+				bindings.batches = ctx.GetRef(upload.batches);
+				bindings.raytracingBatches = ctx.GetRef(upload.raytracingBatches);
+				bindings.raytracingInstances = ctx.GetRef(data.raytracingInstances);
+				bindings.instanceCount = count;
+				ctx->SetPipeline(*pPipeline);
+				ctx->SetBindings(bindings);
+				ctx->Dispatch1D(count, 64);
+			});
+
+		// The TLAS, rebuilt every frame: fast to build matters more than fast to trace for a structure used once.
+		RHI::AccelerationStructureInputs sizeInputs;
+		sizeInputs.type = RHI::AccelerationStructureType::TopLevel;
+		sizeInputs.flags = RHI::AccelerationStructureFlags::PreferFastBuild;
+		sizeInputs.instanceCount = (uint32)raytracingCapacity; // Sized for the capacity, so the pooled buffer is reused.
+		const RHI::AccelerationStructureSizes sizes = RHI::GetDevice()->GetAccelerationStructureSizes(sizeInputs);
+		struct TopLevelPassData { RGBuffer instances, scene, scratch; };
+		const TopLevelPassData& topLevel = graph.AddPass<TopLevelPassData>("Mesh TLAS", RGQueue::AsyncCompute,
+			[&](RGBuilder& builder, TopLevelPassData& data)
+			{
+				data.instances = builder.Read(instances.raytracingInstances, RHI::ResourceState::NonPixelShaderResource);
+				for (const RHI::Ref<RHI::Buffer>& pStructure : pData->usedBottomLevel)
+					builder.ReadAccelerationStructure(pStructure);
+				data.scene = builder.BuildAccelerationStructure(builder.Create(RHI::BufferDesc::AccelerationStructure("Mesh TLAS", sizes.resultSize)));
+				data.scratch = builder.Write(builder.Create(RHI::BufferDesc::RawBuffer("Mesh TLAS Scratch", sizes.scratchSize, true)));
+			},
+			[count = pData->raytracingInstanceCount](const TopLevelPassData& data, RGContext& ctx)
+			{
+				RHI::AccelerationStructureInputs inputs;
+				inputs.type = RHI::AccelerationStructureType::TopLevel;
+				inputs.flags = RHI::AccelerationStructureFlags::PreferFastBuild;
+				inputs.pInstances = &ctx.Get(data.instances);
+				inputs.instanceCount = count;
+				ctx->BuildAccelerationStructure(inputs, ctx.Get(data.scene), ctx.Get(data.scratch));
+			});
+		list.scene = topLevel.scene;
 	}
 
 	void MeshRenderer::Draw(RGContext& context, const MeshDrawList& list)
@@ -472,6 +719,9 @@ namespace RS
 		bindings.viewProjection = list.viewProjection;
 		bindings.lightDirection = list.lightDirection;
 		bindings.ambient = list.ambient;
+		bindings.shadowBias = list.shadowBias;
+		if (list.scene.IsValid())
+			bindings.scene = context.GetRef(list.scene); // Unset: an empty scene, nothing is in shadow.
 		RHI::Buffer& args = context.Get(list.args);
 		for (uint32 i = 0; i < (uint32)list.batches.size(); ++i)
 		{
@@ -498,6 +748,8 @@ namespace RS
 		builder.Read(list.instances);	// ShaderResource: graphics bindings are checked against every shader stage.
 		builder.Read(list.visible);
 		builder.Read(list.args, RHI::ResourceState::IndirectArgument);
+		if (list.scene.IsValid())
+			builder.ReadAccelerationStructure(list.scene);
 		const RHI::Texture* pLast = nullptr;
 		for (const MeshDrawList::Batch& batch : list.batches)
 		{

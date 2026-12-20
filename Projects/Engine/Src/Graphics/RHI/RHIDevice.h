@@ -47,6 +47,8 @@ namespace RS::RHI
 		// Lock the GPU clocks for repeatable timings. D3D12 needs Windows Developer Mode for this, otherwise the device
 		// is removed. Only use it for profiling.
 		bool stablePowerState = false;
+		// Report no ray tracing support even when the GPU has it, to test the paths for GPUs without DXR.
+		bool disableRaytracing = false;
 	};
 
 	// GPU memory use of this process, as reported by the OS.
@@ -68,7 +70,8 @@ namespace RS::RHI
 		uint64 dedicatedVideoMemory = 0;
 		std::string featureLevel;
 
-		bool supportsRaytracing = false;
+		bool supportsRaytracing = false;		// Acceleration structures (DXR tier 1.0).
+		bool supportsInlineRaytracing = false;	// RayQuery in any shader (DXR tier 1.1).
 		bool supportsMeshShaders = false;
 		bool supportsVariableRateShading = false;
 		bool supportsBindlessResources = false;
@@ -139,6 +142,9 @@ namespace RS::RHI
 		// A GPU timestamp and the CPU time (QueryPerformanceCounter ticks on Windows) sampled at the same moment.
 		// Used to place GPU timestamps on the CPU timeline. Returns false if the queue cannot tell.
 		virtual bool GetClockCalibration(QueueType queueType, uint64& gpuTicks, uint64& cpuTicks) = 0;
+		// Sizes of the buffers to build an acceleration structure from these inputs. Only the counts, formats and flags
+		// are read, not the buffers. Needs Capabilities::supportsRaytracing; returns zeros without it.
+		virtual AccelerationStructureSizes GetAccelerationStructureSizes(const AccelerationStructureInputs& inputs) = 0;
 		// Video memory usage and budget. Can be called every frame, but it is not free (a few microseconds).
 		virtual MemoryInfo GetMemoryInfo() = 0;
 

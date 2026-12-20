@@ -29,6 +29,18 @@ namespace RS::RHI::Validation
 		if (desc.format != Format::UNKNOWN && HasAnyFlag(desc.usage, BufferUsage::Raw))
 			Fail("A buffer cannot be both typed (format set) and Raw.");
 
+		if (HasAnyFlag(desc.usage, BufferUsage::AccelerationStructure))
+		{
+			if (desc.usage != BufferUsage::AccelerationStructure)
+				Fail(std::format("acceleration structure buffers have no other usage, got {}.", ToString(desc.usage)));
+			if (desc.memoryType != MemoryType::GPU)
+				Fail("acceleration structure buffers must be in GPU memory.");
+			if (desc.format != Format::UNKNOWN)
+				Fail("acceleration structure buffers have no format.");
+			if (pInitialData)
+				Fail("acceleration structure buffers cannot have initial data. Build them with BuildAccelerationStructure.");
+		}
+
 		if (HasAnyFlag(desc.usage, BufferUsage::Raw) && desc.GetSizeInBytes() % 4 != 0)
 			Fail("Raw buffers must have a size that is a multiple of 4 bytes.");
 
@@ -364,6 +376,24 @@ namespace RS::RHI::Validation
 		bool valid = true;
 		auto Fail = [&](const std::string& reason) { RS_RHI_LOG_ERROR("Invalid {} view of buffer '{}': {}", ToString(desc.type), buffer.name, reason); valid = false; };
 
+		if (desc.type == BufferViewType::AccelerationStructure)
+		{
+			if (!HasAnyFlag(buffer.usage, BufferUsage::AccelerationStructure))
+				Fail("the buffer has no AccelerationStructure usage.");
+			if (desc.writable)
+				Fail("acceleration structure views are read only. Build the structure with BuildAccelerationStructure.");
+			if (desc.firstElement != 0 || (desc.elementCount != 0 && desc.elementCount != buffer.GetSizeInBytes()))
+				Fail("acceleration structure views always see the whole buffer.");
+			desc.firstElement = 0;
+			desc.elementCount = buffer.GetSizeInBytes();
+			return valid;
+		}
+		if (HasAnyFlag(buffer.usage, BufferUsage::AccelerationStructure))
+		{
+			Fail("an acceleration structure buffer can only have an AccelerationStructure view.");
+			return false;
+		}
+
 		const BufferUsage needed = desc.writable ? BufferUsage::UnorderedAccess : BufferUsage::ShaderResource;
 		if (!HasAnyFlag(buffer.usage, needed))
 			Fail(std::format("the buffer has no {} usage.", desc.writable ? "UnorderedAccess" : "ShaderResource"));
@@ -444,7 +474,9 @@ namespace RS::RHI::Validation
 	{
 		BufferViewDesc desc;
 		desc.writable = writable;
-		if (HasAnyFlag(buffer.usage, BufferUsage::Raw))
+		if (HasAnyFlag(buffer.usage, BufferUsage::AccelerationStructure))
+			desc.type = BufferViewType::AccelerationStructure;
+		else if (HasAnyFlag(buffer.usage, BufferUsage::Raw))
 			desc.type = BufferViewType::Raw;
 		else if (buffer.format != Format::UNKNOWN)
 			desc.type = BufferViewType::Typed;

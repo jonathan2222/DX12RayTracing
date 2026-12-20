@@ -70,11 +70,12 @@ namespace RS::RHI
 		RWBuffer,		// Read/write buffer view.
 		Texture,		// Read only texture view.
 		RWTexture,		// Read/write texture view.
+		AccelerationStructure,	// Ray tracing acceleration structure (RaytracingAccelerationStructure). Optional.
 		Scalar,			// Value in the generated constant buffer.
 		Constant,		// Compile time constant (static const).
 	};
 	const char* ToString(ShaderBindingKind kind);
-	inline bool IsResource(ShaderBindingKind kind) { return kind <= ShaderBindingKind::RWTexture; }
+	inline bool IsResource(ShaderBindingKind kind) { return kind <= ShaderBindingKind::AccelerationStructure; }
 	inline bool IsWritable(ShaderBindingKind kind) { return kind == ShaderBindingKind::RWBuffer || kind == ShaderBindingKind::RWTexture; }
 	inline bool IsTexture(ShaderBindingKind kind) { return kind == ShaderBindingKind::Texture || kind == ShaderBindingKind::RWTexture; }
 
@@ -252,6 +253,27 @@ namespace RS::RHI
 		TextureView* m_pView = nullptr;
 	};
 
+	// A top level acceleration structure (a buffer with BufferUsage::AccelerationStructure). Unlike other resources it is
+	// optional: when it is not set the shader gets an empty structure, so every ray misses.
+	class AccelerationStructureBinding
+	{
+	public:
+		explicit AccelerationStructureBinding(const char* pName) { if (Detail::ShaderBindingRecorder::IsRecording()) Detail::ShaderBindingRecorder::Record(this, pName, ShaderBindingKind::AccelerationStructure); }
+		AccelerationStructureBinding(const AccelerationStructureBinding&) = default;
+		AccelerationStructureBinding& operator=(const AccelerationStructureBinding&) = default;
+
+		AccelerationStructureBinding& operator=(BufferView* pView) { m_pView = pView; return *this; }
+		AccelerationStructureBinding& operator=(Buffer* pBuffer) { m_pView = pBuffer ? pBuffer->GetDefaultView() : nullptr; return *this; }
+		AccelerationStructureBinding& operator=(Buffer& buffer) { return *this = &buffer; }
+		AccelerationStructureBinding& operator=(const Ref<Buffer>& pBuffer) { return *this = pBuffer.get(); }
+		AccelerationStructureBinding& operator=(std::nullptr_t) { m_pView = nullptr; return *this; }
+
+		BufferView* GetView() const { return m_pView; }
+
+	private:
+		BufferView* m_pView = nullptr;
+	};
+
 	using BufferBinding = BufferBindingT<false>;
 	using RWBufferBinding = BufferBindingT<true>;
 	using TextureBinding = TextureBindingT<false>;
@@ -312,6 +334,8 @@ namespace RS::RHI
 #define RSE_TEXTURE_BINDING(name)			::RS::RHI::TextureBinding name{ #name }
 // A read/write texture: RWTexture2D<T> or RWTexture2DArray<T> in the shader.
 #define RSE_TEXTURE_RW_BINDING(name)		::RS::RHI::RWTextureBinding name{ #name }
+// A ray tracing acceleration structure: RaytracingAccelerationStructure in the shader, for RayQuery. Optional.
+#define RSE_ACCELERATION_STRUCTURE_BINDING(name)	::RS::RHI::AccelerationStructureBinding name{ #name }
 // A value in the generated constant buffer. Assign it like a normal variable: bindings.name = value;
 #define RSE_SCALAR_BINDING(type, name)		::RS::RHI::ScalarBinding<type> name{ #name }
 // A compile time constant. 'name' must be a constant visible from the struct (an enum value or constexpr variable).

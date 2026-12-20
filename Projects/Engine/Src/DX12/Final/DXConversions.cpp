@@ -324,6 +324,7 @@ namespace RS::DX12
 		if (HasAnyFlag(state, RS_::ResolveDest))				result |= D3D12_RESOURCE_STATE_RESOLVE_DEST;
 		if (HasAnyFlag(state, RS_::ResolveSource))				result |= D3D12_RESOURCE_STATE_RESOLVE_SOURCE;
 		if (HasAnyFlag(state, RS_::Predication))				result |= D3D12_RESOURCE_STATE_PREDICATION;
+		if (HasAnyFlag(state, RS_::AccelerationStructure))		result |= D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE;
 		return result;
 	}
 
@@ -349,6 +350,7 @@ namespace RS::DX12
 		if (state & D3D12_RESOURCE_STATE_COPY_SOURCE)					result |= RS_::CopySource;
 		if (state & D3D12_RESOURCE_STATE_RESOLVE_DEST)					result |= RS_::ResolveDest;
 		if (state & D3D12_RESOURCE_STATE_RESOLVE_SOURCE)				result |= RS_::ResolveSource;
+		if (state & D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE)	result |= RS_::AccelerationStructure;
 		return result;
 	}
 
@@ -401,5 +403,49 @@ namespace RS::DX12
 		case RHI::QueryType::CopyQueueTimestamp:	return D3D12_QUERY_HEAP_TYPE_COPY_QUEUE_TIMESTAMP;
 		default:									return D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
 		}
+	}
+
+	void ToDXAccelerationStructureInputs(const RHI::AccelerationStructureInputs& inputs, DXAccelerationStructureInputs& out)
+	{
+		out.inputs = {};
+		out.geometries.clear();
+		D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS& d = out.inputs;
+		d.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+		d.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_NONE;
+		if (HasAnyFlag(inputs.flags, RHI::AccelerationStructureFlags::PreferFastTrace))
+			d.Flags |= D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+		if (HasAnyFlag(inputs.flags, RHI::AccelerationStructureFlags::PreferFastBuild))
+			d.Flags |= D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD;
+
+		if (inputs.type == RHI::AccelerationStructureType::TopLevel)
+		{
+			d.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
+			d.NumDescs = inputs.instanceCount;
+			d.InstanceDescs = inputs.pInstances && inputs.instanceCount > 0 ? inputs.pInstances->GetGPUAddress() + inputs.instanceOffset : 0;
+			return;
+		}
+
+		d.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+		out.geometries.reserve(inputs.triangles.size());
+		for (const RHI::RaytracingTriangles& triangles : inputs.triangles)
+		{
+			D3D12_RAYTRACING_GEOMETRY_DESC geometry = {};
+			geometry.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
+			geometry.Flags = triangles.opaque ? D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE : D3D12_RAYTRACING_GEOMETRY_FLAG_NONE;
+			D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC& t = geometry.Triangles;
+			t.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
+			t.VertexCount = triangles.vertexCount;
+			t.VertexBuffer.StartAddress = triangles.pVertices ? triangles.pVertices->GetGPUAddress() + triangles.vertexOffset : 0;
+			t.VertexBuffer.StrideInBytes = triangles.vertexStride;
+			if (triangles.pIndices || triangles.indexCount > 0)
+			{
+				t.IndexFormat = triangles.indexFormat == RHI::IndexFormat::UInt16 ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT;
+				t.IndexCount = triangles.indexCount;
+				t.IndexBuffer = triangles.pIndices ? triangles.pIndices->GetGPUAddress() + triangles.indexOffset : 0;
+			}
+			out.geometries.push_back(geometry);
+		}
+		d.NumDescs = (UINT)out.geometries.size();
+		d.pGeometryDescs = out.geometries.data();
 	}
 }

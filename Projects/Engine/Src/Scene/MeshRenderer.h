@@ -6,6 +6,7 @@
 #include "Scene/Level.h"
 
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 namespace RS
@@ -23,6 +24,15 @@ namespace RS
 
 		Hidden layers and invisible meshes are skipped. A mesh not uploaded yet is drawn from the frame after it was
 		loaded. r.meshCulling 0 turns the frustum test off (everything is drawn, still through the same passes).
+
+		Ray traced shadows (GPUs with inline ray tracing, MeshRenderOptions::raytracedShadows and r.raytracedShadows):
+		- Each mesh and submesh gets a bottom level acceleration structure (BLAS), built once on async compute in
+		  "Mesh BLAS Builds" after the mesh is uploaded, and kept while the mesh is drawn.
+		- Every frame "Mesh Ray Tracing Instances" (async compute, MeshRaytracingInstances.rshader) turns the mesh
+		  instances into top level instances, and "Mesh TLAS" builds the top level structure (TLAS) from them. Every
+		  mesh is in it, culled or not, so meshes outside the view still cast shadows.
+		- Mesh.rshader traces one ray per lit pixel towards the light against the TLAS. A mesh whose BLAS is not built
+		  yet casts no shadow for a frame or two.
 
 			std::shared_ptr<const MeshDrawList> pMeshes = meshRenderer.Extract(graph, level, viewProjection);
 			graph.AddPass("Meshes", RGQueue::Graphics,
@@ -43,6 +53,8 @@ namespace RS
 		bool		depthTest = true;							// The depth target must be bound.
 		glm::vec3	lightDirection = glm::normalize(glm::vec3(0.5f, -1.f, -0.2f));	// World space, towards the scene.
 		float		ambient = 0.15f;
+		bool		raytracedShadows = true;	// When the GPU has inline ray tracing and r.raytracedShadows is on.
+		float		shadowBias = 0.005f;		// How far shadow rays start off the surface, in world units.
 	};
 
 	// The meshes of one view, ready to draw: made by MeshRenderer::Extract, drawn by MeshRenderer::Draw.
@@ -73,6 +85,9 @@ namespace RS
 		RGBuffer instances;		// MeshInstance (Mesh.rshader) per instance.
 		RGBuffer visible;		// Indices of the visible instances, per batch from Batch::firstInstance.
 		RGBuffer args;			// Indirect draw arguments, 16 bytes per batch.
+		RGBuffer scene;			// Top level acceleration structure for ray traced shadows. Invalid without them.
+		float shadowBias = 0.005f;
+		uint32 raytracingInstanceCount = 0;	// Instances in 'scene'.
 
 		bool IsEmpty() const { return batches.empty() || !pPipeline || !pPositions; }
 	};
@@ -100,15 +115,46 @@ namespace RS
 
 		uint32 GetLastMeshCount() const { return m_LastMeshCount; }		// Meshes in the last Extract.
 		uint32 GetLastBatchCount() const { return m_LastBatchCount; }	// Indirect draws in the last Extract.
+		// Ray traced shadows: whether the GPU and the pipelines support them, the instances in the last TLAS, and the
+		// bottom level structures in the cache (built or queued).
+		bool SupportsRaytracedShadows() const { return m_pRaytracingPipeline != nullptr; }
+		uint32 GetLastRaytracingInstanceCount() const { return m_LastRaytracingInstanceCount; }
+		uint32 GetBottomLevelStructureCount() const { return (uint32)m_BottomLevel.size(); }
 
 	private:
 		void AddPasses(RenderGraph& graph, MeshDrawList& list, std::shared_ptr<const MeshUploadData> pData);
+		// The BLAS of each batch (null if not built yet), queuing builds for meshes that need one.
+		void PrepareBottomLevel(MeshDrawList& list, MeshUploadData& data);
+
+		struct BottomLevelKey
+		{
+			const MeshGpuInfo* pMesh;
+			uint32 submesh;
+			bool operator==(const BottomLevelKey&) const = default;
+		};
+		struct BottomLevelKeyHash
+		{
+			size_t operator()(const BottomLevelKey& key) const { return std::hash<const void*>()(key.pMesh) * 31 + key.submesh; }
+		};
+		struct BottomLevel
+		{
+			std::shared_ptr<const MeshGpuInfo> pMesh;	// Keeps the key's pointer from being reused while cached.
+			RHI::Ref<RHI::Buffer> pStructure;
+			uint64 lastUsed = 0;						// Extract count.
+		};
 
 	private:
 		RHI::Ref<RHI::GraphicsPipeline> m_pPipeline;		// No depth test.
 		RHI::Ref<RHI::GraphicsPipeline> m_pDepthPipeline;	// Null without a depth format.
 		RHI::Ref<RHI::ComputePipeline> m_pCullPipeline;
+		// Ray traced shadows. Null when the GPU has no inline ray tracing.
+		RHI::Ref<RHI::GraphicsPipeline> m_pRaytracedPipeline;
+		RHI::Ref<RHI::GraphicsPipeline> m_pRaytracedDepthPipeline;
+		RHI::Ref<RHI::ComputePipeline> m_pRaytracingPipeline;	// MeshRaytracingInstances.rshader.
+		std::unordered_map<BottomLevelKey, BottomLevel, BottomLevelKeyHash> m_BottomLevel;
+		uint64 m_ExtractCount = 0;
 		uint32 m_LastMeshCount = 0;
 		uint32 m_LastBatchCount = 0;
+		uint32 m_LastRaytracingInstanceCount = 0;
 	};
 }

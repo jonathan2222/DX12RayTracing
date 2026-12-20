@@ -69,6 +69,7 @@ void EngineLoop::Init()
     deviceDesc.enableGPUValidation = deviceDesc.enableDebugLayer && LaunchArguments::Contains(LaunchParams::gpuValidation);
     deviceDesc.breakOnError = deviceDesc.enableDebugLayer && IsDebuggerPresent();
     deviceDesc.stablePowerState = LaunchArguments::Contains(LaunchParams::stablePowerState);
+    deviceDesc.disableRaytracing = LaunchArguments::Contains(LaunchParams::noRaytracing);
     if (!RHI::Device::Create(deviceDesc))
     {
         RS_LOG_CRITICAL("Failed to create the graphics device. See the log above for the reason.");

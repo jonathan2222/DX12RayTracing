@@ -1,0 +1,32 @@
+// Unit test shader for acceleration structures (UnitTests/Src/Tests/RaytracingTests.cpp).
+// Traces a width x width grid of rays along +Z from z = -5, x and y in [-2, 2]. Writes per ray:
+// hits[i] = 0 on a miss, else 1 + the instance ID, and distances[i] = the hit distance (asuint).
+
+bindings RayQueryTestBindings
+{
+    RaytracingAccelerationStructure scene;
+    RWStructuredBuffer<uint> hits;
+    RWStructuredBuffer<uint> distances;
+}
+
+[numthreads(64, 1, 1)]
+void ComputeMain(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= width * width)
+        return;
+
+    const float2 cell = float2(id.x % width, id.x / width);
+    RayDesc ray;
+    ray.Origin = float3(cell / (width - 1) * 4.0 - 2.0, -5.0);
+    ray.Direction = float3(0, 0, 1);
+    ray.TMin = 0.0;
+    ray.TMax = 100.0;
+
+    RayQuery<RAY_FLAG_FORCE_OPAQUE> query;
+    query.TraceRayInline(scene, RAY_FLAG_NONE, 0xFF, ray);
+    query.Proceed();
+
+    const bool hit = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+    hits[id.x] = hit ? 1 + query.CommittedInstanceID() : 0;
+    distances[id.x] = asuint(hit ? query.CommittedRayT() : -1.0);
+}
