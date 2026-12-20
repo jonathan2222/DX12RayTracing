@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Graphics/RHI/RHIResources.h"
+#include "Graphics/RHI/RHIShaderBindings.h"
 
 namespace RS::RHI
 {
@@ -14,6 +15,10 @@ namespace RS::RHI
 		// Overrides of the default entry points (VertexMain, PixelMain, ComputeMain, GeometryMain, HullMain, DomainMain).
 		std::vector<std::pair<ShaderTypeFlag, std::string>> customEntryPoints;
 		std::vector<std::string> defines;	// Example: { "USE_BINDLESS", "COUNT 2" }
+
+		// The C++ bindings struct of an .rshader file: &ShaderBindingLayout::Get<MyBindings>(). See RHIShaderBindings.h.
+		// .rshader files are compiled for the bindless binding layout (Device::GetBindlessBindingLayout).
+		const ShaderBindingLayout* bindings = nullptr;
 	};
 
 	// A set of compiled shader stages from one source file. Shaders are hot reloaded when the source changes.
@@ -26,6 +31,8 @@ namespace RS::RHI
 		// The stages that were successfully compiled.
 		virtual ShaderTypeFlags GetCompiledStages() const = 0;
 		bool HasStage(ShaderTypeFlag stage) const { return (GetCompiledStages() & stage) != 0; }
+		// True for .rshader files. They need the bindless binding layout and take their resources from SetBindings.
+		bool UsesBindlessLayout() const;
 
 		// Full path on disk of the shader source.
 		static std::string GetDiskPath(const std::string& path, bool isInternalPath);
@@ -110,6 +117,7 @@ namespace RS::RHI
 		std::vector<BindingParameter> parameters;
 		std::vector<StaticSampler> staticSamplers;
 		bool allowInputLayout = true; // Must be true when the pipeline uses vertex buffers with an input layout.
+		bool bindless = false;			// Shaders may read views through ResourceDescriptorHeap. Set by the device for its bindless layout.
 	};
 
 	class BindingLayout : public CountedObject
@@ -138,6 +146,7 @@ namespace RS::RHI
 		Ref<Shader> hullShader;
 		Ref<Shader> domainShader;
 
+		// Null = the device's bindless layout, when the shaders are .rshader files.
 		Ref<BindingLayout> bindingLayout;
 
 		BlendState blendState;
@@ -168,7 +177,7 @@ namespace RS::RHI
 	{
 		std::string name = "Unnamed Compute Pipeline";
 		Ref<Shader> shader;					// Must contain a compute stage.
-		Ref<BindingLayout> bindingLayout;
+		Ref<BindingLayout> bindingLayout;	// Null = the device's bindless layout, when the shader is an .rshader file.
 	};
 
 	class ComputePipeline : public CountedObject

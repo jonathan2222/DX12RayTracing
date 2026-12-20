@@ -5,6 +5,7 @@
 #include "DX12/Final/DXDescriptorHeap.h" // DXDescriptorAllocator
 
 #include <mutex>
+#include <functional>
 #include <vector>
 
 namespace RS::DX12
@@ -51,6 +52,9 @@ namespace RS::DX12
 		static void FreeResource(Microsoft::WRL::ComPtr<ID3D12Resource> pResource);
 		// Same as above for any D3D12 object (pipelines, query heaps...).
 		static void FreeObject(Microsoft::WRL::ComPtr<ID3D12Pageable> pObject);
+		// Calls 'callback' once the GPU has finished the same work FreeResource waits for. Used to free descriptors.
+		// If the core is not initialized the callback is called right away.
+		static void DeferCall(std::function<void()> callback);
 		// Releases the resources the GPU is done with. Called once per frame and after waiting for the GPU.
 		static void ProcessDeferredReleases();
 
@@ -61,6 +65,7 @@ namespace RS::DX12
 		struct PendingRelease
 		{
 			Microsoft::WRL::ComPtr<ID3D12Pageable> pObject;
+			std::function<void()> callback;
 			uint64 graphicsFence;
 			uint64 computeFence;
 			uint64 copyFence;
@@ -72,6 +77,9 @@ namespace RS::DX12
 		inline static DXDisplay* m_spDisplay = nullptr;
 		inline static std::mutex m_sPendingReleasesMutex;
 		inline static std::vector<PendingRelease> m_sPendingReleases;
+
+		static PendingRelease MakePendingRelease();
+		static void ReleaseAllPending(); // Lock m_sPendingReleasesMutex first.
 
 		inline static DXDescriptorAllocator m_sDescriptorAllocator[D3D12_DESCRIPTOR_HEAP_TYPE_NUM_TYPES] =
 		{

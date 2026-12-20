@@ -7,6 +7,7 @@
 #include "DX12/Final/DXConversions.h"
 #include "DX12/DXFormat.h"
 #include "Graphics/RHI/RHIValidation.h"
+#include "DX12/Final/DXBindlessDescriptorHeap.h"
 
 namespace RS::DX12
 {
@@ -493,6 +494,239 @@ namespace RS::DX12
 	}
 
 	// =================================================== Casts ===================================================
+	// ====================================================== Views ======================================================
+	std::unique_ptr<RHI::BufferView> DXRHIBuffer::CreateDefaultView(bool writable)
+	{
+		RHI::BufferViewDesc desc = RHI::Validation::GetDefaultBufferViewDesc(m_Desc, writable);
+		if (!RHI::Validation::ResolveBufferViewDesc(m_Desc, desc))
+			return nullptr;
+		auto pView = std::make_unique<DXRHIBufferView>(*this, desc, nullptr);
+		return pView->Init() ? std::move(pView) : nullptr;
+	}
+
+	std::unique_ptr<RHI::TextureView> DXRHITexture::CreateDefaultView(bool writable)
+	{
+		RHI::TextureViewDesc desc = RHI::Validation::GetDefaultTextureViewDesc(m_Desc, writable);
+		if (!RHI::Validation::ResolveTextureViewDesc(m_Desc, desc))
+			return nullptr;
+		auto pView = std::make_unique<DXRHITextureView>(*this, desc, nullptr);
+		return pView->Init() ? std::move(pView) : nullptr;
+	}
+
+	DXRHIBufferView::~DXRHIBufferView()
+	{
+		DXBindlessDescriptorHeap::FreePersistent(m_BindlessIndex);
+	}
+
+	bool DXRHIBufferView::Init()
+	{
+		ID3D12Resource* pResource = ToDX(*m_pBuffer).GetDXResource().GetResource();
+		RS_ASSERT(pResource, "[DX12] Buffer '{}' has no resource.", m_pBuffer->GetName());
+
+		const uint32 index = DXBindlessDescriptorHeap::AllocatePersistent();
+		if (index == DXBindlessDescriptorHeap::InvalidIndex)
+			return false;
+		m_BindlessIndex = index;
+		const D3D12_CPU_DESCRIPTOR_HANDLE handle = DXBindlessDescriptorHeap::GetHandle(index);
+
+		DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+		uint32 stride = 0;
+		bool raw = false;
+		switch (m_Desc.type)
+		{
+		case RHI::BufferViewType::Structured:	stride = m_Desc.stride; break;
+		case RHI::BufferViewType::Raw:			format = DXGI_FORMAT_R32_TYPELESS; raw = true; break;
+		case RHI::BufferViewType::Typed:		format = ToDXFormat(m_Desc.format); break;
+		}
+
+		if (m_Desc.writable)
+		{
+			D3D12_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
+			uavDesc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+			uavDesc.Format = format;
+			uavDesc.Buffer.FirstElement = m_Desc.firstElement;
+			uavDesc.Buffer.NumElements = (UINT)m_Desc.elementCount;
+			uavDesc.Buffer.StructureByteStride = stride;
+			uavDesc.Buffer.Flags = raw ? D3D12_BUFFER_UAV_FLAG_RAW : D3D12_BUFFER_UAV_FLAG_NONE;
+			DXCore::GetDevice()->CreateUnorderedAccessView(pResource, nullptr, &uavDesc, handle);
+		}
+		else
+		{
+			D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
+			srvDesc.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+			srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+			srvDesc.Format = format;
+			srvDesc.Buffer.FirstElement = m_Desc.firstElement;
+			srvDesc.Buffer.NumElements = (UINT)m_Desc.elementCount;
+			srvDesc.Buffer.StructureByteStride = stride;
+			srvDesc.Buffer.Flags = raw ? D3D12_BUFFER_SRV_FLAG_RAW : D3D12_BUFFER_SRV_FLAG_NONE;
+			DXCore::GetDevice()->CreateShaderResourceView(pResource, &srvDesc, handle);
+		}
+		return true;
+	}
+
+	DXRHITextureView::~DXRHITextureView()
+	{
+		DXBindlessDescriptorHeap::FreePersistent(m_BindlessIndex);
+	}
+
+	bool DXRHITextureView::Init()
+	{
+		DXRHITextureResource& resource = ToDX(*m_pTexture).GetDXResource();
+		ID3D12Resource* pResource = resource.GetResource();
+		RS_ASSERT(pResource, "[DX12] Texture '{}' has no resource.", m_pTexture->GetName());
+
+		const RHI::TextureDesc& texDesc = m_pTexture->GetDesc();
+		const bool isMS = texDesc.sampleCount > 1;
+		const bool isCube = texDesc.dimension == RHI::TextureDimension::TextureCube;
+		const bool isArray = texDesc.dimension == RHI::TextureDimension::Texture2DArray || isCube;
+		const bool isDepth = HasAnyFlag(texDesc.usage, RHI::TextureUsage::DepthStencil);
+
+		DXGI_FORMAT format = ToDXFormat(m_Desc.format);
+		if (format == DXGI_FORMAT_UNKNOWN)
+		{
+			RS_LOG_ERROR("[DX12] View of texture '{}': format {} has no DXGI equivalent.", m_pTexture->GetName(), RS::ToString(m_Desc.format));
+			return false;
+		}
+		if (isDepth)
+			format = DXPixelBuffer::GetDepthFormat(format);
+		else if (m_Desc.writable)
+			format = DXPixelBuffer::GetUAVFormat(format);
+
+		const uint32 index = DXBindlessDescriptorHeap::AllocatePersistent();
+		if (index == DXBindlessDescriptorHeap::InvalidIndex)
+			return false;
+		m_BindlessIndex = index;
+		const D3D12_CPU_DESCRIPTOR_HANDLE handle = DXBindlessDescriptorHeap::GetHandle(index);
+
+		if (m_Desc.writable)
+		{
+			D3D12_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
+			uavDesc.Format = format;
+			if (isArray)
+			{
+				uavDesc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
+				uavDesc.Texture2DArray.MipSlice = m_Desc.firstMip;
+				uavDesc.Texture2DArray.FirstArraySlice = m_Desc.firstSlice;
+				uavDesc.Texture2DArray.ArraySize = m_Desc.sliceCount;
+			}
+			else
+			{
+				uavDesc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+				uavDesc.Texture2D.MipSlice = m_Desc.firstMip;
+			}
+			DXCore::GetDevice()->CreateUnorderedAccessView(pResource, nullptr, &uavDesc, handle);
+			return true;
+		}
+
+		D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
+		srvDesc.Format = format;
+		srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+		const bool wholeCube = isCube && m_Desc.firstSlice == 0 && m_Desc.sliceCount == 6;
+		if (wholeCube)
+		{
+			srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
+			srvDesc.TextureCube.MostDetailedMip = m_Desc.firstMip;
+			srvDesc.TextureCube.MipLevels = m_Desc.mipCount;
+		}
+		else if (isArray && isMS)
+		{
+			srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMSARRAY;
+			srvDesc.Texture2DMSArray.FirstArraySlice = m_Desc.firstSlice;
+			srvDesc.Texture2DMSArray.ArraySize = m_Desc.sliceCount;
+		}
+		else if (isArray)
+		{
+			srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+			srvDesc.Texture2DArray.MostDetailedMip = m_Desc.firstMip;
+			srvDesc.Texture2DArray.MipLevels = m_Desc.mipCount;
+			srvDesc.Texture2DArray.FirstArraySlice = m_Desc.firstSlice;
+			srvDesc.Texture2DArray.ArraySize = m_Desc.sliceCount;
+		}
+		else if (isMS)
+		{
+			srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMS;
+		}
+		else
+		{
+			srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+			srvDesc.Texture2D.MostDetailedMip = m_Desc.firstMip;
+			srvDesc.Texture2D.MipLevels = m_Desc.mipCount;
+		}
+		DXCore::GetDevice()->CreateShaderResourceView(pResource, &srvDesc, handle);
+		return true;
+	}
+
+	bool DXRHINullViews::Create()
+	{
+		ID3D12Device* pDevice = DXCore::GetDevice();
+		for (uint32 kind = 0; kind < 4; ++kind)
+		{
+			const uint32 index = DXBindlessDescriptorHeap::AllocatePersistent();
+			if (index == DXBindlessDescriptorHeap::InvalidIndex)
+				return false;
+			s_Indices[kind] = index;
+			const D3D12_CPU_DESCRIPTOR_HANDLE handle = DXBindlessDescriptorHeap::GetHandle(index);
+
+			switch ((RHI::ShaderBindingKind)kind)
+			{
+			case RHI::ShaderBindingKind::Buffer:
+			{
+				D3D12_SHADER_RESOURCE_VIEW_DESC desc = {};
+				desc.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+				desc.Format = DXGI_FORMAT_R32_TYPELESS;
+				desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+				desc.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
+				pDevice->CreateShaderResourceView(nullptr, &desc, handle);
+				break;
+			}
+			case RHI::ShaderBindingKind::RWBuffer:
+			{
+				D3D12_UNORDERED_ACCESS_VIEW_DESC desc = {};
+				desc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+				desc.Format = DXGI_FORMAT_R32_TYPELESS;
+				desc.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+				pDevice->CreateUnorderedAccessView(nullptr, nullptr, &desc, handle);
+				break;
+			}
+			case RHI::ShaderBindingKind::Texture:
+			{
+				D3D12_SHADER_RESOURCE_VIEW_DESC desc = {};
+				desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+				desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+				desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+				desc.Texture2D.MipLevels = 1;
+				pDevice->CreateShaderResourceView(nullptr, &desc, handle);
+				break;
+			}
+			default:
+			{
+				D3D12_UNORDERED_ACCESS_VIEW_DESC desc = {};
+				desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+				desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+				pDevice->CreateUnorderedAccessView(nullptr, nullptr, &desc, handle);
+				break;
+			}
+			}
+		}
+		return true;
+	}
+
+	void DXRHINullViews::Destroy()
+	{
+		for (uint32& index : s_Indices)
+		{
+			DXBindlessDescriptorHeap::FreePersistent(index);
+			index = RHI::InvalidBindlessIndex;
+		}
+	}
+
+	uint32 DXRHINullViews::GetIndex(RHI::ShaderBindingKind kind)
+	{
+		RS_ASSERT(RHI::IsResource(kind), "[DX12] Only resources have null views.");
+		return s_Indices[(uint32)kind];
+	}
+
 	DXRHIBuffer& ToDX(RHI::Buffer& buffer)
 	{
 		DXRHIBuffer* pBuffer = dynamic_cast<DXRHIBuffer*>(&buffer);

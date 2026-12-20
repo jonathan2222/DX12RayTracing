@@ -5,6 +5,7 @@
 #include "DX12/Final/DXCore.h"
 #include "DX12/Final/DXCommandListManager.h"
 #include "DX12/Final/DXRootSignature.h"
+#include "DX12/Final/DXBindlessDescriptorHeap.h"
 
 std::mutex RS::DX12::DXDynamicDescriptorHeap::sm_Mutex;
 std::vector<Microsoft::WRL::ComPtr<ID3D12DescriptorHeap>> RS::DX12::DXDynamicDescriptorHeap::sm_DescriptorHeapPool[2];
@@ -13,7 +14,9 @@ std::queue<ID3D12DescriptorHeap*> RS::DX12::DXDynamicDescriptorHeap::sm_Availabl
 
 RS::DX12::DXDynamicDescriptorHeap::DXDynamicDescriptorHeap(DXCommandContext* pOwningContext, D3D12_DESCRIPTOR_HEAP_TYPE HeapType)
     : m_pOwningContext(pOwningContext), m_DescriptorType(HeapType)
+    , m_UsesBindlessHeap(HeapType == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
 {
+    static_assert(DXBindlessDescriptorHeap::DynamicPageSize == kNumDescriptorsPerHeap, "A bindless page must hold one dynamic heap.");
     m_CurrentHeapPtr = nullptr;
     m_CurrentOffset = 0;
     m_DescriptorSize = DXCore::GetDevice()->GetDescriptorHandleIncrementSize(HeapType);
@@ -99,13 +102,27 @@ void RS::DX12::DXDynamicDescriptorHeap::RetireCurrentHeap(void)
     }
 
     RS_ASSERT(m_CurrentHeapPtr != nullptr);
-    m_RetiredHeaps.push_back(m_CurrentHeapPtr);
+    if (m_UsesBindlessHeap)
+    {
+        m_RetiredPages.push_back(m_CurrentPage);
+        m_CurrentPage = 0xFFFFFFFF;
+    }
+    else
+    {
+        m_RetiredHeaps.push_back(m_CurrentHeapPtr);
+    }
     m_CurrentHeapPtr = nullptr;
     m_CurrentOffset = 0;
 }
 
 void RS::DX12::DXDynamicDescriptorHeap::RetireUsedHeaps(uint64_t fenceValue)
 {
+    if (m_UsesBindlessHeap)
+    {
+        DXBindlessDescriptorHeap::RetirePages(fenceValue, m_RetiredPages);
+        m_RetiredPages.clear();
+        return;
+    }
     DiscardDescriptorHeaps(m_DescriptorType, fenceValue, m_RetiredHeaps);
     m_RetiredHeaps.clear();
 }
@@ -115,6 +132,13 @@ ID3D12DescriptorHeap* RS::DX12::DXDynamicDescriptorHeap::GetHeapPointer()
     if (m_CurrentHeapPtr == nullptr)
     {
         RS_ASSERT(m_CurrentOffset == 0);
+        if (m_UsesBindlessHeap)
+        {
+            m_CurrentPage = DXBindlessDescriptorHeap::RequestPage();
+            m_CurrentHeapPtr = DXBindlessDescriptorHeap::GetHeap();
+            m_FirstDescriptor = DXBindlessDescriptorHeap::GetPageStart(m_CurrentPage);
+            return m_CurrentHeapPtr;
+        }
         m_CurrentHeapPtr = RequestDescriptorHeap(m_DescriptorType);
         m_FirstDescriptor = DXDescriptorHandle(
             m_CurrentHeapPtr->GetCPUDescriptorHandleForHeapStart(),

@@ -46,6 +46,7 @@ namespace RS::DX12
 		RHI::SwapChain* GetSwapChain() override { return m_pSwapChain.get(); }
 		void* GetNativeDevice() const override;
 		RHI::Experimental::ExperimentalDevice* GetExperimental() override { return this; }
+		uint32 GetNullBindlessIndex(RHI::ShaderBindingKind kind) const override;
 
 		// Experimental
 		bool IsSupported(RHI::Experimental::Feature feature) const override;
@@ -63,6 +64,8 @@ namespace RS::DX12
 		RHI::Ref<RHI::GraphicsPipeline> CreateGraphicsPipelineImpl(const RHI::GraphicsPipelineDesc& desc) override;
 		RHI::Ref<RHI::ComputePipeline> CreateComputePipelineImpl(const RHI::ComputePipelineDesc& desc) override;
 		RHI::Ref<RHI::QueryHeap> CreateQueryHeapImpl(const RHI::QueryHeapDesc& desc) override;
+		RHI::Ref<RHI::BufferView> CreateBufferViewImpl(const RHI::Ref<RHI::Buffer>& pBuffer, const RHI::BufferViewDesc& desc) override;
+		RHI::Ref<RHI::TextureView> CreateTextureViewImpl(const RHI::Ref<RHI::Texture>& pTexture, const RHI::TextureViewDesc& desc) override;
 		std::unique_ptr<RHI::CommandContext> BeginCommandContextImpl(const std::string& name, RHI::QueueType queueType) override;
 
 	private:

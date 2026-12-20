@@ -42,6 +42,9 @@ namespace RS::DX12
 
         void CleanupUsedHeaps(uint64_t fenceValue);
 
+        // CBV/SRV/UAV tables are built in pages of the global bindless heap (DXBindlessDescriptorHeap).
+        bool UsesBindlessHeap() const { return m_UsesBindlessHeap; }
+
         // Copy multiple handles into the cache area reserved for the specified root parameter.
         void SetGraphicsDescriptorHandles(UINT RootIndex, UINT Offset, UINT NumHandles, const D3D12_CPU_DESCRIPTOR_HANDLE Handles[])
         {
@@ -101,6 +104,9 @@ namespace RS::DX12
         uint32_t m_CurrentOffset;
         DXDescriptorHandle m_FirstDescriptor;
         std::vector<ID3D12DescriptorHeap*> m_RetiredHeaps;
+        const bool m_UsesBindlessHeap;
+        uint32_t m_CurrentPage = 0xFFFFFFFF;  // Page of the bindless heap, when m_UsesBindlessHeap.
+        std::vector<uint32_t> m_RetiredPages;
 
         // Describes a descriptor table entry:  a region of the handle cache and which handles have been set
         struct DescriptorTableCache

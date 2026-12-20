@@ -1,0 +1,26 @@
+// Unit test shader for ShaderBindings (UnitTests/Src/Tests/ShaderBindingsTests.cpp).
+// output[i] = items[i].value * items[i].scale * multiplier + GFX_TEST_ADD + colors[i % 2].r * 255
+
+struct Item
+{
+    uint value;
+    float scale;
+};
+
+bindings TestComputeBindings
+{
+    StructuredBuffer<Item> items;
+    RWStructuredBuffer<uint> output;
+    Texture2D<float4> colors;
+}
+
+[numthreads(64, 1, 1)]
+void ComputeMain(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= count)
+        return;
+
+    Item item = items[id.x];
+    float4 color = colors.SampleLevel(PointClampSampler, float2((id.x % 2) * 0.5 + 0.25, 0.5), 0);
+    output[id.x] = (uint)(item.value * item.scale * multiplier) + GFX_TEST_ADD + (uint)(color.r * 255.0 + 0.5);
+}

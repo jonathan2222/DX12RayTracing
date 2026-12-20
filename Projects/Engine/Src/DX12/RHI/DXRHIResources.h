@@ -2,6 +2,7 @@
 
 #include "Graphics/RHI/RHIResources.h"
 #include "Graphics/RHI/RHIExperimental.h"
+#include "Graphics/RHI/RHIShaderBindings.h"
 
 #include "DX12/Final/DXGPUBuffers.h"
 #include "DX12/Final/DXPixelBuffer.h"
@@ -47,6 +48,9 @@ namespace RS::DX12
 		void* GetNativeResource() const override { return (void*)m_Resource.GetResource(); }
 
 		DXRHIBufferResource& GetDXResource() { return m_Resource; }
+
+	protected:
+		std::unique_ptr<RHI::BufferView> CreateDefaultView(bool writable) override;
 
 	private:
 		DXRHIBufferResource m_Resource;
@@ -105,9 +109,43 @@ namespace RS::DX12
 
 		DXRHITextureResource& GetDXResource() { return m_Resource; }
 
+	protected:
+		std::unique_ptr<RHI::TextureView> CreateDefaultView(bool writable) override;
+
 	private:
 		DXRHITextureResource m_Resource;
 		uint64 m_MemorySize = 0;
+	};
+
+	// ----------------------------------------------------- Views -----------------------------------------------------
+	// Views own a slot in the bindless descriptor heap (DXBindlessDescriptorHeap). The slot is freed when the GPU is done.
+	class DXRHIBufferView : public RHI::BufferView
+	{
+	public:
+		// 'desc' must be resolved (Validation::ResolveBufferViewDesc).
+		DXRHIBufferView(RHI::Buffer& buffer, const RHI::BufferViewDesc& desc, RHI::Ref<RHI::Buffer> pOwner) : RHI::BufferView(buffer, desc, std::move(pOwner)) {}
+		~DXRHIBufferView() override;
+		bool Init();
+	};
+
+	class DXRHITextureView : public RHI::TextureView
+	{
+	public:
+		// 'desc' must be resolved (Validation::ResolveTextureViewDesc).
+		DXRHITextureView(RHI::Texture& texture, const RHI::TextureViewDesc& desc, RHI::Ref<RHI::Texture> pOwner) : RHI::TextureView(texture, desc, std::move(pOwner)) {}
+		~DXRHITextureView() override;
+		bool Init();
+	};
+
+	// Null descriptors in the bindless heap. A shader reading one gets zeros. Created with the device.
+	class DXRHINullViews
+	{
+	public:
+		static bool Create();
+		static void Destroy();
+		static uint32 GetIndex(RHI::ShaderBindingKind kind);
+	private:
+		inline static uint32 s_Indices[4] = { RHI::InvalidBindlessIndex, RHI::InvalidBindlessIndex, RHI::InvalidBindlessIndex, RHI::InvalidBindlessIndex };
 	};
 
 	// ---------------------------------------------------- Others ----------------------------------------------------

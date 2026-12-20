@@ -48,7 +48,9 @@ namespace RS::DX12
 		for (const RHI::StaticSampler& sampler : m_Desc.staticSamplers)
 			m_RootSignature.InitStaticSampler(ToDXStaticSamplerDesc(sampler.sampler, sampler.shaderRegister, sampler.registerSpace, ToDXShaderVisibility(sampler.visibility)));
 
-		const D3D12_ROOT_SIGNATURE_FLAGS flags = m_Desc.allowInputLayout ? D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT : D3D12_ROOT_SIGNATURE_FLAG_NONE;
+		D3D12_ROOT_SIGNATURE_FLAGS flags = m_Desc.allowInputLayout ? D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT : D3D12_ROOT_SIGNATURE_FLAG_NONE;
+		if (m_Desc.bindless)
+			flags |= D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED;
 		m_RootSignature.Finalize(Utils::ToWString(m_Desc.name), flags);
 		if (m_RootSignature.GetSignature() == nullptr)
 		{

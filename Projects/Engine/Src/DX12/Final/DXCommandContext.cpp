@@ -18,6 +18,7 @@
 //#include "DXDepthBuffer.h"
 //#include "GraphicsCore.h"
 #include "DX12/Final/DXDescriptorHeap.h"
+#include "DX12/Final/DXBindlessDescriptorHeap.h"
 #include "DX12/Final/DXDynamicDescriptorHeap.h"
 //#include "EngineProfiling.h"
 #include "DX12/Final/DXUploadBuffer.h"
@@ -219,6 +220,16 @@ DXCommandContext::~DXCommandContext(void)
 void DXCommandContext::Initialize(void)
 {
     DXCore::GetCommandListManager()->CreateNewCommandList(m_Type, &m_CommandList, &m_CurrentAllocator);
+    BindBindlessHeap();
+}
+
+void DXCommandContext::BindBindlessHeap(void)
+{
+    // Graphics and compute lists always have the bindless heap bound, so shaders can use ResourceDescriptorHeap.
+    if (m_Type == D3D12_COMMAND_LIST_TYPE_COPY || !DXBindlessDescriptorHeap::IsCreated())
+        return;
+    m_CurrentDescriptorHeaps[D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV] = DXBindlessDescriptorHeap::GetHeap();
+    BindDescriptorHeaps();
 }
 
 void DXCommandContext::Reset(void)
@@ -235,6 +246,7 @@ void DXCommandContext::Reset(void)
     m_NumBarriersToFlush = 0;
 
     BindDescriptorHeaps();
+    BindBindlessHeap();
 }
 
 void RS::DX12::DXCommandContext::HotShaderReloading(DXPSO& pso)

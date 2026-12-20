@@ -8,6 +8,7 @@
 #include "DXLinearAllocator.h"
 #include "DX12/Final/DXDisplay.h"
 #include "DX12/Final/DXRenderCore.h"
+#include "DX12/Final/DXBindlessDescriptorHeap.h"
 
 namespace
 {
@@ -47,6 +48,9 @@ bool RS::DX12::DXCore::Init(const InitDesc& desc)
 
     m_sCommandListManager.Create(GetDevice());
 
+    if (!DXBindlessDescriptorHeap::Create())
+        return false;
+
     DXRenderCore::Init();
 
     if (desc.hWnd)
@@ -83,16 +87,46 @@ void RS::DX12::DXCore::FreeObject(Microsoft::WRL::ComPtr<ID3D12Pageable> pObject
         return;
     }
 
-    PendingRelease release;
+    PendingRelease release = MakePendingRelease();
     release.pObject = pObject;
+    std::lock_guard<std::mutex> lock(m_sPendingReleasesMutex);
+    m_sPendingReleases.push_back(std::move(release));
+}
+
+void RS::DX12::DXCore::DeferCall(std::function<void()> callback)
+{
+    if (!callback)
+        return;
+
+    if (!IsInitialized())
+    {
+        callback();
+        return;
+    }
+
+    PendingRelease release = MakePendingRelease();
+    release.callback = std::move(callback);
+    std::lock_guard<std::mutex> lock(m_sPendingReleasesMutex);
+    m_sPendingReleases.push_back(std::move(release));
+}
+
+RS::DX12::DXCore::PendingRelease RS::DX12::DXCore::MakePendingRelease()
+{
+    PendingRelease release;
     // The graphics queue gets new work every frame, so wait for the next signal to also cover work being recorded now.
     // The other queues only need to finish what is already submitted.
     release.graphicsFence = m_sCommandListManager.GetGraphicsQueue().GetNextFenceValue();
     release.computeFence = m_sCommandListManager.GetComputeQueue().GetNextFenceValue() - 1;
     release.copyFence = m_sCommandListManager.GetCopyQueue().GetNextFenceValue() - 1;
+    return release;
+}
 
-    std::lock_guard<std::mutex> lock(m_sPendingReleasesMutex);
-    m_sPendingReleases.push_back(std::move(release));
+void RS::DX12::DXCore::ReleaseAllPending()
+{
+    for (PendingRelease& release : m_sPendingReleases)
+        if (release.callback)
+            release.callback();
+    m_sPendingReleases.clear();
 }
 
 void RS::DX12::DXCore::ProcessDeferredReleases()
@@ -101,12 +135,15 @@ void RS::DX12::DXCore::ProcessDeferredReleases()
         return;
 
     std::lock_guard<std::mutex> lock(m_sPendingReleasesMutex);
-    auto it = std::remove_if(m_sPendingReleases.begin(), m_sPendingReleases.end(), [](const PendingRelease& release)
+    auto it = std::partition(m_sPendingReleases.begin(), m_sPendingReleases.end(), [](const PendingRelease& release)
         {
-            return m_sCommandListManager.GetGraphicsQueue().IsFenceComplete(release.graphicsFence)
+            return !(m_sCommandListManager.GetGraphicsQueue().IsFenceComplete(release.graphicsFence)
                 && m_sCommandListManager.GetComputeQueue().IsFenceComplete(release.computeFence)
-                && m_sCommandListManager.GetCopyQueue().IsFenceComplete(release.copyFence);
+                && m_sCommandListManager.GetCopyQueue().IsFenceComplete(release.copyFence));
         });
+    for (auto done = it; done != m_sPendingReleases.end(); ++done)
+        if (done->callback)
+            done->callback();
     m_sPendingReleases.erase(it, m_sPendingReleases.end());
 }
 
@@ -117,7 +154,7 @@ void RS::DX12::DXCore::IdleGPU()
     m_sCommandListManager.IdleGPU();
     {
         std::lock_guard<std::mutex> lock(m_sPendingReleasesMutex);
-        m_sPendingReleases.clear();
+        ReleaseAllPending();
     }
     m_sDevice.FlushDebugMessages();
 }
@@ -153,8 +190,9 @@ void RS::DX12::DXCore::Destroy()
         DXDescriptorAllocator::DestroyAll();
         {
             std::lock_guard<std::mutex> lock(m_sPendingReleasesMutex);
-            m_sPendingReleases.clear();
+            ReleaseAllPending();
         }
+        DXBindlessDescriptorHeap::Destroy();
     }
 
     m_sDevice.Release();

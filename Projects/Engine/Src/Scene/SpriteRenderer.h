@@ -57,7 +57,6 @@ namespace RS
 		RHI::Texture* GetTexture(const std::string& path);
 
 	private:
-		RHI::Ref<RHI::BindingLayout>	m_pBindingLayout;
 		RHI::Ref<RHI::GraphicsPipeline>	m_pPipeline;
 		RHI::Ref<RHI::GraphicsPipeline>	m_pDepthPipeline;	// Null without a depth format.
 		RHI::Ref<RHI::Texture>			m_pWhiteTexture;

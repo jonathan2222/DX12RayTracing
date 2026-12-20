@@ -205,6 +205,7 @@ namespace RS::DX12
     protected:
 
         void BindDescriptorHeaps(void);
+        void BindBindlessHeap(void);
 
         DXCommandListManager* m_OwningManager;
         ID3D12GraphicsCommandList* m_CommandList;

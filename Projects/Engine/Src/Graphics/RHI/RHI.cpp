@@ -7,6 +7,9 @@
 #include "Graphics/RHI/RHI.h"
 
 #include "Graphics/RHI/RHIValidation.h"
+#include "Graphics/RHI/RHIShaderPreprocessor.h"
+#include <unordered_set>
+#include <array>
 #include "Graphics/RenderCore.h"
 
 // Backends. This is the only file in Graphics/RHI that knows about them.
@@ -308,6 +311,62 @@ namespace RS::RHI
 		return true;
 	}
 
+	Buffer::~Buffer() = default;
+
+	BufferView* Buffer::GetDefaultView() { return GetDefaultViewImpl(false); }
+	BufferView* Buffer::GetDefaultRWView() { return GetDefaultViewImpl(true); }
+
+	BufferView* Buffer::GetDefaultViewImpl(bool writable)
+	{
+		std::lock_guard<std::mutex> lock(m_DefaultViewMutex);
+		std::unique_ptr<BufferView>& pView = m_pDefaultViews[writable ? 1 : 0];
+		if (!pView)
+		{
+			const BufferUsage needed = writable ? BufferUsage::UnorderedAccess : BufferUsage::ShaderResource;
+			RS_RHI_VERIFY(HasAnyFlag(m_Desc.usage, needed), nullptr, "Buffer '{}' has no {} usage, so it has no default {}view.",
+				m_Desc.name, writable ? "UnorderedAccess" : "ShaderResource", writable ? "read/write " : "");
+			pView = CreateDefaultView(writable);
+			RS_RHI_VERIFY(pView != nullptr, nullptr, "Failed to create the default {}view of buffer '{}'.", writable ? "read/write " : "", m_Desc.name);
+		}
+		return pView.get();
+	}
+
+	Texture::~Texture() = default;
+
+	TextureView* Texture::GetDefaultView() { return GetDefaultViewImpl(false); }
+	TextureView* Texture::GetDefaultRWView() { return GetDefaultViewImpl(true); }
+
+	TextureView* Texture::GetDefaultViewImpl(bool writable)
+	{
+		std::lock_guard<std::mutex> lock(m_DefaultViewMutex);
+		std::unique_ptr<TextureView>& pView = m_pDefaultViews[writable ? 1 : 0];
+		if (!pView)
+		{
+			const TextureUsage needed = writable ? TextureUsage::UnorderedAccess : TextureUsage::ShaderResource;
+			RS_RHI_VERIFY(HasAnyFlag(m_Desc.usage, needed), nullptr, "Texture '{}' has no {} usage, so it has no default {}view.",
+				m_Desc.name, writable ? "UnorderedAccess" : "ShaderResource", writable ? "read/write " : "");
+			pView = CreateDefaultView(writable);
+			RS_RHI_VERIFY(pView != nullptr, nullptr, "Failed to create the default {}view of texture '{}'.", writable ? "read/write " : "", m_Desc.name);
+		}
+		return pView.get();
+	}
+
+	const char* ToString(BufferViewType type)
+	{
+		switch (type)
+		{
+		case BufferViewType::Structured:	return "Structured";
+		case BufferViewType::Raw:			return "Raw";
+		case BufferViewType::Typed:			return "Typed";
+		default:							return "Unknown";
+		}
+	}
+
+	bool Shader::UsesBindlessLayout() const
+	{
+		return ShaderPreprocessor::IsRShaderPath(m_Desc.path);
+	}
+
 	std::string Shader::GetDiskPath(const std::string& path, bool isInternalPath)
 	{
 		std::string finalPath(Engine::GetDataFilePath(isInternalPath));
@@ -317,6 +376,121 @@ namespace RS::RHI
 	}
 
 	// ------------------------------------------------ Command context ------------------------------------------------
+	void CommandContext::SetBindings(const ShaderBindingLayout& layout, const void* pBindings)
+	{
+		RS_RHI_VERIFY_VOID(!m_IsFinished, "SetBindings: context '{}' is already finished.", m_Name);
+		RS_RHI_VERIFY_VOID(pBindings != nullptr, "SetBindings: the bindings are null.");
+
+		// The bound pipeline must be an .rshader pipeline compiled for this struct.
+		const BindingLayout* pPipelineLayout = nullptr;
+		const std::string* pPipelineName = nullptr;
+		std::array<const Shader*, 6> shaders = {};
+		if (m_IsComputePipelineBound && m_pBoundComputePipeline)
+		{
+			const ComputePipelineDesc& desc = m_pBoundComputePipeline->GetDesc();
+			pPipelineLayout = desc.bindingLayout.get();
+			pPipelineName = &desc.name;
+			shaders[0] = desc.shader.get();
+		}
+		else if (!m_IsComputePipelineBound && m_pBoundGraphicsPipeline)
+		{
+			const GraphicsPipelineDesc& desc = m_pBoundGraphicsPipeline->GetDesc();
+			pPipelineLayout = desc.bindingLayout.get();
+			pPipelineName = &desc.name;
+			shaders = { desc.shader.get(), desc.vertexShader.get(), desc.pixelShader.get(), desc.geometryShader.get(), desc.hullShader.get(), desc.domainShader.get() };
+		}
+		RS_RHI_VERIFY_VOID(pPipelineLayout != nullptr, "SetBindings('{}'): no pipeline is bound on '{}'. Call SetPipeline first.", layout.GetName(), m_Name);
+		RS_RHI_VERIFY_VOID(pPipelineLayout->GetDesc().bindless, "SetBindings('{}'): pipeline '{}' does not use the bindless binding layout. Only .rshader pipelines take ShaderBindings.",
+			layout.GetName(), *pPipelineName);
+		for (const Shader* pShader : shaders)
+		{
+			if (pShader && pShader->GetDesc().bindings && pShader->GetDesc().bindings != &layout)
+			{
+				RS_RHI_LOG_ERROR("SetBindings('{}'): pipeline '{}' has shader '{}' that was compiled with the bindings struct '{}'.",
+					layout.GetName(), *pPipelineName, pShader->GetDesc().path, pShader->GetDesc().bindings->GetName());
+				return;
+			}
+		}
+
+		Device* pDevice = Device::Get();
+		const uint32 size = layout.GetConstantBufferSize();
+		uint8 stackData[1024];
+		std::vector<uint8> heapData;
+		uint8* pData = stackData;
+		if (size > sizeof(stackData))
+		{
+			heapData.resize(size);
+			pData = heapData.data();
+		}
+		layout.Pack(pBindings, pData, InvalidBindlessIndex);
+
+		// Missing or wrong resources are reported once per struct member, so a broken draw does not flood the log.
+		static std::mutex s_ReportedMutex;
+		static std::unordered_set<std::string> s_Reported;
+		auto ReportOnce = [&](const ShaderBindingEntry& entry, const std::string& message)
+			{
+				std::lock_guard<std::mutex> lock(s_ReportedMutex);
+				if (s_Reported.insert(layout.GetName() + "::" + entry.name).second)
+					RS_RHI_LOG_ERROR("SetBindings('{}') for pipeline '{}': {} The shader reads zeros instead. (Reported once.)", layout.GetName(), *pPipelineName, message);
+			};
+
+		const ResourceState readState = m_IsComputePipelineBound ? ResourceState::NonPixelShaderResource : ResourceState::ShaderResource;
+		const uint8* pSrc = (const uint8*)pBindings;
+		for (const ShaderBindingEntry& entry : layout.GetEntries())
+		{
+			if (!IsResource(entry.kind))
+				continue;
+
+			bool valid = true;
+			if (IsTexture(entry.kind))
+			{
+				TextureView* pView = ((const TextureBinding*)(pSrc + entry.memberOffset))->GetView();
+				if (!pView)
+				{
+					ReportOnce(entry, std::format("'{}' is not set.", entry.name));
+					valid = false;
+				}
+				else if (pView->IsWritable() != IsWritable(entry.kind) || pView->GetBindlessIndex() == InvalidBindlessIndex)
+				{
+					ReportOnce(entry, std::format("'{}' needs a {} view, got a {} view of '{}'.", entry.name, IsWritable(entry.kind) ? "read/write" : "read only",
+						pView->IsWritable() ? "read/write" : "read only", pView->GetTexture().GetName()));
+					valid = false;
+				}
+				else
+				{
+					Transition(pView->GetTexture(), IsWritable(entry.kind) ? ResourceState::UnorderedAccess : readState);
+				}
+			}
+			else
+			{
+				BufferView* pView = ((const BufferBinding*)(pSrc + entry.memberOffset))->GetView();
+				if (!pView)
+				{
+					ReportOnce(entry, std::format("'{}' is not set.", entry.name));
+					valid = false;
+				}
+				else if (pView->IsWritable() != IsWritable(entry.kind) || pView->GetBindlessIndex() == InvalidBindlessIndex)
+				{
+					ReportOnce(entry, std::format("'{}' needs a {} view, got a {} view of '{}'.", entry.name, IsWritable(entry.kind) ? "read/write" : "read only",
+						pView->IsWritable() ? "read/write" : "read only", pView->GetBuffer().GetName()));
+					valid = false;
+				}
+				else if (pView->GetBuffer().GetDesc().memoryType == MemoryType::GPU)
+				{
+					Transition(pView->GetBuffer(), IsWritable(entry.kind) ? ResourceState::UnorderedAccess : readState);
+				}
+			}
+
+			if (!valid)
+			{
+				const uint32 nullIndex = pDevice->GetNullBindlessIndex(entry.kind);
+				memcpy(pData + entry.cbufferOffset, &nullIndex, sizeof(nullIndex));
+			}
+		}
+
+		SetDynamicConstantBuffer(0, size, pData);
+	}
+
 	void CommandContext::SetRenderTarget(Texture* pColorTarget, Texture* pDepthTarget)
 	{
 		if (pColorTarget)
@@ -440,6 +614,7 @@ namespace RS::RHI
 				RS_RHI_LOG_WARNING("\t[{}] {} '{}'", entry.id, entry.type == ResourceType::Buffer ? "Buffer" : "Texture", entry.name);
 		}
 
+		s_pDevice->ReleaseDeviceObjects();
 		s_pDevice->WaitForIdle();
 		s_pDevice->Shutdown();
 		s_pDevice.reset();
@@ -629,6 +804,61 @@ namespace RS::RHI
 		return pShader;
 	}
 
+	Ref<BufferView> Device::CreateBufferView(const Ref<Buffer>& pBuffer, const BufferViewDesc& desc)
+	{
+		RS_RHI_VERIFY(pBuffer != nullptr, nullptr, "CreateBufferView: the buffer is null.");
+		BufferViewDesc finalDesc = desc;
+		if (!Validation::ResolveBufferViewDesc(pBuffer->GetDesc(), finalDesc))
+			return nullptr;
+		Ref<BufferView> pView = CreateBufferViewImpl(pBuffer, finalDesc);
+		if (!pView)
+			RS_RHI_LOG_ERROR("Failed to create a {} view of buffer '{}'.", ToString(finalDesc.type), pBuffer->GetName());
+		return pView;
+	}
+
+	Ref<TextureView> Device::CreateTextureView(const Ref<Texture>& pTexture, const TextureViewDesc& desc)
+	{
+		RS_RHI_VERIFY(pTexture != nullptr, nullptr, "CreateTextureView: the texture is null.");
+		TextureViewDesc finalDesc = desc;
+		if (!Validation::ResolveTextureViewDesc(pTexture->GetDesc(), finalDesc))
+			return nullptr;
+		Ref<TextureView> pView = CreateTextureViewImpl(pTexture, finalDesc);
+		if (!pView)
+			RS_RHI_LOG_ERROR("Failed to create a view of texture '{}'.", pTexture->GetName());
+		return pView;
+	}
+
+	Ref<BindingLayout> Device::GetBindlessBindingLayout()
+	{
+		std::lock_guard<std::mutex> lock(m_BindlessLayoutMutex);
+		if (m_pBindlessLayout || m_BindlessLayoutFailed)
+			return m_pBindlessLayout;
+
+		if (!m_Capabilities.supportsBindlessResources)
+		{
+			RS_RHI_LOG_ERROR("The GPU '{}' has no bindless support (resource binding tier 3 and Shader Model 6.6). .rshader pipelines cannot be created.",
+				m_Capabilities.adapterName);
+			m_BindlessLayoutFailed = true;
+			return nullptr;
+		}
+
+		BindingLayoutDesc desc;
+		desc.name = "Bindless Binding Layout";
+		desc.parameters = { BindingParameter::ConstantBuffer(0, 0) };
+		for (const BindlessSampler& sampler : ShaderPreprocessor::GetSamplers())
+			desc.staticSamplers.push_back({ sampler.desc, sampler.shaderRegister, 0, ShaderVisibility::All });
+		desc.bindless = true;
+		m_pBindlessLayout = CreateBindingLayout(desc);
+		m_BindlessLayoutFailed = m_pBindlessLayout == nullptr;
+		return m_pBindlessLayout;
+	}
+
+	void Device::ReleaseDeviceObjects()
+	{
+		std::lock_guard<std::mutex> lock(m_BindlessLayoutMutex);
+		m_pBindlessLayout.reset();
+	}
+
 	Ref<BindingLayout> Device::CreateBindingLayout(const BindingLayoutDesc& desc)
 	{
 		if (!Validation::ValidateBindingLayoutDesc(desc))
@@ -641,8 +871,15 @@ namespace RS::RHI
 		return pLayout;
 	}
 
-	Ref<GraphicsPipeline> Device::CreateGraphicsPipeline(const GraphicsPipelineDesc& desc)
+	Ref<GraphicsPipeline> Device::CreateGraphicsPipeline(const GraphicsPipelineDesc& inDesc)
 	{
+		GraphicsPipelineDesc desc = inDesc;
+		if (!desc.bindingLayout)
+		{
+			for (const Ref<Shader>& pShader : { desc.shader, desc.vertexShader, desc.pixelShader, desc.geometryShader, desc.hullShader, desc.domainShader })
+				if (pShader && pShader->UsesBindlessLayout())
+					desc.bindingLayout = GetBindlessBindingLayout();
+		}
 		if (!Validation::ValidateGraphicsPipelineDesc(desc))
 			return nullptr;
 		Ref<GraphicsPipeline> pPipeline = CreateGraphicsPipelineImpl(desc);
@@ -653,8 +890,11 @@ namespace RS::RHI
 		return pPipeline;
 	}
 
-	Ref<ComputePipeline> Device::CreateComputePipeline(const ComputePipelineDesc& desc)
+	Ref<ComputePipeline> Device::CreateComputePipeline(const ComputePipelineDesc& inDesc)
 	{
+		ComputePipelineDesc desc = inDesc;
+		if (!desc.bindingLayout && desc.shader && desc.shader->UsesBindlessLayout())
+			desc.bindingLayout = GetBindlessBindingLayout();
 		if (!Validation::ValidateComputePipelineDesc(desc))
 			return nullptr;
 		Ref<ComputePipeline> pPipeline = CreateComputePipelineImpl(desc);

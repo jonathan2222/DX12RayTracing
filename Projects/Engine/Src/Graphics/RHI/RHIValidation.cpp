@@ -1,6 +1,8 @@
 #include "PreCompiled.h"
 #include "RHIValidation.h"
 
+#include <functional>
+
 namespace RS::RHI::Validation
 {
 	bool ValidateBufferDesc(const BufferDesc& desc, const void* pInitialData)
@@ -149,7 +151,25 @@ namespace RS::RHI::Validation
 			RS_RHI_LOG_ERROR("Invalid shader '{}': typeFlags is NONE.", desc.path);
 			return false;
 		}
+		if (desc.bindings && !desc.path.ends_with(".rshader"))
+		{
+			RS_RHI_LOG_ERROR("Invalid shader '{}': ShaderDesc::bindings ('{}') is only used by .rshader files.", desc.path, desc.bindings->GetName());
+			return false;
+		}
 		return true;
+	}
+
+	// .rshader shaders read their resources through ResourceDescriptorHeap, so they need the bindless layout.
+	static void ValidateBindlessShaders(std::initializer_list<const Shader*> shaders, const BindingLayout* pLayout, const std::function<void(const std::string&)>& Fail)
+	{
+		for (const Shader* pShader : shaders)
+		{
+			if (!pShader || !pLayout)
+				continue;
+			if (pShader->UsesBindlessLayout() && !pLayout->GetDesc().bindless)
+				Fail(std::format("Shader '{}' is an .rshader file and needs the bindless binding layout, but '{}' is set. Leave bindingLayout empty.",
+					pShader->GetDesc().path, pLayout->GetDesc().name));
+		}
 	}
 
 	bool ValidateBindingLayoutDesc(const BindingLayoutDesc& desc)
@@ -265,6 +285,9 @@ namespace RS::RHI::Validation
 		if (!desc.inputLayout.empty() && desc.bindingLayout && !desc.bindingLayout->GetDesc().allowInputLayout)
 			Fail(std::format("Has an input layout but the binding layout '{}' does not allow input layouts.", desc.bindingLayout->GetDesc().name));
 
+		ValidateBindlessShaders({ desc.shader.get(), desc.vertexShader.get(), desc.pixelShader.get(), desc.geometryShader.get(), desc.hullShader.get(), desc.domainShader.get() },
+			desc.bindingLayout.get(), Fail);
+
 		return valid;
 	}
 
@@ -279,6 +302,7 @@ namespace RS::RHI::Validation
 			Fail("shader is null.");
 		else if (!desc.shader->HasStage(ShaderTypeFlag::Compute))
 			Fail(std::format("Shader '{}' has no compiled compute stage.", desc.shader->GetDesc().path));
+		ValidateBindlessShaders({ desc.shader.get() }, desc.bindingLayout.get(), Fail);
 		return valid;
 	}
 
@@ -334,5 +358,106 @@ namespace RS::RHI::Validation
 		if (HasAnyFlag(state, ResourceState::UnorderedAccess) && !HasAnyFlag(desc.usage, TextureUsage::UnorderedAccess))
 			return false;
 		return true;
+	}
+	bool ResolveBufferViewDesc(const BufferDesc& buffer, BufferViewDesc& desc)
+	{
+		bool valid = true;
+		auto Fail = [&](const std::string& reason) { RS_RHI_LOG_ERROR("Invalid {} view of buffer '{}': {}", ToString(desc.type), buffer.name, reason); valid = false; };
+
+		const BufferUsage needed = desc.writable ? BufferUsage::UnorderedAccess : BufferUsage::ShaderResource;
+		if (!HasAnyFlag(buffer.usage, needed))
+			Fail(std::format("the buffer has no {} usage.", desc.writable ? "UnorderedAccess" : "ShaderResource"));
+
+		const uint64 sizeInBytes = buffer.GetSizeInBytes();
+		uint64 elementSize = 0;
+		switch (desc.type)
+		{
+		case BufferViewType::Structured:
+			if (desc.stride == 0)
+				desc.stride = buffer.elementSize;
+			if (desc.format != Format::UNKNOWN)
+				Fail("structured views have no format.");
+			elementSize = desc.stride;
+			if (elementSize == 0)
+				Fail("the stride is 0.");
+			break;
+		case BufferViewType::Raw:
+			elementSize = 4;
+			break;
+		case BufferViewType::Typed:
+			if (desc.format == Format::UNKNOWN)
+				desc.format = buffer.format;
+			if (desc.format == Format::UNKNOWN || desc.format >= Format::COUNT || IsCompressedFormat(desc.format) || IsDepthFormat(desc.format))
+				Fail("typed views need a color format (set BufferViewDesc::format or BufferDesc::format).");
+			else
+				elementSize = GetFormatBitsPerPixel(desc.format) / 8;
+			break;
+		}
+		if (!valid || elementSize == 0)
+			return false;
+
+		const uint64 totalElements = sizeInBytes / elementSize;
+		if (desc.firstElement >= totalElements)
+			Fail(std::format("firstElement {} is outside the buffer ({} elements of {} bytes).", desc.firstElement, totalElements, elementSize));
+		else if (desc.elementCount == 0)
+			desc.elementCount = totalElements - desc.firstElement;
+		else if (desc.firstElement + desc.elementCount > totalElements)
+			Fail(std::format("elements {} to {} are outside the buffer ({} elements of {} bytes).", desc.firstElement, desc.firstElement + desc.elementCount, totalElements, elementSize));
+		return valid;
+	}
+
+	bool ResolveTextureViewDesc(const TextureDesc& texture, TextureViewDesc& desc)
+	{
+		bool valid = true;
+		auto Fail = [&](const std::string& reason) { RS_RHI_LOG_ERROR("Invalid view of texture '{}': {}", texture.name, reason); valid = false; };
+
+		const TextureUsage needed = desc.writable ? TextureUsage::UnorderedAccess : TextureUsage::ShaderResource;
+		if (!HasAnyFlag(texture.usage, needed))
+			Fail(std::format("the texture has no {} usage.", desc.writable ? "UnorderedAccess" : "ShaderResource"));
+		if (desc.writable && texture.sampleCount > 1)
+			Fail("multisampled textures cannot have read/write views.");
+
+		if (desc.format == Format::UNKNOWN)
+			desc.format = texture.format;
+
+		const uint32 mipLevels = std::max(1u, texture.mipLevels);
+		if (desc.firstMip >= mipLevels)
+			Fail(std::format("firstMip {} is outside the texture ({} mips).", desc.firstMip, mipLevels));
+		else if (desc.mipCount == 0)
+			desc.mipCount = desc.writable ? 1 : mipLevels - desc.firstMip;
+		else if (desc.firstMip + desc.mipCount > mipLevels)
+			Fail(std::format("mips {} to {} are outside the texture ({} mips).", desc.firstMip, desc.firstMip + desc.mipCount, mipLevels));
+		if (desc.writable && desc.mipCount != 1)
+			Fail(std::format("read/write views use exactly one mip, got {}.", desc.mipCount));
+
+		const uint32 slices = std::max(1u, texture.arraySize);
+		if (desc.firstSlice >= slices)
+			Fail(std::format("firstSlice {} is outside the texture ({} slices).", desc.firstSlice, slices));
+		else if (desc.sliceCount == 0)
+			desc.sliceCount = slices - desc.firstSlice;
+		else if (desc.firstSlice + desc.sliceCount > slices)
+			Fail(std::format("slices {} to {} are outside the texture ({} slices).", desc.firstSlice, desc.firstSlice + desc.sliceCount, slices));
+		return valid;
+	}
+
+	BufferViewDesc GetDefaultBufferViewDesc(const BufferDesc& buffer, bool writable)
+	{
+		BufferViewDesc desc;
+		desc.writable = writable;
+		if (HasAnyFlag(buffer.usage, BufferUsage::Raw))
+			desc.type = BufferViewType::Raw;
+		else if (buffer.format != Format::UNKNOWN)
+			desc.type = BufferViewType::Typed;
+		else
+			desc.type = BufferViewType::Structured;
+		return desc;
+	}
+
+	TextureViewDesc GetDefaultTextureViewDesc(const TextureDesc& texture, bool writable)
+	{
+		TextureViewDesc desc;
+		desc.writable = writable;
+		(void)texture;
+		return desc;
 	}
 }

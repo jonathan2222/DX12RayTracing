@@ -51,6 +51,8 @@ namespace RS::DX12
 			std::string name;
 			uint8* pData = nullptr;
 			uint64 size = 0;
+			bool isRShader = false;									// Preprocessed .rshader file (Shader Model 6.6).
+			const RHI::ShaderBindingLayout* pBindings = nullptr;	// The C++ bindings struct of an .rshader file.
 
 			void Release()
 			{
@@ -66,7 +68,8 @@ namespace RS::DX12
 		bool CreateShaderPartsFromFile(const std::filesystem::path& filePath, ShaderTypeFlags& remainingTypesToCompile,
 			ShaderTypeFlags& finalTypes, ShaderTypeFlags& totalTypesSeen, bool isTheOnlyFile,
 			const EntryPointsStringArray& entryPointStrings, const std::string& shaderPath,
-			std::vector<PartData>& shaderPartsOut, const std::vector<std::string>& defines);
+			std::vector<PartData>& shaderPartsOut, const std::vector<std::string>& defines,
+			const RHI::ShaderBindingLayout* pBindings);
 
 		/*
 		* Parse file to find the entry points. It will use the default entry points if not a custom one was specified.
@@ -82,7 +85,9 @@ namespace RS::DX12
 
 		static EntryPointsStringArray ConstructEntryPointsArray(const std::vector<std::pair<ShaderTypeFlags, std::string>>& customEntryPoints);
 
-		static File ReadFile(const std::string& path, const std::vector<std::string>& defines);
+		static File ReadFile(const std::string& path, const std::vector<std::string>& defines, const RHI::ShaderBindingLayout* pBindings);
+		// Checks that the constant buffer the compiler built matches the C++ bindings struct.
+		static bool ValidateBindingsReflection(ID3D12ShaderReflection* pReflection, const RHI::ShaderBindingLayout& layout, const std::string& path);
 
 		static std::string TypesToString(ShaderTypeFlags types);
 

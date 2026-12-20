@@ -18,10 +18,11 @@ namespace RS
 			glm::vec2 uv;
 		};
 
-		struct Param
+		// What Sprite.rshader reads.
+		struct SpriteBindings : public RHI::ShaderBindings
 		{
-			static const uint32 ViewData = 0;	// Push constants b0
-			static const uint32 Texture = 1;	// SRV table t0
+			RSE_SCALAR_BINDING(glm::mat4, viewProjection);
+			RSE_TEXTURE_BINDING(spriteTexture);
 		};
 	}
 
@@ -30,21 +31,9 @@ namespace RS
 		RHI::Device* pDevice = RHI::GetDevice();
 		RS_ASSERT(pDevice, "SpriteRenderer: the RHI device must be created first.");
 
-		RHI::BindingLayoutDesc layoutDesc;
-		layoutDesc.name = "Sprite Binding Layout";
-		layoutDesc.parameters.resize(2);
-		layoutDesc.parameters[Param::ViewData] = RHI::BindingParameter::PushConstants(0, 16, 0, RHI::ShaderVisibility::Vertex);
-		layoutDesc.parameters[Param::Texture] = RHI::BindingParameter::Table({ RHI::DescriptorRange::SRV(0, 1, 0) }, RHI::ShaderVisibility::Pixel);
-		layoutDesc.staticSamplers.push_back({ RenderCore::SamplerLinearClamp, 0 });
-		m_pBindingLayout = pDevice->CreateBindingLayout(layoutDesc);
-		if (!m_pBindingLayout)
-		{
-			RS_LOG_ERROR("SpriteRenderer: failed to create the binding layout. Sprites will not render.");
-			return false;
-		}
-
 		RHI::ShaderDesc shaderDesc;
-		shaderDesc.path = "Sprite.hlsl";
+		shaderDesc.path = "Sprite.rshader";
+		shaderDesc.bindings = &RHI::ShaderBindingLayout::Get<SpriteBindings>();
 		shaderDesc.isInternalPath = true;
 		shaderDesc.typeFlags = ShaderTypeFlag::Pixel | ShaderTypeFlag::Vertex;
 		RHI::Ref<RHI::Shader> pShader = pDevice->CreateShader(shaderDesc);
@@ -56,8 +45,7 @@ namespace RS
 
 		RHI::GraphicsPipelineDesc pipelineDesc;
 		pipelineDesc.name = "Sprite Pipeline";
-		pipelineDesc.shader = pShader;
-		pipelineDesc.bindingLayout = m_pBindingLayout;
+		pipelineDesc.shader = pShader; // No binding layout: .rshader pipelines use the device's bindless layout.
 		pipelineDesc.blendState = RenderCore::BlendTraditional;
 		pipelineDesc.depthStencilState = RenderCore::DepthStateDisabled;
 		pipelineDesc.rasterizerState = RenderCore::RasterizerTwoSided;
@@ -95,7 +83,6 @@ namespace RS
 		m_pWhiteTexture.reset();
 		m_pPipeline.reset();
 		m_pDepthPipeline.reset();
-		m_pBindingLayout.reset();
 	}
 
 	void SpriteRenderer::Render(RHI::CommandContext& context, const Level& level, const glm::mat4& viewProjection,
@@ -161,12 +148,13 @@ namespace RS
 		RS_RHI_SCOPED_EVENT(context, "Sprites");
 		const bool depthTest = backToFront && options.depthTest && m_pDepthPipeline;
 		context.SetPipeline(depthTest ? *m_pDepthPipeline : *m_pPipeline);
-		const glm::mat4 viewProjectionT = glm::transpose(viewProjection); // Shaders use row-major packing.
-		context.SetPushConstants(Param::ViewData, viewProjectionT);
 		context.SetDynamicVertexBuffer(0, vertices.size(), sizeof(SpriteVertex), vertices.data());
+		SpriteBindings bindings;
+		bindings.viewProjection = viewProjection;
 		for (const Batch& batch : batches)
 		{
-			context.SetShaderResource(Param::Texture, 0, *batch.pTexture);
+			bindings.spriteTexture = batch.pTexture;
+			context.SetBindings(bindings);
 			context.Draw(batch.vertexCount, batch.firstVertex);
 			++m_LastDrawCount;
 		}

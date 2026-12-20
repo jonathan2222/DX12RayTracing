@@ -1,0 +1,14 @@
+// Unit test shader for ShaderBindings (UnitTests/Src/Tests/ShaderBindingsTests.cpp).
+// Writes the scalar values back so the test can check the constant buffer packing. There is no bindings block, so
+// 'result' gets the default type RWByteAddressBuffer.
+
+[numthreads(1, 1, 1)]
+void ComputeMain()
+{
+    result.Store(0, asuint(a));
+    result.Store3(4, asuint(b));
+    result.Store(16, asuint(c));
+    result.Store4(32, asuint(mul(m, float4(1, 2, 3, 4))));
+    result.Store(48, flag ? 7u : 3u);
+    result.Store2(52, u);
+}

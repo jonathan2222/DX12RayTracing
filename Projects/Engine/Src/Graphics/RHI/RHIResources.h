@@ -2,8 +2,16 @@
 
 #include "Graphics/RHI/RHIStates.h"
 
+#include <mutex>
+
 namespace RS::RHI
 {
+	class BufferView;
+	class TextureView;
+
+	// Bindless index of a view that has none (for example a view that failed to create).
+	static constexpr uint32 InvalidBindlessIndex = 0xFFFFFFFF;
+
 	enum class ResourceType : uint32
 	{
 		Buffer,
@@ -113,11 +121,26 @@ namespace RS::RHI
 		// Helper for upload buffers: Map, copy and Unmap. Returns false if the write failed.
 		bool Write(const void* pData, uint64 sizeInBytes, uint64 offsetInBytes = 0);
 
+		~Buffer() override;
+
+		// Views of the whole buffer, created the first time they are asked for. The view type follows the description:
+		// Raw usage = ByteAddressBuffer, a format = Buffer<T>, otherwise StructuredBuffer with elementSize as stride.
+		// Returns nullptr if the buffer lacks the ShaderResource (or UnorderedAccess for the RW view) usage.
+		BufferView* GetDefaultView();
+		BufferView* GetDefaultRWView();
+
 	protected:
 		explicit Buffer(const BufferDesc& desc) : m_Desc(desc) {}
+		virtual std::unique_ptr<BufferView> CreateDefaultView(bool writable) = 0;
 
 		BufferDesc m_Desc;
 		bool m_IsMapped = false;
+
+	private:
+		BufferView* GetDefaultViewImpl(bool writable);
+
+		std::mutex m_DefaultViewMutex;
+		std::unique_ptr<BufferView> m_pDefaultViews[2]; // [0] read only, [1] read/write
 	};
 
 	// ------------------------------------------------------ Texture ------------------------------------------------------
@@ -161,10 +184,100 @@ namespace RS::RHI
 		Format GetFormat() const { return m_Desc.format; }
 		uint32 GetMipLevels() const { return m_Desc.mipLevels; }
 
+		~Texture() override;
+
+		// Views of the whole texture (all mips and slices; the RW view is mip 0), created the first time they are
+		// asked for. Returns nullptr if the texture lacks the ShaderResource (or UnorderedAccess) usage.
+		TextureView* GetDefaultView();
+		TextureView* GetDefaultRWView();
+
 	protected:
 		explicit Texture(const TextureDesc& desc) : m_Desc(desc) {}
+		virtual std::unique_ptr<TextureView> CreateDefaultView(bool writable) = 0;
 
 		TextureDesc m_Desc;
+
+	private:
+		TextureView* GetDefaultViewImpl(bool writable);
+
+		std::mutex m_DefaultViewMutex;
+		std::unique_ptr<TextureView> m_pDefaultViews[2]; // [0] read only, [1] read/write
+	};
+
+	// ------------------------------------------------------- Views -------------------------------------------------------
+	/*
+		A view says how a shader sees a buffer or a texture (which part, which format, read only or read/write).
+		Every view has a bindless index: its slot in the global descriptor heap. ShaderBindings (RHIShaderBindings.h)
+		send these indices to the shader, which reads the resource with ResourceDescriptorHeap[index].
+
+		Buffers and textures have default views (GetDefaultView/GetDefaultRWView) for the common case. Create a view with
+		Device::CreateBufferView/CreateTextureView to see only a part of a resource or to use another format.
+		A view created by the device keeps its resource alive.
+	*/
+	enum class BufferViewType : uint32
+	{
+		Structured,		// StructuredBuffer<T>. The stride is the buffer's elementSize unless 'stride' is set.
+		Raw,			// ByteAddressBuffer. firstElement and elementCount count 4 byte words.
+		Typed,			// Buffer<T>, using 'format'.
+	};
+	const char* ToString(BufferViewType type);
+
+	struct BufferViewDesc
+	{
+		BufferViewType type = BufferViewType::Structured;
+		Format format = Format::UNKNOWN;	// Typed only. UNKNOWN = the buffer's format.
+		uint32 stride = 0;					// Structured only. 0 = the buffer's elementSize.
+		uint64 firstElement = 0;
+		uint64 elementCount = 0;			// 0 = from firstElement to the end of the buffer.
+		bool writable = false;				// true = RWStructuredBuffer, RWByteAddressBuffer or RWBuffer<T>.
+	};
+
+	class BufferView : public CountedObject
+	{
+	public:
+		virtual ~BufferView() = default;
+
+		const BufferViewDesc& GetDesc() const { return m_Desc; }
+		Buffer& GetBuffer() const { return *m_pBuffer; }
+		bool IsWritable() const { return m_Desc.writable; }
+		uint32 GetBindlessIndex() const { return m_BindlessIndex; }
+
+	protected:
+		BufferView(Buffer& buffer, const BufferViewDesc& desc, Ref<Buffer> pOwner) : m_pBuffer(&buffer), m_pOwner(std::move(pOwner)), m_Desc(desc) {}
+
+		Buffer* m_pBuffer;
+		Ref<Buffer> m_pOwner;	// Keeps the buffer alive. Null for default views, which the buffer owns.
+		BufferViewDesc m_Desc;
+		uint32 m_BindlessIndex = InvalidBindlessIndex;
+	};
+
+	struct TextureViewDesc
+	{
+		Format format = Format::UNKNOWN;	// UNKNOWN = the texture's format.
+		uint32 firstMip = 0;
+		uint32 mipCount = 0;				// 0 = from firstMip to the last mip. Read/write views always use one mip.
+		uint32 firstSlice = 0;				// Arrays and cube maps.
+		uint32 sliceCount = 0;				// 0 = from firstSlice to the last slice.
+		bool writable = false;				// true = RWTexture2D / RWTexture2DArray.
+	};
+
+	class TextureView : public CountedObject
+	{
+	public:
+		virtual ~TextureView() = default;
+
+		const TextureViewDesc& GetDesc() const { return m_Desc; }
+		Texture& GetTexture() const { return *m_pTexture; }
+		bool IsWritable() const { return m_Desc.writable; }
+		uint32 GetBindlessIndex() const { return m_BindlessIndex; }
+
+	protected:
+		TextureView(Texture& texture, const TextureViewDesc& desc, Ref<Texture> pOwner) : m_pTexture(&texture), m_pOwner(std::move(pOwner)), m_Desc(desc) {}
+
+		Texture* m_pTexture;
+		Ref<Texture> m_pOwner;	// Keeps the texture alive. Null for default views, which the texture owns.
+		TextureViewDesc m_Desc;
+		uint32 m_BindlessIndex = InvalidBindlessIndex;
 	};
 
 	// ------------------------------------------------------ Sampler ------------------------------------------------------

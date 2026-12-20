@@ -106,6 +106,17 @@ namespace RS::RHI
 		Ref<GraphicsPipeline> CreateGraphicsPipeline(const GraphicsPipelineDesc& desc);
 		Ref<ComputePipeline> CreateComputePipeline(const ComputePipelineDesc& desc);
 		Ref<QueryHeap> CreateQueryHeap(const QueryHeapDesc& desc);
+		// A view of a part of a buffer or texture, for ShaderBindings. The view keeps the resource alive.
+		// For the whole resource use Buffer::GetDefaultView / Texture::GetDefaultView instead.
+		Ref<BufferView> CreateBufferView(const Ref<Buffer>& pBuffer, const BufferViewDesc& desc);
+		Ref<TextureView> CreateTextureView(const Ref<Texture>& pTexture, const TextureViewDesc& desc);
+
+		// The binding layout of every .rshader pipeline: one constant buffer (b0, the ShaderBindings values) and the
+		// engine samplers (ShaderPreprocessor::GetSamplers). Resources are read through ResourceDescriptorHeap.
+		// Returns nullptr (and logs why) if the GPU has no bindless support.
+		Ref<BindingLayout> GetBindlessBindingLayout();
+		// The index a missing resource gets in SetBindings: a null descriptor of the right kind, so the shader reads zeros.
+		virtual uint32 GetNullBindlessIndex(ShaderBindingKind kind) const = 0;
 
 		// ------------------------------------------------ Commands ------------------------------------------------
 		std::unique_ptr<CommandContext> BeginCommandContext(const std::string& name, QueueType queueType = QueueType::Graphics);
@@ -150,11 +161,21 @@ namespace RS::RHI
 		virtual Ref<GraphicsPipeline> CreateGraphicsPipelineImpl(const GraphicsPipelineDesc& desc) = 0;
 		virtual Ref<ComputePipeline> CreateComputePipelineImpl(const ComputePipelineDesc& desc) = 0;
 		virtual Ref<QueryHeap> CreateQueryHeapImpl(const QueryHeapDesc& desc) = 0;
+		// 'desc' is complete (no zero counts or UNKNOWN formats) and valid for the resource.
+		virtual Ref<BufferView> CreateBufferViewImpl(const Ref<Buffer>& pBuffer, const BufferViewDesc& desc) = 0;
+		virtual Ref<TextureView> CreateTextureViewImpl(const Ref<Texture>& pTexture, const TextureViewDesc& desc) = 0;
+		// Releases objects the device created itself. Called by Destroy before Shutdown.
+		void ReleaseDeviceObjects();
 		virtual std::unique_ptr<CommandContext> BeginCommandContextImpl(const std::string& name, QueueType queueType) = 0;
 
 	protected:
 		DeviceDesc m_Desc;
 		DeviceCapabilities m_Capabilities;
+
+	private:
+		std::mutex m_BindlessLayoutMutex;
+		Ref<BindingLayout> m_pBindlessLayout;
+		bool m_BindlessLayoutFailed = false;
 	};
 
 	// Short hand for Device::Get().

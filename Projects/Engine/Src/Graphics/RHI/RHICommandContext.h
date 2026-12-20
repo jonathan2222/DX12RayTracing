@@ -89,6 +89,14 @@ namespace RS::RHI
 		virtual void SetStencilRef(uint32 stencilRef) = 0;
 		virtual void SetBlendFactor(const float factor[4]) = 0;
 
+		// ----------------------------------------------- Shader bindings -----------------------------------------------
+		// Binds a ShaderBindings struct (see RHIShaderBindings.h) for the next draws/dispatches of the bound .rshader
+		// pipeline: transitions its resources to the states the shader needs and uploads its values and view indices.
+		// Call it after SetPipeline. Resources that are not set are logged and read as zeros by the shader.
+		template<typename T>
+		void SetBindings(const T& bindings) { SetBindings(ShaderBindingLayout::Get<T>(), &bindings); }
+		void SetBindings(const ShaderBindingLayout& layout, const void* pBindings);
+
 		// -------------------------------------------------- Bindings --------------------------------------------------
 		// Push constants (parameter must be of type PushConstants).
 		virtual void SetPushConstants(uint32 parameterIndex, uint32 num32BitValues, const void* pData, uint32 destOffsetIn32BitValues = 0) = 0;
@@ -158,6 +166,11 @@ namespace RS::RHI
 		std::string m_Name;
 		QueueType m_QueueType;
 		bool m_IsFinished = false;
+
+		// The last bound pipelines, set by the backend in SetPipeline. Used to validate SetBindings.
+		GraphicsPipeline* m_pBoundGraphicsPipeline = nullptr;
+		ComputePipeline* m_pBoundComputePipeline = nullptr;
+		bool m_IsComputePipelineBound = false;
 	};
 
 	// Opens a named debug region for the current scope.

@@ -129,6 +129,12 @@ namespace RS::DX12
 		}
 
 		QueryCapabilities();
+
+		if (!DXRHINullViews::Create())
+		{
+			RS_LOG_CRITICAL("[DX12] Failed to create the null views of the bindless descriptor heap.");
+			return false;
+		}
 		return true;
 	}
 
@@ -138,6 +144,7 @@ namespace RS::DX12
 			return;
 		m_pSwapChain.reset();
 		m_pAdapter3.Reset();
+		DXRHINullViews::Destroy();
 		DXCore::Destroy();
 		m_IsInitialized = false;
 	}
@@ -158,6 +165,15 @@ namespace RS::DX12
 		D3D12_FEATURE_DATA_D3D12_OPTIONS options = {};
 		if (SUCCEEDED(pDevice->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options))))
 			m_Capabilities.supportsBindlessResources = options.ResourceBindingTier >= D3D12_RESOURCE_BINDING_TIER_3;
+
+		// ResourceDescriptorHeap (used by .rshader files) needs Shader Model 6.6.
+		D3D12_FEATURE_DATA_SHADER_MODEL shaderModel = { D3D_SHADER_MODEL_6_6 };
+		if (FAILED(pDevice->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &shaderModel, sizeof(shaderModel))) || shaderModel.HighestShaderModel < D3D_SHADER_MODEL_6_6)
+		{
+			if (m_Capabilities.supportsBindlessResources)
+				RS_LOG_WARNING("[DX12] The GPU or driver does not support Shader Model 6.6. Bindless (.rshader) shaders are disabled.");
+			m_Capabilities.supportsBindlessResources = false;
+		}
 
 		D3D12_FEATURE_DATA_D3D12_OPTIONS5 options5 = {};
 		if (SUCCEEDED(pDevice->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options5, sizeof(options5))))
@@ -333,6 +349,27 @@ namespace RS::DX12
 		if (!pHeap->Init())
 			return nullptr;
 		return pHeap;
+	}
+
+	RHI::Ref<RHI::BufferView> DXRHIDevice::CreateBufferViewImpl(const RHI::Ref<RHI::Buffer>& pBuffer, const RHI::BufferViewDesc& desc)
+	{
+		auto pView = std::make_shared<DXRHIBufferView>(*pBuffer, desc, pBuffer);
+		if (!pView->Init())
+			return nullptr;
+		return pView;
+	}
+
+	RHI::Ref<RHI::TextureView> DXRHIDevice::CreateTextureViewImpl(const RHI::Ref<RHI::Texture>& pTexture, const RHI::TextureViewDesc& desc)
+	{
+		auto pView = std::make_shared<DXRHITextureView>(*pTexture, desc, pTexture);
+		if (!pView->Init())
+			return nullptr;
+		return pView;
+	}
+
+	uint32 DXRHIDevice::GetNullBindlessIndex(RHI::ShaderBindingKind kind) const
+	{
+		return DXRHINullViews::GetIndex(kind);
 	}
 
 	std::unique_ptr<RHI::CommandContext> DXRHIDevice::BeginCommandContextImpl(const std::string& name, RHI::QueueType queueType)

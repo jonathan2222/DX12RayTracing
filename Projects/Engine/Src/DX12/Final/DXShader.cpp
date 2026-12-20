@@ -3,6 +3,7 @@
 
 #include "Utils/Utils.h"
 #include "Core/LaunchArguments.h"
+#include "Graphics/RHI/RHIShaderPreprocessor.h"
 
 #include <fstream>
 #include <sstream>
@@ -97,7 +98,7 @@ bool RS::DX12::DXShader::Create(const RHI::ShaderDesc& description)
 		for (const auto& entry : std::filesystem::directory_iterator(path))
 		{
 			if (!CreateShaderPartsFromFile(entry.path(), remainingTypesToCompile,
-				types, totalTypesSeen, false, entryPointsStringArray, shaderPath, shaderParts, description.defines))
+				types, totalTypesSeen, false, entryPointsStringArray, shaderPath, shaderParts, description.defines, description.bindings))
 				return false;
 		}
 
@@ -109,7 +110,7 @@ bool RS::DX12::DXShader::Create(const RHI::ShaderDesc& description)
 		if (std::filesystem::exists(path))
 		{
 			if (!CreateShaderPartsFromFile(path, remainingTypesToCompile,
-				types, totalTypesSeen, true, entryPointsStringArray, shaderPath, shaderParts, description.defines))
+				types, totalTypesSeen, true, entryPointsStringArray, shaderPath, shaderParts, description.defines, description.bindings))
 				return false;
 		}
 		else
@@ -130,7 +131,7 @@ bool RS::DX12::DXShader::Create(const RHI::ShaderDesc& description)
 			if (eStem == stem)
 			{
 				if (!CreateShaderPartsFromFile(filePath, remainingTypesToCompile,
-					types, totalTypesSeen, false, entryPointsStringArray, shaderPath, shaderParts, description.defines))
+					types, totalTypesSeen, false, entryPointsStringArray, shaderPath, shaderParts, description.defines, description.bindings))
 					return false;
 			}
 		}
@@ -258,7 +259,7 @@ ID3D12ShaderReflection* RS::DX12::DXShader::GetReflection(ShaderTypeFlag type, b
 bool RS::DX12::DXShader::CreateShaderPartsFromFile(const std::filesystem::path& filePath, ShaderTypeFlags& remainingTypesToCompile,
 	ShaderTypeFlags& finalTypes, ShaderTypeFlags& totalTypesSeen, bool isTheOnlyFile,
 	const EntryPointsStringArray& entryPointStrings, const std::string& shaderPath, std::vector<PartData>& shaderPartsOut,
-	const std::vector<std::string>& defines)
+	const std::vector<std::string>& defines, const RHI::ShaderBindingLayout* pBindings)
 {
 	// Load shader and its types.
 	if (!CheckValidExtension(filePath))
@@ -267,7 +268,9 @@ bool RS::DX12::DXShader::CreateShaderPartsFromFile(const std::filesystem::path& 
 		return false;
 	}
 
-	File file = ReadFile(filePath.string(), defines);
+	File file = ReadFile(filePath.string(), defines, pBindings);
+	if (!file.pData)
+		return false;
 
 	ShaderTypeFlags typesInFile = GetShaderTypesFromFile(file, entryPointStrings);
 
@@ -460,6 +463,8 @@ bool RS::DX12::DXShader::CheckValidExtension(const std::filesystem::path& path)
 			if (ext == extension)
 				return true;
 		}
+		if (extension == RHI::ShaderPreprocessor::Extension)
+			return true;
 	}
 	return false;
 }
@@ -493,7 +498,7 @@ std::optional<RS::DX12::DXShader::PartData> RS::DX12::DXShader::CompileShaderPar
 	std::wstring directory = path.parent_path().wstring();
 	std::wstring sourceName = file.name.empty() ? L"" : Utils::ToWString(file.name);
 	std::wstring entryPoint = L"Main";
-	std::wstring version = L"6_0";
+	std::wstring version = file.isRShader ? L"6_6" : L"6_0";
 	std::vector<LPCWSTR> arguments;
 
 	uint32 typeIndex = Utils::IndexOfPow2Bit(type);
@@ -616,6 +621,15 @@ std::optional<RS::DX12::DXShader::PartData> RS::DX12::DXShader::CompileShaderPar
 		DXCallVerbose(utils->CreateReflection(&reflectionData, IID_PPV_ARGS(&partData.pReflection)));
 	}
 
+	if (file.pBindings && partData.pReflection && !ValidateBindingsReflection(partData.pReflection, *file.pBindings, file.name))
+	{
+		DX12_RELEASE(partData.pReflection);
+		DX12_RELEASE(partData.pShaderObject);
+		DX12_RELEASE(partData.pPDBData);
+		DX12_RELEASE(partData.pPDBPathFromCompiler);
+		return {};
+	}
+
 	//m_ShaderParts.push_back(partData);
 
 	return partData;
@@ -651,7 +665,7 @@ RS::DX12::DXShader::EntryPointsStringArray RS::DX12::DXShader::ConstructEntryPoi
 	return result;
 }
 
-RS::DX12::DXShader::File RS::DX12::DXShader::ReadFile(const std::string& path, const std::vector<std::string>& defines)
+RS::DX12::DXShader::File RS::DX12::DXShader::ReadFile(const std::string& path, const std::vector<std::string>& defines, const RHI::ShaderBindingLayout* pBindings)
 {
 	File file;
 	if (std::filesystem::exists(path) == false)
@@ -660,37 +674,75 @@ RS::DX12::DXShader::File RS::DX12::DXShader::ReadFile(const std::string& path, c
 		return file;
 	}
 
+	std::ifstream stream(path, std::ios::binary);
+	if (!stream.is_open())
+	{
+		LOG_ERROR("Failed to read shader file! Path: {}", path);
+		return file;
+	}
+	std::string source((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+
 	// For debug purposes.
 	file.name = path;
 
-	std::ifstream stream(path, std::ios::binary | std::ios::ate);
-	if (stream.is_open())
+	// .rshader files: generate the bindings declarations (see RHIShaderPreprocessor.h).
+	if (RHI::ShaderPreprocessor::IsRShaderPath(path))
 	{
-		file.size = stream.tellg();
-		stream.seekg(0, std::ios::beg);
-
-		// Get defines string
-		std::string definesStr;
-		for (const std::string& define : defines)
-			definesStr += Utils::Format("#define {}\n", define);
-		uint64 defSize = definesStr.size();
-
-		file.pData = new uint8[defSize+file.size];
-		stream.read((char*)(file.pData+defSize), file.size);
-
-		// Add defines string to data
-		RS_ASSERT(definesStr.copy((char*)file.pData, defSize, 0) == defSize);
-		file.size += defSize;
-
-		return file;
-	}
-	else
-	{
-		LOG_ERROR("Failed to read file!");
-		return file;
+		std::string processed;
+		std::string error;
+		if (!RHI::ShaderPreprocessor::Process(source, path, pBindings, processed, error))
+		{
+			LOG_ERROR("Failed to preprocess shader '{}':\n{}", path, error);
+			file.name.clear();
+			return file;
+		}
+		source = std::move(processed);
+		file.isRShader = true;
+		file.pBindings = pBindings;
 	}
 
+	// Get defines string
+	std::string definesStr;
+	for (const std::string& define : defines)
+		definesStr += Utils::Format("#define {}\n", define);
+
+	const std::string data = definesStr + source;
+	file.size = data.size();
+	file.pData = new uint8[file.size];
+	memcpy(file.pData, data.data(), file.size);
 	return file;
+}
+
+bool RS::DX12::DXShader::ValidateBindingsReflection(ID3D12ShaderReflection* pReflection, const RHI::ShaderBindingLayout& layout, const std::string& path)
+{
+	ID3D12ShaderReflectionConstantBuffer* pBuffer = pReflection->GetConstantBufferByName(RHI::ShaderBindingLayout::ConstantBufferName);
+	D3D12_SHADER_BUFFER_DESC bufferDesc = {};
+	if (!pBuffer || FAILED(pBuffer->GetDesc(&bufferDesc)))
+		return true; // The stage does not read the constant buffer.
+
+	bool valid = true;
+	for (const RHI::ShaderBindingEntry& entry : layout.GetEntries())
+	{
+		if (entry.kind == RHI::ShaderBindingKind::Constant)
+			continue;
+		const std::string name = RHI::IsResource(entry.kind) ? "RS_Index_" + entry.name : entry.name;
+		ID3D12ShaderReflectionVariable* pVariable = pBuffer->GetVariableByName(name.c_str());
+		D3D12_SHADER_VARIABLE_DESC variableDesc = {};
+		if (!pVariable || FAILED(pVariable->GetDesc(&variableDesc)))
+			continue;
+		if (variableDesc.StartOffset != entry.cbufferOffset)
+		{
+			LOG_ERROR("Shader '{}': '{}' of the bindings struct '{}' is at byte {} in the constant buffer, but the engine packs it at byte {}. "
+				"This is an engine bug in ShaderBindingLayout.", path, entry.name, layout.GetName(), variableDesc.StartOffset, entry.cbufferOffset);
+			valid = false;
+		}
+	}
+	if (bufferDesc.Size > layout.GetConstantBufferSize())
+	{
+		LOG_ERROR("Shader '{}': the bindings constant buffer is {} bytes, but the engine uploads {}.", path, bufferDesc.Size, layout.GetConstantBufferSize());
+		valid = false;
+	}
+	return valid;
 }
 
 std::string RS::DX12::DXShader::TypesToString(ShaderTypeFlags types)

@@ -339,6 +339,8 @@ namespace RS::DX12
 			Graphics().SetPrimitiveTopology(dxPipeline.GetDefaultTopology());
 		m_pGraphicsPipeline = &dxPipeline;
 		m_IsComputeBound = false;
+		m_pBoundGraphicsPipeline = &pipeline;
+		m_IsComputePipelineBound = false;
 	}
 
 	void DXRHICommandContext::SetPipeline(RHI::ComputePipeline& pipeline)
@@ -349,6 +351,8 @@ namespace RS::DX12
 		Compute().SetPipelineState(dxPipeline.GetPSO());
 		m_pComputePipeline = &dxPipeline;
 		m_IsComputeBound = true;
+		m_pBoundComputePipeline = &pipeline;
+		m_IsComputePipelineBound = true;
 	}
 
 	void DXRHICommandContext::SetRenderTargets(std::span<RHI::Texture* const> colorTargets, RHI::Texture* pDepthTarget, bool depthReadOnly)
