@@ -1,11 +1,9 @@
 #include "PreCompiled.h"
 #include "Scene/SpriteRenderer.h"
 
-#include "Core/CorePlatform.h"
 #include "Graphics/RenderCore.h"
 #include "Profiler/Profiler.h"
-
-#include <filesystem>
+#include "Render/Renderer.h"
 
 namespace RS
 {
@@ -66,16 +64,11 @@ namespace RS
 			if (!m_pDepthPipeline)
 				RS_LOG_ERROR("SpriteRenderer: failed to create the depth tested pipeline. 3D views draw without a depth test.");
 		}
-
-		const uint32 white = 0xFFFFFFFF;
-		m_pWhiteTexture = pDevice->CreateTexture2D("Sprite White", 1, 1, Format::RGBA8_UNORM, &white);
 		return true;
 	}
 
 	void SpriteRenderer::Release()
 	{
-		m_Textures.clear();
-		m_pWhiteTexture.reset();
 		m_pPipeline.reset();
 		m_pDepthPipeline.reset();
 	}
@@ -115,13 +108,14 @@ namespace RS
 		list.pPipeline = depthTest ? m_pDepthPipeline : m_pPipeline;
 		list.viewProjection = viewProjection;
 		list.vertices.reserve(items.size() * 6);
+		TextureCache& textures = Renderer::Get()->GetTextures();
 
 		// Build the vertices, and the runs of sprites that share a texture.
 		static const glm::vec2 corners[6] = { {-0.5f, -0.5f}, {0.5f, -0.5f}, {0.5f, 0.5f}, {-0.5f, -0.5f}, {0.5f, 0.5f}, {-0.5f, 0.5f} };
 		for (const Item& item : items)
 		{
 			const SpriteComponent* pSprite = item.pSprite;
-			const RHI::Ref<RHI::Texture>& pTexture = pSprite->texture.empty() ? m_pWhiteTexture : GetTexture(pSprite->texture);
+			const RHI::Ref<RHI::Texture>& pTexture = pSprite->texture.empty() ? textures.GetWhite() : textures.Get(pSprite->texture);
 			if (list.batches.empty() || list.batches.back().pTexture != pTexture)
 				list.batches.push_back({ pTexture, (uint32)list.vertices.size(), 0 });
 
@@ -166,30 +160,5 @@ namespace RS
 			return;
 		for (const SpriteDrawList::Batch& batch : list.batches)
 			builder.Read(batch.pTexture);
-	}
-
-	const RHI::Ref<RHI::Texture>& SpriteRenderer::GetTexture(const std::string& path)
-	{
-		auto it = m_Textures.find(path);
-		if (it != m_Textures.end())
-			return it->second;
-
-		RHI::Device* pDevice = RHI::GetDevice();
-		RHI::Ref<RHI::Texture> pTexture;
-		// The application's assets first, then the engine's.
-		const bool inProject = std::filesystem::exists(Engine::GetDataFilePath(false) + RS_TEXTURE_PATH + path);
-		const bool inEngine = !inProject && std::filesystem::exists(Engine::GetDataFilePath(true) + RS_TEXTURE_PATH + path);
-		std::unique_ptr<CorePlatform::Image> pImage;
-		if (inProject || inEngine)
-			pImage = CorePlatform::LoadImageData(path, Format::RGBA8_UNORM, CorePlatform::ImageFlag::NONE, inEngine);
-		if (pImage && pImage->pData)
-			pTexture = pDevice->CreateTexture2D(path, pImage->width, pImage->height, pImage->format, pImage->pData);
-		if (!pTexture)
-		{
-			RS_LOG_WARNING("SpriteRenderer: could not load the texture '{}'. It is drawn magenta.", path);
-			const uint32 magenta = 0xFFFF00FF;
-			pTexture = pDevice->CreateTexture2D(path + " (missing)", 1, 1, Format::RGBA8_UNORM, &magenta);
-		}
-		return m_Textures[path] = std::move(pTexture);
 	}
 }

@@ -44,7 +44,8 @@ namespace RS
 		None,
 		Color,		// Vec3/Vec4: a color picker.
 		Angle,		// Float/Vec3: degrees.
-		AssetPath,	// String: a file name.
+		AssetPath,	// String: a file name in the Textures folder (or an application texture, "@Name").
+		MeshPath,	// String: a built-in mesh ("@Cube", ...) or a file in the Models folder.
 	};
 
 	struct FieldInfo

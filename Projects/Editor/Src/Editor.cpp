@@ -434,6 +434,25 @@ RS::ECS::Entity RSE::Editor::AddEntity(const std::string& name, bool withSprite,
     return entity;
 }
 
+RS::ECS::Entity RSE::Editor::AddMeshEntity(const std::string& name, const std::string& mesh, RS::ECS::Entity parent, std::optional<glm::vec3> worldPosition)
+{
+    RS::ECS::Entity entity = AddEntity(name, false, parent, worldPosition);
+    if (!entity)
+        return entity;
+
+    RS::ECS::Registry& registry = GetLevel()->GetRegistry();
+    // Built-in meshes are 1 unit across; a new sprite is 100. Same hue spread as new sprites.
+    registry.Get<RS::TransformComponent>(entity).scale = glm::vec3(100.f);
+    const float hue = std::fmod(0.61803398875f * (float)m_CreatedEntityCount, 1.f);
+    ImVec4 color(1.f, 1.f, 1.f, 1.f);
+    ImGui::ColorConvertHSVtoRGB(hue, 0.45f, 0.95f, color.x, color.y, color.z);
+    RS::MeshComponent& component = registry.Add<RS::MeshComponent>(entity);
+    component.mesh = mesh;
+    component.color = glm::vec4(color.x, color.y, color.z, 1.f);
+    RS::TransformSystem::UpdateSubtree(registry, entity);
+    return entity;
+}
+
 RS::LayerId RSE::Editor::AddLayer()
 {
     RS::Level* pLevel = GetLevel();

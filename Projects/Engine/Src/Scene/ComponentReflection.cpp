@@ -59,6 +59,13 @@ namespace RS
 			.Field("Color", &SpriteComponent::color, FieldHint::Color)
 			.Field("Texture", &SpriteComponent::texture, FieldHint::AssetPath)
 			.Field("Visible", &SpriteComponent::visible);
+
+		Register<MeshComponent>("Mesh")
+			.Field("Mesh", &MeshComponent::mesh, FieldHint::MeshPath)
+			.Field("Texture", &MeshComponent::texture, FieldHint::AssetPath)
+			.Field("Color", &MeshComponent::color, FieldHint::Color)
+			.Field("Cast Shadows", &MeshComponent::castShadows)
+			.Field("Visible", &MeshComponent::visible);
 	}
 
 	const std::vector<ComponentInfo>& ComponentReflection::GetAll()

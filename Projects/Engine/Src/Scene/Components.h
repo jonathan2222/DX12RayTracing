@@ -63,4 +63,16 @@ namespace RS
 		std::string	texture;						// File in the Textures asset folder. Empty: plain color.
 		bool		visible = true;
 	};
+
+	// A 3D mesh drawn at the entity's world transform (Scene/MeshRenderer.h). Names, not handles, so the editor, the
+	// remote commands and level files can set them; the renderer turns them into MeshRegistry handles.
+	struct MeshComponent
+	{
+		std::string	mesh = "@Cube";					// "@Cube", "@Sphere", "@Plane", or an FBX file in the Models folder.
+		std::string	texture;						// File in the Textures folder, or an application texture ("@Name").
+													// Empty: plain color.
+		glm::vec4	color = glm::vec4(1.f);			// Multiplied with the texture.
+		bool		castShadows = true;				// For the shadow passes to come.
+		bool		visible = true;
+	};
 }

@@ -2,7 +2,9 @@
 
 #include "Graphics/RHI/RHI.h"
 #include "Render/ImGuiRenderer.h"
+#include "Render/MeshRegistry.h"
 #include "Render/RenderGraph.h"
+#include "Render/TextureCache.h"
 
 #include <atomic>
 
@@ -56,6 +58,7 @@ namespace RS
 		bool singleThreaded = false;	// Render on the calling thread inside SubmitFrame (-singleThreadedRender).
 		uint32 framesInFlight = 2;		// GPU frames that may be queued before the render thread waits for the GPU.
 		RenderDoc* pRenderDoc = nullptr;// Frame captures are started and ended around each rendered frame.
+		MeshRegistryDesc meshes;		// Capacity of the shared geometry buffers.
 	};
 
 	class Renderer
@@ -76,8 +79,13 @@ namespace RS
 		bool IsRenderThread() const;
 
 		// ------------------------------------------ Game thread, during a frame ------------------------------------------
-		// The render graph of the frame being built. Game thread only.
+		// The render graph of the frame being built. Game thread only. It starts with the "Mesh Uploads" pass when
+		// meshes are waiting to be uploaded.
 		RenderGraph& GetGraph();
+		// The meshes in the shared geometry buffers (see MeshRegistry.h). Game thread only.
+		MeshRegistry& GetMeshes() { return m_Meshes; }
+		// Textures by file name or registered name (see TextureCache.h). Game thread only.
+		TextureCache& GetTextures() { return m_Textures; }
 		// Adds a custom pass to the graph: 'execute' records with automatic state tracking on the render thread.
 		void AddPass(const std::string& name, PassFunction execute);
 		// The texture shown this frame (needs TextureUsage::ShaderResource and RenderTarget, for ImGui). The ImGui of
@@ -149,6 +157,8 @@ namespace RS
 		std::deque<uint64> m_FrameFences;
 		// Render thread: the transient resources of the graphs.
 		RGResourcePool m_ResourcePool;
+		MeshRegistry m_Meshes;			// Game thread (the upload pass runs on the render thread).
+		TextureCache m_Textures;		// Game thread.
 		RGSettings m_GraphSettings;		// Game thread. Copied into each FrameData.
 
 		std::atomic<bool> m_GraphDumpRequested = false;

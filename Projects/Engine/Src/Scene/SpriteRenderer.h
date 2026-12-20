@@ -35,8 +35,8 @@ namespace RS
 
 		The draw list holds everything it draws with (vertices, textures, pipeline), so it can outlive the level's state.
 
-		Textures are loaded from the Textures asset folder the first time a sprite uses them and kept until Release.
-		A texture that cannot be loaded is drawn magenta.
+		Textures come from Renderer::GetTextures(): files from the Textures asset folder, loaded the first time a sprite
+		uses them, or textures the application registered ("@Name"). A texture that cannot be loaded is drawn magenta.
 	*/
 	struct SpriteRenderOptions
 	{
@@ -96,13 +96,8 @@ namespace RS
 		uint32 GetLastDrawCount() const { return m_LastDrawCount; }
 
 	private:
-		const RHI::Ref<RHI::Texture>& GetTexture(const std::string& path);
-
-	private:
 		RHI::Ref<RHI::GraphicsPipeline>	m_pPipeline;
 		RHI::Ref<RHI::GraphicsPipeline>	m_pDepthPipeline;	// Null without a depth format.
-		RHI::Ref<RHI::Texture>			m_pWhiteTexture;
-		std::unordered_map<std::string, RHI::Ref<RHI::Texture>> m_Textures;
 		uint32							m_LastSpriteCount = 0;
 		uint32							m_LastDrawCount = 0;
 	};

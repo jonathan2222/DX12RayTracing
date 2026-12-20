@@ -1,0 +1,34 @@
+#pragma once
+
+#include "Graphics/RHI/RHI.h"
+
+#include <string>
+#include <unordered_map>
+
+namespace RS
+{
+	/*
+		Textures by name, for components that name their texture (SpriteComponent, MeshComponent). Game thread only.
+		- A file name loads the file from the Textures folder (the application's, then the engine's) the first time.
+		  A file that cannot be loaded gives a magenta texture (and one warning).
+		- A name starting with '@' is a texture the application made and registered with SetNamed, for example one a
+		  compute pass writes ("@SandboxPattern"). Until it is registered it is magenta.
+	*/
+	class TextureCache
+	{
+	public:
+		const RHI::Ref<RHI::Texture>& Get(const std::string& name);
+		// Registers (or replaces, or with null removes) a texture made by the application. 'name' starts with '@'.
+		void SetNamed(const std::string& name, const RHI::Ref<RHI::Texture>& pTexture);
+		const RHI::Ref<RHI::Texture>& GetWhite();
+		void Clear();
+
+	private:
+		const RHI::Ref<RHI::Texture>& GetMissing();
+
+		std::unordered_map<std::string, RHI::Ref<RHI::Texture>> m_Files;
+		std::unordered_map<std::string, RHI::Ref<RHI::Texture>> m_Named;
+		RHI::Ref<RHI::Texture> m_pWhite;
+		RHI::Ref<RHI::Texture> m_pMissing;
+	};
+}

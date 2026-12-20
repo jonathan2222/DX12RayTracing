@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Graphics/RHI/RHI.h"
+#include "Scene/MeshRenderer.h"
 #include "Scene/SpriteRenderer.h"
 
 #include "EditorCamera.h"
@@ -79,6 +80,7 @@ namespace RSE
 
 	private:
 		RS::SpriteRenderer						m_SpriteRenderer;
+		RS::MeshRenderer						m_MeshRenderer;
 		RS::RHI::Ref<RS::RHI::Texture>			m_pRenderTarget;
 		RS::RHI::Ref<RS::RHI::Texture>			m_pDepthTarget;
 

@@ -63,6 +63,9 @@ namespace RSE
 		// places it in the world (converted to the parent's space); otherwise it is at the parent's origin.
 		RS::ECS::Entity AddEntity(const std::string& name, bool withSprite, RS::ECS::Entity parent = RS::ECS::NullEntity,
 			std::optional<glm::vec3> worldPosition = std::nullopt);
+		// AddEntity with a MeshComponent showing 'mesh' ("@Cube", an FBX file, ...), scaled to the size of a new sprite.
+		RS::ECS::Entity AddMeshEntity(const std::string& name, const std::string& mesh, RS::ECS::Entity parent = RS::ECS::NullEntity,
+			std::optional<glm::vec3> worldPosition = std::nullopt);
 		RS::LayerId AddLayer();
 		void DeleteSelection();
 		void DuplicateSelection();

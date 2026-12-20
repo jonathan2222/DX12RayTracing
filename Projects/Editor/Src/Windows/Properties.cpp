@@ -6,6 +6,9 @@
 #include "GUI/IconsFontAwesome6.h"
 #include "Scene/ComponentReflection.h"
 #include "Scene/Systems.h"
+#include "Render/MeshAsset.h"
+
+#include <filesystem>
 
 using namespace RS;
 
@@ -19,6 +22,29 @@ namespace
 		ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 80.f);
 		ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
 		return true;
+	}
+
+	// The meshes a MeshComponent can name: the built-in ones, then the .fbx files of the application's and the engine's
+	// Models folders. Read again each time the list is opened.
+	std::vector<std::string> ListMeshes()
+	{
+		std::vector<std::string> names = MeshAsset::GetBuiltInNames();
+		for (bool internal : { false, true })
+		{
+			std::error_code error;
+			const std::filesystem::path folder = Engine::GetDataFilePath(internal) + RS_MODEL_PATH;
+			for (const auto& entry : std::filesystem::directory_iterator(folder, error))
+			{
+				if (!entry.is_regular_file())
+					continue;
+				std::string extension = entry.path().extension().string();
+				std::transform(extension.begin(), extension.end(), extension.begin(), [](char c) { return (char)std::tolower((unsigned char)c); });
+				const std::string name = entry.path().filename().string();
+				if (extension == ".fbx" && std::find(names.begin(), names.end(), name) == names.end())
+					names.push_back(name);
+			}
+		}
+		return names;
 	}
 
 	void PropertyLabel(const char* label)
@@ -214,16 +240,19 @@ bool RSE::Properties::DrawField(const FieldInfo& field, void* pComponent)
 	case FieldType::String:
 	{
 		std::string& value = *static_cast<std::string*>(pValue);
-		if (field.hint != FieldHint::AssetPath)
+		const bool isMesh = field.hint == FieldHint::MeshPath;
+		if (field.hint != FieldHint::AssetPath && !isMesh)
 			return Widgets::InputString("##v", value);
 
-		// Asset paths change only when the edit is done, so a half typed name is not loaded as a texture.
+		// Asset paths change only when the edit is done, so a half typed name is not loaded.
 		static ImGuiID s_EditingId = 0;
 		static std::string s_Editing;
 		static std::string s_Scratch;
 		const ImGuiID id = ImGui::GetID("##v");
 		std::string& text = s_EditingId == id ? s_Editing : (s_Scratch = value);
-		Widgets::InputString("##v", text, 0, "File in the Textures folder");
+		if (isMesh)
+			ImGui::SetNextItemWidth(std::max(ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.x, 20.f));
+		Widgets::InputString("##v", text, 0, isMesh ? "@Cube or a file in the Models folder" : "File in the Textures folder");
 		if (ImGui::IsItemActivated())
 		{
 			s_EditingId = id;
@@ -239,7 +268,26 @@ bool RSE::Properties::DrawField(const FieldInfo& field, void* pComponent)
 			}
 			s_EditingId = 0;
 		}
-		ImGui::SetItemTooltip("A file name in the Textures asset folder, for example test.png. Empty: no texture.");
+		if (!isMesh)
+		{
+			ImGui::SetItemTooltip("A file name in the Textures asset folder, for example test.png, or a texture the application "
+				"made (@Name). Empty: no texture.");
+			return changed;
+		}
+		ImGui::SetItemTooltip("A built-in mesh (@Cube, @Sphere, @Plane) or an FBX file in the Models asset folder, for example Suzanne.fbx.");
+		ImGui::SameLine();
+		if (ImGui::BeginCombo("##pick", nullptr, ImGuiComboFlags_NoPreview | ImGuiComboFlags_PopupAlignLeft))
+		{
+			for (const std::string& name : ListMeshes())
+			{
+				if (ImGui::Selectable(name.c_str(), name == value) && name != value)
+				{
+					value = name;
+					changed = true;
+				}
+			}
+			ImGui::EndCombo();
+		}
 		return changed;
 	}
 	}

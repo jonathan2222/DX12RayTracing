@@ -125,9 +125,8 @@ glm::mat4 RS::Camera::GetMatrix() const
 
 glm::mat4 RS::Camera::GetProjection() const
 {
-	glm::mat4 proj = glm::perspectiveRH(m_Fov, m_Aspect, m_NearPlane, m_FarPlane);
-	//proj[1][1] *= -1;
-	return proj;
+	// Reversed depth (near is 1, far is 0), as the engine's depth states expect: far and near swapped.
+	return glm::perspectiveRH_ZO(m_Fov, m_Aspect, m_FarPlane, m_NearPlane);
 }
 
 glm::mat4 RS::Camera::GetView() const

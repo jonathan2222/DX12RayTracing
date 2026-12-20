@@ -26,6 +26,7 @@ namespace RS
 		m_Quit = false;
 		m_Busy = false;
 		m_pBuilding = std::make_unique<FrameData>();
+		m_Meshes.Init(m_Desc.meshes);
 		m_IsInitialized = true;
 		RegisterRemoteCommands();
 
@@ -75,6 +76,8 @@ namespace RS
 		m_pBuilding.reset();
 		m_FrameFences.clear();
 		m_ResourcePool.Clear();
+		m_Meshes.Release();
+		m_Textures.Clear();
 		m_RenderThreadId = {};
 		m_IsInitialized = false;
 
@@ -141,6 +144,12 @@ namespace RS
 		}
 		pFrame->frameIndex = ++m_SubmittedFrames;
 		pFrame->graphSettings = m_GraphSettings;
+
+		// The next frame's graph starts with the uploads of the meshes made so far. Frames up to 'completed' are done
+		// on the GPU: frame R waited for frame R - framesInFlight before it was recorded.
+		const uint64 rendered = GetRenderedFrameCount();
+		const uint64 completed = rendered > m_Desc.framesInFlight ? rendered - m_Desc.framesInFlight : 0;
+		m_Meshes.AddUploadPass(*m_pBuilding->pGraph, m_SubmittedFrames + 1, completed);
 #if RS_PROFILER_ENABLED
 		pFrame->profilerFrameIndex = Profiler::GetFrameIndex();
 #endif

@@ -86,6 +86,7 @@ void RSE::Canvas::Init()
 {
 	RS_ASSERT(RHI::GetDevice(), "Canvas: the RHI device must be created before the editor windows.");
 	m_SpriteRenderer.Init(s_TargetFormat, s_DepthFormat);
+	m_MeshRenderer.Init(s_TargetFormat, s_DepthFormat);
 	CreateRenderTargets(std::max(Display::Get()->GetWidth(), 1u), std::max(Display::Get()->GetHeight(), 1u));
 	RegisterRemoteCommands();
 }
@@ -100,6 +101,7 @@ void RSE::Canvas::Release()
 	m_pRenderTarget.reset();
 	m_pDepthTarget.reset();
 	m_SpriteRenderer.Release();
+	m_MeshRenderer.Release();
 }
 
 void RSE::Canvas::Update()
@@ -123,10 +125,16 @@ void RSE::Canvas::Update()
 
 	const bool use3D = !m_Camera.Is2D() && m_pDepthTarget;
 
-	// The sprites are collected now; the pass draws them on the render thread while the level changes for the next frame.
+	// The meshes and sprites are collected now; the pass draws them on the render thread while the level changes for
+	// the next frame. Meshes first, so transparent sprites blend over them.
 	SpriteDrawList sprites;
+	MeshDrawList meshes;
 	if (Level* pLevel = Editor::Get()->GetLevel())
 	{
+		MeshRenderOptions meshOptions;
+		meshOptions.depthTest = use3D;
+		meshes = m_MeshRenderer.Extract(*pLevel, m_Camera.GetViewProjection(), meshOptions);
+
 		SpriteRenderOptions options;
 		if (use3D)
 		{
@@ -140,6 +148,7 @@ void RSE::Canvas::Update()
 
 	// ImGui shows the target later in the frame; the graph puts it in the state each pass needs.
 	auto pSprites = std::make_shared<const SpriteDrawList>(std::move(sprites));
+	auto pMeshes = std::make_shared<const MeshDrawList>(std::move(meshes));
 	struct CanvasPassData { RGTexture target, depth; };
 	Renderer::Get()->GetGraph().AddPass<CanvasPassData>("Canvas", RGQueue::Graphics,
 		[&](RGBuilder& builder, CanvasPassData& data)
@@ -148,8 +157,9 @@ void RSE::Canvas::Update()
 			if (use3D)
 				data.depth = builder.Write(m_pDepthTarget, RHI::ResourceState::DepthWrite);
 			SpriteRenderer::DeclareReads(builder, *pSprites);
+			MeshRenderer::DeclareReads(builder, *pMeshes);
 		},
-		[pSprites, width, height](const CanvasPassData& data, RGContext& ctx)
+		[pSprites, pMeshes, width, height](const CanvasPassData& data, RGContext& ctx)
 		{
 			RHI::CommandContext& context = ctx.GetCommandContext();
 			RHI::Texture& target = ctx.Get(data.target);
@@ -159,6 +169,7 @@ void RSE::Canvas::Update()
 				context.ClearDepth(*pDepth);
 			context.SetRenderTarget(&target, pDepth);
 			context.SetViewportAndScissor(0, 0, width, height);
+			MeshRenderer::Draw(context, *pMeshes);
 			SpriteRenderer::Draw(context, *pSprites);
 		});
 }
@@ -274,6 +285,13 @@ void RSE::Canvas::DrawToolbar()
 		pEditor->Defer([pEditor, position]() { pEditor->AddEntity("Sprite", true, ECS::NullEntity, position); });
 	}
 	ImGui::SetItemTooltip("Add a sprite in the middle of the view, to the selected layer.");
+	if (ImGui::Button(ICON_FA_CUBE " Mesh"))
+	{
+		const glm::vec3 position = m_Camera.GetFocus();
+		pEditor->Defer([pEditor, position]() { pEditor->AddMeshEntity("Cube", "@Cube", ECS::NullEntity, position); });
+	}
+	ImGui::SetItemTooltip("Add a cube (a MeshComponent with the built-in mesh @Cube) in the middle of the view, to the selected layer.\n"
+		"Its Mesh field takes @Cube, @Sphere, @Plane or an FBX file in the Models folder.");
 	if (ImGui::Button(ICON_FA_EXPAND " Reset View"))
 		m_Camera.Reset();
 	if (ImGui::Button(ICON_FA_CROSSHAIRS " Frame"))
@@ -303,7 +321,8 @@ void RSE::Canvas::DrawToolbar()
 		ImGui::TextDisabled("Zoom %.0f%%", m_Camera.zoom * 100.f);
 	else
 		ImGui::TextDisabled("Distance %.0f", m_Camera.distance);
-	ImGui::TextDisabled("|  %u sprites, %u draws", m_SpriteRenderer.GetLastSpriteCount(), m_SpriteRenderer.GetLastDrawCount());
+	ImGui::TextDisabled("|  %u sprites, %u draws, %u meshes", m_SpriteRenderer.GetLastSpriteCount(), m_SpriteRenderer.GetLastDrawCount(),
+		m_MeshRenderer.GetLastMeshCount());
 	if (ImGui::IsWindowHovered() && m_ImageSize.x > 0.f)
 	{
 		const ImVec2 mouse = ImGui::GetMousePos();
