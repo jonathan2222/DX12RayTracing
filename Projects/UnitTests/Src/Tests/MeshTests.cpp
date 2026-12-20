@@ -9,6 +9,8 @@
 #include "Scene/Components.h"
 #include "Scene/Level.h"
 #include "Scene/MeshRenderer.h"
+#include "Core/Console.h"
+#include "Core/JobSystem.h"
 
 /*
 	Tests for meshes: the range allocator of the geometry buffers, mesh assets (built-ins, FBX files, vertex merging),
@@ -218,8 +220,8 @@ TEST_CASE("Mesh renderer draws a MeshComponent once its mesh is uploaded", "[gpu
 
 		auto renderFrame = [&]()
 			{
-				auto pList = std::make_shared<const MeshDrawList>(meshRenderer.Extract(level, viewProjection, options));
 				RenderGraph& graph = pRenderer->GetGraph();
+				std::shared_ptr<const MeshDrawList> pList = meshRenderer.Extract(graph, level, viewProjection, options);
 				const RGTexture target = graph.Import(pTarget);
 				graph.AddPass("Meshes", RGQueue::Graphics,
 					[&](RGBuilder& builder)
@@ -233,7 +235,7 @@ TEST_CASE("Mesh renderer draws a MeshComponent once its mesh is uploaded", "[gpu
 						ctx->ClearColor(texture);
 						ctx->SetRenderTarget(&texture, nullptr);
 						ctx->SetViewportAndScissor(0, 0, 4, 4);
-						MeshRenderer::Draw(ctx.GetCommandContext(), *pList);
+						MeshRenderer::Draw(ctx, *pList);
 					});
 				RHI::Ref<RHI::Buffer> pBuffer = pReadback;
 				graph.AddPass("Readback", RGQueue::Graphics,
@@ -266,5 +268,131 @@ TEST_CASE("Mesh renderer draws a MeshComponent once its mesh is uploaded", "[gpu
 		meshRenderer.Release();
 	}
 	Renderer::Get()->Release();
+	CHECK(errors.GetCount() == 0);
+}
+
+TEST_CASE("Mesh renderer culls instances outside the view on the GPU", "[gpu][mesh][renderer]")
+{
+	REQUIRE_TEST_DEVICE(pDevice);
+	Test::ErrorLogCounter errors;
+	Renderer::Get()->Init(RendererDesc{});
+	Renderer* pRenderer = Renderer::Get();
+	{
+		MeshRenderer meshRenderer;
+		REQUIRE(meshRenderer.Init(Format::RGBA8_UNORM));
+
+		// Three cubes (one batch): two in the view, one far to the side.
+		Level level("Cull Test");
+		const LayerId layer = level.CreateLayer("Layer");
+		for (float x : { 0.f, 0.5f, 100.f })
+		{
+			const ECS::Entity entity = level.CreateEntity("Cube", layer);
+			level.GetRegistry().Get<TransformComponent>(entity).position = glm::vec3(x, 0.f, 0.f);
+			level.GetRegistry().Get<TransformComponent>(entity).scale = glm::vec3(0.25f);
+			level.GetRegistry().Add<MeshComponent>(entity);
+		}
+		level.Update(0.f, false);
+
+		RHI::Ref<RHI::Texture> pTarget = pDevice->CreateTexture(RHI::TextureDesc::RenderTarget("Cull Test Target", 4, 4, Format::RGBA8_UNORM));
+		RHI::Ref<RHI::Buffer> pReadback = pDevice->CreateBuffer(RHI::BufferDesc::ReadbackBuffer("Cull Test Readback", 16));
+		REQUIRE(pTarget);
+		REQUIRE(pReadback);
+		const glm::mat4 viewProjection = glm::scale(glm::vec3(1.f, 1.f, 0.5f)) * glm::translate(glm::vec3(0.f, 0.f, 1.f));
+
+		// Draws the level and returns the instance count of the batch's indirect draw arguments.
+		auto renderFrame = [&]()
+			{
+				RenderGraph& graph = pRenderer->GetGraph();
+				std::shared_ptr<const MeshDrawList> pList = meshRenderer.Extract(graph, level, viewProjection);
+				REQUIRE(pList->batches.size() == 1);
+				CHECK(pList->batches[0].instanceCount == 3);
+				const RGTexture target = graph.Import(pTarget);
+				graph.AddPass("Meshes", RGQueue::Graphics,
+					[&](RGBuilder& builder)
+					{
+						builder.WriteRenderTarget(target);
+						MeshRenderer::DeclareReads(builder, *pList);
+					},
+					[target, pList](RGContext& ctx)
+					{
+						RHI::Texture& texture = ctx.Get(target);
+						ctx->ClearColor(texture);
+						ctx->SetRenderTarget(&texture, nullptr);
+						ctx->SetViewportAndScissor(0, 0, 4, 4);
+						MeshRenderer::Draw(ctx, *pList);
+					});
+				RHI::Ref<RHI::Buffer> pBuffer = pReadback;
+				const RGBuffer args = pList->args;
+				graph.AddPass("Read Arguments", RGQueue::Graphics,
+					[&](RGBuilder& builder)
+					{
+						builder.Read(target);	// After the draws.
+						builder.Read(args, RHI::ResourceState::CopySource);
+						builder.Write(pBuffer, RHI::ResourceState::CopyDest);
+						builder.SideEffect();
+					},
+					[args, pBuffer](RGContext& ctx) { ctx->CopyBufferRegion(*pBuffer, 0, ctx.Get(args), 0, 16); });
+				pRenderer->SubmitFrame();
+				pRenderer->Flush();
+				const uint32* pData = (const uint32*)pReadback->Map();
+				REQUIRE(pData);
+				const uint32 vertexCount = pData[0];
+				const uint32 instanceCount = pData[1];
+				pReadback->Unmap();
+				CHECK(vertexCount == 36);
+				return instanceCount;
+			};
+
+		CHECK(renderFrame() == 2);
+		Console::Get()->ExecuteCommand("r.meshCulling 0");
+		CHECK(renderFrame() == 3);
+		Console::Get()->ExecuteCommand("r.meshCulling 1");
+		CHECK(renderFrame() == 2);
+		meshRenderer.Release();
+	}
+	Renderer::Get()->Release();
+	CHECK(errors.GetCount() == 0);
+}
+
+TEST_CASE("Mesh renderer groups many meshes into batches in parallel", "[gpu][mesh][jobs]")
+{
+	REQUIRE_TEST_DEVICE(pDevice);
+	Test::ErrorLogCounter errors;
+	JobSystem::Get()->Init(3);
+	Renderer::Get()->Init(RendererDesc{});
+	{
+		MeshRenderer meshRenderer;
+		REQUIRE(meshRenderer.Init(Format::RGBA8_UNORM));
+
+		// 3000 cubes and 2000 spheres (several ranges of 1024), with 1000 more cubes in a hidden layer.
+		Level level("Batch Test");
+		const LayerId shown = level.CreateLayer("Shown");
+		const LayerId hidden = level.CreateLayer("Hidden");
+		for (uint32 i = 0; i < 6000; ++i)
+		{
+			const ECS::Entity entity = level.CreateEntity("Mesh", i < 5000 ? shown : hidden);
+			MeshComponent& mesh = level.GetRegistry().Add<MeshComponent>(entity);
+			mesh.mesh = (i % 5 < 2 && i < 5000) ? "@Sphere" : "@Cube";
+		}
+		level.GetLayer(hidden)->visible = false;
+		level.Update(0.f, false);
+
+		std::shared_ptr<const MeshDrawList> pList = meshRenderer.Extract(Renderer::Get()->GetGraph(), level, glm::mat4(1.f));
+		CHECK(pList->meshCount == 5000);
+		CHECK(pList->instanceCount == 5000);
+		REQUIRE(pList->batches.size() == 2);
+		uint32 cubes = 0, spheres = 0;
+		for (const MeshDrawList::Batch& batch : pList->batches)
+			(batch.pMesh->indexCount == 36 ? cubes : spheres) += batch.instanceCount;
+		CHECK(cubes == 3000);
+		CHECK(spheres == 2000);
+		CHECK(meshRenderer.GetLastBatchCount() == 2);
+
+		Renderer::Get()->SubmitFrame();
+		Renderer::Get()->Flush();
+		meshRenderer.Release();
+	}
+	Renderer::Get()->Release();
+	JobSystem::Get()->Release();
 	CHECK(errors.GetCount() == 0);
 }

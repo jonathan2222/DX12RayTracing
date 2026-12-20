@@ -25,6 +25,7 @@ public:
 private:
 	void Init();
 	void CreateLevel();
+	void UpdateMeshGrid(int32 size);
 	void CreatePatternPass();
 	void CreateRenderTargets(uint32 width, uint32 height);
 
@@ -32,6 +33,10 @@ private:
 	RS::Level m_Level;
 	RS::ECS::Entity m_Suzanne;
 	RS::MeshRenderer m_MeshRenderer;
+	// Sandbox.meshGrid: the stress test grid.
+	RS::LayerId m_GridLayer = RS::InvalidLayerId;
+	int32 m_GridSize = 0;
+	std::vector<RS::ECS::Entity> m_GridEntities;
 
 	RS::RHI::Ref<RS::RHI::Texture> m_pColorTarget;
 

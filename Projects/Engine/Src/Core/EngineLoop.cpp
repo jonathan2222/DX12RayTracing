@@ -8,6 +8,7 @@
 
 #include "Graphics/RHI/RHI.h"
 #include "Core/LaunchArguments.h"
+#include "Core/JobSystem.h"
 #include <charconv>
 
 #include "Core/Console.h"
@@ -91,6 +92,10 @@ void EngineLoop::Init()
 
     AudioSystem::Get()->Init();
 
+    // Workers for ParallelFor (transforms, extraction). After the profiler, which names their threads.
+    if (!LaunchArguments::Contains(LaunchParams::singleThreadedJobs))
+        JobSystem::Get()->Init();
+
     // After the profiler: the render thread drives the profiler's GPU frames.
     RendererDesc rendererDesc;
     rendererDesc.singleThreaded = LaunchArguments::Contains(LaunchParams::singleThreadedRender);
@@ -104,6 +109,7 @@ void EngineLoop::Release()
 {
     // First: the render thread uses the device, the profiler and RenderDoc.
     Renderer::Get()->Release();
+    JobSystem::Get()->Release();
 
 #if RS_REMOTE_CONTROL_ENABLED
     RemoteControl::Release();

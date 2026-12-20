@@ -12,6 +12,7 @@
 
 RS_ADD_GLOBAL_CONSOLE_VAR(bool, "Sandbox.debug1", g_Debug1, false, "A debug bool");
 RS_ADD_GLOBAL_CONSOLE_VAR(float, "Sandbox.translation.x", g_TranslationX, 0.f, "Translation X of Suzanne");
+RS_ADD_GLOBAL_CONSOLE_VAR(int32, "Sandbox.meshGrid", g_MeshGrid, 0, "Stress test: a grid of N x N meshes (cubes, spheres and Suzannes) in front of the camera. 0: none.");
 
 using namespace RS;
 
@@ -76,6 +77,8 @@ void SandboxApp::Tick(const RS::FrameStats& frameStats)
     // The level: Suzanne follows the console variable, then the world transforms are updated.
     if (m_Level.IsValid(m_Suzanne))
         m_Level.GetRegistry().Get<TransformComponent>(m_Suzanne).position.x = g_TranslationX;
+    if (g_MeshGrid != m_GridSize)
+        UpdateMeshGrid(std::clamp(g_MeshGrid, 0, 1000));
     m_Level.Update(frameStats.frame.currentDT, true);
 
     RS::Renderer* pRenderer = RS::Renderer::Get();
@@ -106,7 +109,7 @@ void SandboxApp::Tick(const RS::FrameStats& frameStats)
 
     // The meshes, collected now: they are drawn on the render thread while the next frame is updated. The depth
     // buffer only lives during the pass, so it is a transient resource of the graph.
-    auto pMeshes = std::make_shared<const MeshDrawList>(m_MeshRenderer.Extract(m_Level, m_Camera.GetMatrix()));
+    std::shared_ptr<const MeshDrawList> pMeshes = m_MeshRenderer.Extract(graph, m_Level, m_Camera.GetMatrix());
     const RS::RGTexture color = graph.Import(m_pColorTarget);
     struct MeshPassData { RS::RGTexture color, depth; };
     graph.AddPass<MeshPassData>("Sandbox Meshes", RS::RGQueue::Graphics,
@@ -125,7 +128,7 @@ void SandboxApp::Tick(const RS::FrameStats& frameStats)
             ctx->ClearColor(*pColor);
             ctx->ClearDepth(*pDepth);
             ctx->SetViewportAndScissor(0, 0, pColor->GetWidth(), pColor->GetHeight());
-            MeshRenderer::Draw(ctx.GetCommandContext(), *pMeshes);
+            MeshRenderer::Draw(ctx, *pMeshes);
         });
 
     if (RS::Console::Get()->IsEnabled())
@@ -172,6 +175,43 @@ void SandboxApp::CreateLevel()
     MeshComponent& suzanneMesh = registry.Add<MeshComponent>(m_Suzanne);
     suzanneMesh.mesh = "Suzanne.fbx";
     suzanneMesh.texture = m_pPatternPipeline ? PatternTextureName : "NullTexture.png";
+}
+
+void SandboxApp::UpdateMeshGrid(int32 size)
+{
+    RS_PROFILE_FUNCTION();
+    for (ECS::Entity entity : m_GridEntities)
+        m_Level.DestroyEntity(entity);
+    m_GridEntities.clear();
+    m_GridSize = size;
+    if (size <= 0)
+        return;
+
+    if (m_GridLayer == RS::InvalidLayerId)
+        m_GridLayer = m_Level.CreateLayer("Grid");
+    // In the XZ plane below the models, from in front of the camera away from it. Three meshes take turns.
+    static const char* s_Meshes[] = { "@Cube", "@Sphere", "Suzanne.fbx" };
+    ECS::Registry& registry = m_Level.GetRegistry();
+    const float spacing = 0.3f;
+    m_GridEntities.reserve((size_t)size * size);
+    for (int32 z = 0; z < size; ++z)
+    {
+        for (int32 x = 0; x < size; ++x)
+        {
+            const ECS::Entity entity = m_Level.CreateEntity("Grid", m_GridLayer);
+            TransformComponent& transform = registry.Get<TransformComponent>(entity);
+            transform.position = glm::vec3(((float)x - (float)(size - 1) * 0.5f) * spacing, -0.5f, 0.5f + (float)z * spacing);
+            transform.scale = glm::vec3(0.15f);
+            const uint32 kind = (uint32)(x + z) % 3;
+            if (kind == 2)
+                transform.rotation = glm::vec3(-90.f, 0.f, 0.f);
+            MeshComponent& mesh = registry.Add<MeshComponent>(entity);
+            mesh.mesh = s_Meshes[kind];
+            mesh.color = glm::vec4((float)x / (float)size, 0.4f, (float)z / (float)size, 1.f);
+            m_GridEntities.push_back(entity);
+        }
+    }
+    RS_LOG_INFO("Sandbox: mesh grid of {} meshes.", m_GridEntities.size());
 }
 
 void SandboxApp::CreatePatternPass()

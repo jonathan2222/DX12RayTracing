@@ -128,12 +128,12 @@ void RSE::Canvas::Update()
 	// The meshes and sprites are collected now; the pass draws them on the render thread while the level changes for
 	// the next frame. Meshes first, so transparent sprites blend over them.
 	SpriteDrawList sprites;
-	MeshDrawList meshes;
+	std::shared_ptr<const MeshDrawList> pMeshes = std::make_shared<const MeshDrawList>();
 	if (Level* pLevel = Editor::Get()->GetLevel())
 	{
 		MeshRenderOptions meshOptions;
 		meshOptions.depthTest = use3D;
-		meshes = m_MeshRenderer.Extract(*pLevel, m_Camera.GetViewProjection(), meshOptions);
+		pMeshes = m_MeshRenderer.Extract(Renderer::Get()->GetGraph(), *pLevel, m_Camera.GetViewProjection(), meshOptions);
 
 		SpriteRenderOptions options;
 		if (use3D)
@@ -148,7 +148,6 @@ void RSE::Canvas::Update()
 
 	// ImGui shows the target later in the frame; the graph puts it in the state each pass needs.
 	auto pSprites = std::make_shared<const SpriteDrawList>(std::move(sprites));
-	auto pMeshes = std::make_shared<const MeshDrawList>(std::move(meshes));
 	struct CanvasPassData { RGTexture target, depth; };
 	Renderer::Get()->GetGraph().AddPass<CanvasPassData>("Canvas", RGQueue::Graphics,
 		[&](RGBuilder& builder, CanvasPassData& data)
@@ -169,7 +168,7 @@ void RSE::Canvas::Update()
 				context.ClearDepth(*pDepth);
 			context.SetRenderTarget(&target, pDepth);
 			context.SetViewportAndScissor(0, 0, width, height);
-			MeshRenderer::Draw(context, *pMeshes);
+			MeshRenderer::Draw(ctx, *pMeshes);
 			SpriteRenderer::Draw(context, *pSprites);
 		});
 }
@@ -321,8 +320,8 @@ void RSE::Canvas::DrawToolbar()
 		ImGui::TextDisabled("Zoom %.0f%%", m_Camera.zoom * 100.f);
 	else
 		ImGui::TextDisabled("Distance %.0f", m_Camera.distance);
-	ImGui::TextDisabled("|  %u sprites, %u draws, %u meshes", m_SpriteRenderer.GetLastSpriteCount(), m_SpriteRenderer.GetLastDrawCount(),
-		m_MeshRenderer.GetLastMeshCount());
+	ImGui::TextDisabled("|  %u sprites, %u draws, %u meshes in %u batches", m_SpriteRenderer.GetLastSpriteCount(), m_SpriteRenderer.GetLastDrawCount(),
+		m_MeshRenderer.GetLastMeshCount(), m_MeshRenderer.GetLastBatchCount());
 	if (ImGui::IsWindowHovered() && m_ImageSize.x > 0.f)
 	{
 		const ImVec2 mouse = ImGui::GetMousePos();

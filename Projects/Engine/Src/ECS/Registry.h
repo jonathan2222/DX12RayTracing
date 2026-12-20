@@ -82,6 +82,8 @@ namespace RS::ECS
 		template<typename T>
 		const std::vector<Entity>& GetEntitiesWith();
 		template<typename T>
+		const std::vector<Entity>& GetEntitiesWith() const;	// Empty when no entity ever had the component.
+		template<typename T>
 		size_t Count() const;
 
 	private:
@@ -203,6 +205,14 @@ namespace RS::ECS
 	inline const std::vector<Entity>& Registry::GetEntitiesWith()
 	{
 		return GetOrCreatePool<T>().GetEntities();
+	}
+
+	template<typename T>
+	inline const std::vector<Entity>& Registry::GetEntitiesWith() const
+	{
+		static const std::vector<Entity> s_None;
+		const ComponentPool<T>* pPool = FindPool<T>();
+		return pPool ? pPool->GetEntities() : s_None;
 	}
 
 	template<typename T>

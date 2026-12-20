@@ -2,6 +2,8 @@
 #include "Scene/Systems.h"
 
 #include "Scene/Components.h"
+#include "Core/JobSystem.h"
+#include "Profiler/Profiler.h"
 
 namespace RS
 {
@@ -26,6 +28,27 @@ namespace RS
 				}
 			}
 		}
+
+		// UpdateRecursive for many subtrees at once: only reads components and writes WorldTransformComponents that
+		// exist (adding one changes its pool, which other threads read). Returns false if one was missing.
+		bool UpdateRecursiveNoAdd(ECS::Registry& registry, ECS::Entity entity, const glm::mat4& parentWorld)
+		{
+			glm::mat4 world = parentWorld;
+			if (const TransformComponent* pTransform = registry.TryGet<TransformComponent>(entity))
+				world = parentWorld * pTransform->GetLocalMatrix();
+			WorldTransformComponent* pWorld = registry.TryGet<WorldTransformComponent>(entity);
+			if (!pWorld)
+				return false;
+			pWorld->matrix = world;
+
+			bool complete = true;
+			if (const HierarchyComponent* pHierarchy = registry.TryGet<HierarchyComponent>(entity))
+			{
+				for (ECS::Entity child : pHierarchy->children)
+					complete &= UpdateRecursiveNoAdd(registry, child, world);
+			}
+			return complete;
+		}
 	}
 
 	void TransformSystem::Update(const ECS::SystemContext& context)
@@ -41,8 +64,23 @@ namespace RS
 					roots.push_back(entity);
 			});
 
-		for (ECS::Entity root : roots)
-			UpdateRecursive(registry, root, glm::mat4(1.f));
+		// The subtrees are independent: they are updated in parallel. A subtree with an entity that has no world
+		// transform yet (a new entity) is updated again afterwards, adding the components on this thread.
+		RS_PROFILE_SCOPE_G("Scene", "Transforms", 0);
+		std::atomic<bool> incomplete = false;
+		JobSystem::Get()->ParallelFor((uint32)roots.size(), 256, [&](uint32 begin, uint32 end)
+			{
+				for (uint32 i = begin; i < end; ++i)
+				{
+					if (!UpdateRecursiveNoAdd(registry, roots[i], glm::mat4(1.f)))
+						incomplete.store(true, std::memory_order_relaxed);
+				}
+			});
+		if (incomplete.load())
+		{
+			for (ECS::Entity root : roots)
+				UpdateRecursive(registry, root, glm::mat4(1.f));
+		}
 	}
 
 	void TransformSystem::UpdateSubtree(ECS::Registry& registry, ECS::Entity entity)

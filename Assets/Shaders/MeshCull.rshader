@@ -1,0 +1,68 @@
+// Frustum culling of mesh instances (Scene/MeshRenderer.cpp). One thread per instance: an instance whose world
+// space bounds are inside the six planes is appended to its batch's range of 'visible', and the instance count of the
+// batch's indirect draw arguments ({ vertexCountPerInstance, instanceCount, startVertex, startInstance }, 16 bytes,
+// uploaded with an instance count of 0) is incremented. Mesh.rshader then draws the visible instances.
+// The values (instanceCount, cullEnabled, plane0 to plane5) come from MeshCullBindings in MeshRenderer.cpp.
+
+// One per mesh instance and batch, written by MeshRenderer::Extract (GpuMeshInstance and GpuMeshBatch in
+// Scene/MeshRenderer.cpp; the layouts must match). The world matrix is stored as its three top rows.
+struct MeshInstance
+{
+    float4 world0;
+    float4 world1;
+    float4 world2;
+    float4 color;
+    uint batch;
+    uint3 padding;
+};
+
+struct MeshBatch
+{
+    float3 boundsCenter;    // Local space bounds of the mesh.
+    uint firstInstance;     // Where the batch's visible instances start in 'visible'.
+    float3 boundsExtents;
+    uint indexCount;
+};
+
+bindings MeshCullBindings
+{
+    StructuredBuffer<MeshInstance> instances;
+    StructuredBuffer<MeshBatch> batches;
+    RWStructuredBuffer<uint> visible;
+    RWByteAddressBuffer args;
+}
+
+bool IsVisible(float3 center, float3 extents)
+{
+    const float4 planes[6] = { plane0, plane1, plane2, plane3, plane4, plane5 };
+    [unroll]
+    for (uint i = 0; i < 6; ++i)
+    {
+        // The box is outside when even its corner furthest along the plane's normal is behind the plane.
+        if (dot(planes[i].xyz, center) + planes[i].w + dot(abs(planes[i].xyz), extents) < 0.0)
+            return false;
+    }
+    return true;
+}
+
+[numthreads(64, 1, 1)]
+void ComputeMain(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= instanceCount)
+        return;
+
+    const MeshInstance instance = instances[id.x];
+    const MeshBatch batch = batches[instance.batch];
+    if (cullEnabled != 0)
+    {
+        const float3x4 world = float3x4(instance.world0, instance.world1, instance.world2);
+        const float3 center = mul(world, float4(batch.boundsCenter, 1.0));
+        const float3 extents = mul(abs((float3x3)world), batch.boundsExtents);
+        if (!IsVisible(center, extents))
+            return;
+    }
+
+    uint slot;
+    args.InterlockedAdd(instance.batch * 16 + 4, 1, slot);
+    visible[batch.firstInstance + slot] = id.x;
+}

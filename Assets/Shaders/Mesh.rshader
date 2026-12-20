@@ -1,7 +1,28 @@
-// Meshes of a level (Scene/MeshRenderer.cpp). Vertices are fetched from the MeshRegistry's shared buffers: there is
-// no vertex buffer or input layout. One draw per submesh, Draw(indexCount): SV_VertexID walks the submesh's indices.
-// The resources and values come from MeshBindings in MeshRenderer.cpp (viewProjection, world, color, lightDirection,
-// ambient, vertexOffset and indexOffset are values of that struct).
+// Meshes of a level (Scene/MeshRenderer.cpp), instanced: one indirect draw per batch (mesh, submesh, texture).
+// Vertices are fetched from the MeshRegistry's shared buffers: there is no vertex buffer or input layout.
+// SV_VertexID walks the submesh's indices, SV_InstanceID the batch's visible instances that MeshCull.rshader wrote.
+// The values (viewProjection, lightDirection, ambient, vertexOffset, indexOffset, firstInstance) come from
+// MeshBindings in MeshRenderer.cpp.
+
+// One per mesh instance and batch, written by MeshRenderer::Extract (GpuMeshInstance and GpuMeshBatch in
+// Scene/MeshRenderer.cpp; the layouts must match). The world matrix is stored as its three top rows.
+struct MeshInstance
+{
+    float4 world0;
+    float4 world1;
+    float4 world2;
+    float4 color;
+    uint batch;
+    uint3 padding;
+};
+
+struct MeshBatch
+{
+    float3 boundsCenter;    // Local space bounds of the mesh.
+    uint firstInstance;     // Where the batch's visible instances start in 'visible'.
+    float3 boundsExtents;
+    uint indexCount;
+};
 
 struct MeshAttribute
 {
@@ -14,6 +35,8 @@ bindings MeshBindings
     StructuredBuffer<float3> positions;
     StructuredBuffer<MeshAttribute> attributes;
     StructuredBuffer<uint> indices;
+    StructuredBuffer<MeshInstance> instances;
+    StructuredBuffer<uint> visible;
     Texture2D<float4> albedo;
 }
 
@@ -22,17 +45,21 @@ struct PSInput
     float4 position : SV_POSITION;
     float3 normal : NORMAL;
     float2 uv : UV;
+    nointerpolation float4 color : COLOR;
 };
 
-PSInput VertexMain(uint vertexId : SV_VertexID)
+PSInput VertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
 {
+    const MeshInstance instance = instances[visible[firstInstance + instanceId]];
+    const float3x4 world = float3x4(instance.world0, instance.world1, instance.world2);
     const uint vertex = vertexOffset + indices[indexOffset + vertexId];
     const MeshAttribute attribute = attributes[vertex];
 
     PSInput result;
-    result.position = mul(viewProjection, mul(world, float4(positions[vertex], 1.0)));
-    result.normal = mul(world, float4(attribute.normal, 0.0)).xyz;
+    result.position = mul(viewProjection, float4(mul(world, float4(positions[vertex], 1.0)), 1.0));
+    result.normal = mul((float3x3)world, attribute.normal);
     result.uv = float2(attribute.uv.x, 1.0 - attribute.uv.y); // Model files have V going up, textures have rows going down.
+    result.color = instance.color;
     return result;
 }
 
@@ -41,6 +68,6 @@ float4 PixelMain(PSInput input) : SV_TARGET
     // Lit by the stored normals, whatever the winding: faces turned away from the light get the ambient light only.
     const float3 normal = normalize(input.normal);
     const float diffuse = max(dot(normal, -lightDirection), 0.0);
-    const float4 baseColor = albedo.Sample(LinearWrapSampler, input.uv) * color;
+    const float4 baseColor = albedo.Sample(LinearWrapSampler, input.uv) * input.color;
     return float4(baseColor.rgb * saturate(ambient + diffuse), baseColor.a);
 }
