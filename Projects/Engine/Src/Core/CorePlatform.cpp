@@ -74,7 +74,6 @@ std::unique_ptr<RS::CorePlatform::Image> RS::CorePlatform::LoadImageData(const s
 	{
 		const std::string currentWorkingDirectory = RS::Engine::GetCurrentWorkingDirectory();
 		LOG_ERROR("Could not load texture {} from current working directory {}! Reason: {}", texturePath, currentWorkingDirectory, stbi_failure_reason());
-		RS_NOTIFY_ERROR("Could not load texture {} from current working directory {}! Reason: {}", texturePath, currentWorkingDirectory, stbi_failure_reason());
 		return nullptr;
 	}
 

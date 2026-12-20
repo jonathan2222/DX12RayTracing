@@ -52,12 +52,10 @@ int main(int argc, char* argv[])
             RSE::Editor::Get()->Present();
     };
 
+    // Only warnings and errors become toasts on their own. Info, success and debug
+    // toasts must be asked for in code with RS_NOTIFY_INFO / RS_NOTIFY_DEBUG etc. (GUI/LogNotifier.h).
     RS::Logger::AddListener([](const std::string& msg, spdlog::level::level_enum level)
         {
-            //if (level == spdlog::level::level_enum::debug)
-            //    ImGui::InsertNotification({ ImGuiToastType_Debug, msg.c_str() });
-            if (level == spdlog::level::level_enum::info)
-                ImGui::InsertNotification({ ImGuiToastType_Info, msg.c_str()});
             if (level == spdlog::level::level_enum::warn)
                 ImGui::InsertNotification({ ImGuiToastType_Warning, msg.c_str() });
             if (level == spdlog::level::level_enum::err)
