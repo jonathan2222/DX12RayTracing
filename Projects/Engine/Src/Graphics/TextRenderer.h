@@ -6,6 +6,7 @@
 
 #include "Graphics/RHI/RHI.h"
 #include "Graphics/Color.h"
+#include "Render/RenderGraph.h"
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -18,6 +19,7 @@ namespace RS
 			TextRenderer::Get()->Init();								// After the RHI device is created.
 			TextRenderer::Get()->RenderText("Hi", 50, 50, 1.f, color);	// Queue text. Position is in pixels from the bottom left corner.
 			auto items = TextRenderer::Get()->TakeRenderItems();		// Game thread: the queued text, for a pass.
+			TextRenderer::Get()->DeclareReads(builder, items);			// Game thread, in the pass setup: the glyph textures.
 			TextRenderer::Get()->Render(context, pTarget, items);		// Render thread, in the pass: draw it into pTarget.
 		Fonts are added before rendering starts; after that the glyphs are only read, so passes can draw while the game
 		thread queues the next frame's text.
@@ -54,6 +56,8 @@ namespace RS
 
 		// The text queued since the last call.
 		std::vector<RenderItem> TakeRenderItems();
+		// Declares the glyph textures 'items' use, for the render graph pass that draws them.
+		void DeclareReads(RGBuilder& builder, const std::vector<RenderItem>& items) const;
 		// Draws 'items' into pRenderTarget. Render thread, inside a pass.
 		void Render(RHI::CommandContext& context, const RHI::Ref<RHI::Texture>& pRenderTarget, const std::vector<RenderItem>& items);
 

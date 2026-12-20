@@ -174,16 +174,27 @@ void Game1App::Tick(const RS::FrameStats& frameStats)
 
     drawData.text = RS::TextRenderer::Get()->TakeRenderItems();
 
-    RS::Renderer::Get()->AddPass("Game1",
-        [drawData = std::move(drawData), pColor = m_pColorTarget, pEntities = m_pEntitiesPipeline, pPlayer = m_pPlayerPipeline,
-         pQuad = m_pQuadVertexBuffer, numVertices = m_NumVertices](RS::RHI::CommandContext& context)
+    auto pDrawData = std::make_shared<const DrawData>(std::move(drawData));
+    RS::RenderGraph& graph = RS::Renderer::Get()->GetGraph();
+    const RS::RGTexture color = graph.Import(m_pColorTarget);
+    graph.AddPass("Game1", RS::RGQueue::Graphics,
+        [&](RS::RGBuilder& builder)
         {
-            context.SetRenderTarget(pColor.get());
-            context.ClearColor(*pColor);
-            context.SetViewportAndScissor(0, 0, pColor->GetWidth(), pColor->GetHeight());
-            DrawEntities(context, drawData, pEntities, pQuad, numVertices);
-            DrawPlayer(context, drawData, pPlayer, pQuad, numVertices);
-            RS::TextRenderer::Get()->Render(context, pColor, drawData.text);
+            builder.WriteRenderTarget(color);
+            builder.Read(m_pQuadVertexBuffer, RS::RHI::ResourceState::VertexAndConstantBuffer);
+            RS::TextRenderer::Get()->DeclareReads(builder, pDrawData->text);
+        },
+        [pDrawData, color, pEntities = m_pEntitiesPipeline, pPlayer = m_pPlayerPipeline, pQuad = m_pQuadVertexBuffer,
+         numVertices = m_NumVertices](RS::RGContext& ctx)
+        {
+            RS::RHI::CommandContext& context = ctx.GetCommandContext();
+            RS::RHI::Texture& target = ctx.Get(color);
+            context.SetRenderTarget(&target);
+            context.ClearColor(target);
+            context.SetViewportAndScissor(0, 0, target.GetWidth(), target.GetHeight());
+            DrawEntities(context, *pDrawData, pEntities, pQuad, numVertices);
+            DrawPlayer(context, *pDrawData, pPlayer, pQuad, numVertices);
+            RS::TextRenderer::Get()->Render(context, ctx.GetRef(color), pDrawData->text);
         });
 
     // Console and notifications on top.

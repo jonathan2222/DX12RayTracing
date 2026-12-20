@@ -2,6 +2,9 @@
 
 #include "Graphics/RHI/RHI.h"
 #include "Render/ImGuiRenderer.h"
+#include "Render/RenderGraph.h"
+
+#include <atomic>
 
 #include <condition_variable>
 #include <deque>
@@ -18,19 +21,26 @@ namespace RS
 		and at the end of the frame the description (FrameData) is handed to the render thread, which records, submits
 		and presents it while the game thread runs the next frame.
 
-		During a frame, on the game thread:
+		During a frame, on the game thread, passes are added to the frame's render graph (see RenderGraph.h):
 
 			Renderer* pRenderer = Renderer::Get();
-			pRenderer->AddPass("Sandbox", [pTarget = m_pColorTarget, viewProjection](RHI::CommandContext& ctx)
+			RenderGraph& graph = pRenderer->GetGraph();
+			RGTexture target = graph.Import(m_pColorTarget);
+			graph.AddPass("Sandbox", RGQueue::Graphics,
+				[&](RGBuilder& b) { b.WriteRenderTarget(target); },
+				[target, viewProjection](RGContext& ctx)
 				{
-					ctx.SetRenderTarget(pTarget.get());
+					ctx->SetRenderTarget(&ctx.Get(target));
 					...
 				});
 			pRenderer->Present(m_pColorTarget);		// Shown this frame. ImGui is drawn on top of it first.
 
 		A pass runs later, on the render thread, while the game thread already changes its state for the next frame. So
-		a pass must capture what it reads by value: resources as Ref<> (which keeps them alive) and values as copies.
-		Never capture 'this' or references to game state.
+		a pass must capture what it reads by value: resources as Ref<> or graph handles, and values as copies. Never
+		capture 'this' or references to game state.
+
+		AddPass(name, function) adds a custom pass (RenderGraph::AddCustomPass): it records with automatic state
+		tracking and declares nothing. For code that is not ported to the graph.
 
 		Enqueue(command) runs a function on the render thread before the passes of the frame being built, for work
 		that must not race with recording: swap chain resizes, RenderDoc captures, ...
@@ -66,7 +76,9 @@ namespace RS
 		bool IsRenderThread() const;
 
 		// ------------------------------------------ Game thread, during a frame ------------------------------------------
-		// Records 'execute' into the frame's graphics context on the render thread. Passes run in the order they were added.
+		// The render graph of the frame being built. Game thread only.
+		RenderGraph& GetGraph();
+		// Adds a custom pass to the graph: 'execute' records with automatic state tracking on the render thread.
 		void AddPass(const std::string& name, PassFunction execute);
 		// The texture shown this frame (needs TextureUsage::ShaderResource and RenderTarget, for ImGui). The ImGui of
 		// the frame is drawn on top of it, then it is presented, scaled to the window. Without it nothing is presented.
@@ -85,19 +97,18 @@ namespace RS
 		uint64 GetSubmittedFrameCount() const { return m_SubmittedFrames; }
 		uint64 GetRenderedFrameCount() const;
 
-	private:
-		struct Pass
-		{
-			std::string name;
-			PassFunction execute;
-		};
+		// The next rendered frame stores its graph as JSON (RenderGraph::ToJson). GetLastGraph returns it, with the
+		// frame index it was rendered in (0 = none yet). Used by the renderer.graph remote command.
+		void RequestGraphDump() { m_GraphDumpRequested = true; }
+		uint64 GetLastGraph(nlohmann::json& out) const;
 
+	private:
 		struct FrameData
 		{
 			uint64 frameIndex = 0;			// Counts submitted frames, from 1.
 			uint64 profilerFrameIndex = 0;	// The profiler frame the game thread was in.
 			std::vector<Command> commands;
-			std::vector<Pass> passes;
+			std::unique_ptr<RenderGraph> pGraph = std::make_unique<RenderGraph>();
 			RHI::Ref<RHI::Texture> pPresentTarget;
 			ImGuiRenderer::FrameData imgui;
 		};
@@ -106,6 +117,7 @@ namespace RS
 		void RenderFrame(FrameData& frame);
 		void WaitForFramesInFlight();
 		void Push(std::unique_ptr<FrameData> pFrame);
+		void RegisterRemoteCommands();
 
 	private:
 		RendererDesc m_Desc;
@@ -129,5 +141,12 @@ namespace RS
 
 		// Render thread: the fence of each rendered frame, oldest first.
 		std::deque<uint64> m_FrameFences;
+		// Render thread: the transient resources of the graphs.
+		RGResourcePool m_ResourcePool;
+
+		std::atomic<bool> m_GraphDumpRequested = false;
+		mutable std::mutex m_GraphDumpMutex;
+		nlohmann::json m_LastGraph;
+		uint64 m_LastGraphFrame = 0;
 	};
 }

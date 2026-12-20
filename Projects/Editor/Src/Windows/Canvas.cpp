@@ -138,18 +138,28 @@ void RSE::Canvas::Update()
 		sprites = m_SpriteRenderer.Extract(*pLevel, m_Camera.GetViewProjection(), options);
 	}
 
-	Renderer::Get()->AddPass("Canvas",
-		[pTarget = m_pRenderTarget, pDepth = use3D ? m_pDepthTarget : nullptr, sprites = std::move(sprites), width, height](RHI::CommandContext& context)
+	// ImGui shows the target later in the frame; the graph puts it in the state each pass needs.
+	auto pSprites = std::make_shared<const SpriteDrawList>(std::move(sprites));
+	struct CanvasPassData { RGTexture target, depth; };
+	Renderer::Get()->GetGraph().AddPass<CanvasPassData>("Canvas", RGQueue::Graphics,
+		[&](RGBuilder& builder, CanvasPassData& data)
 		{
-			context.Transition(*pTarget, RHI::ResourceState::RenderTarget);
-			context.ClearColor(*pTarget, s_ClearColor);
+			data.target = builder.Write(m_pRenderTarget, RHI::ResourceState::RenderTarget);
+			if (use3D)
+				data.depth = builder.Write(m_pDepthTarget, RHI::ResourceState::DepthWrite);
+			SpriteRenderer::DeclareReads(builder, *pSprites);
+		},
+		[pSprites, width, height](const CanvasPassData& data, RGContext& ctx)
+		{
+			RHI::CommandContext& context = ctx.GetCommandContext();
+			RHI::Texture& target = ctx.Get(data.target);
+			RHI::Texture* pDepth = data.depth.IsValid() ? &ctx.Get(data.depth) : nullptr;
+			context.ClearColor(target, s_ClearColor);
 			if (pDepth)
 				context.ClearDepth(*pDepth);
-			context.SetRenderTarget(pTarget.get(), pDepth.get());
+			context.SetRenderTarget(&target, pDepth);
 			context.SetViewportAndScissor(0, 0, width, height);
-			SpriteRenderer::Draw(context, sprites);
-			// The texture is read by ImGui later in the frame.
-			context.Transition(*pTarget, RHI::ResourceState::PixelShaderResource);
+			SpriteRenderer::Draw(context, *pSprites);
 		});
 }
 

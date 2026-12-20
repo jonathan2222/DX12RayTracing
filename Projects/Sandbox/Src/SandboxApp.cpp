@@ -80,12 +80,29 @@ void SandboxApp::Tick(const RS::FrameStats& frameStats)
     VertexData suzanne = sword;
     suzanne.transform = glm::transpose(glm::translate(glm::vec3{ g_TranslationX, 0.0f, 0.0f }) * sword.transform * glm::rotate(-3.1415f * 0.5f, glm::vec3{ 1.f, 0.f, 0.0f }));
 
-    RS::Renderer::Get()->AddPass("Sandbox Meshes",
-        [pPipeline = m_pPipeline, pColor = m_pColorTarget, pDepth = m_pDepthTarget, pNormalTexture = m_pNormalTexture,
-         pNullTexture = m_pNullTexture, pVertexBuffer = m_pVertexBuffer, pVertexBuffer2 = m_pVertexBuffer2,
-         numVertices = m_NumVertices, numVertices2 = m_NumVertices2, sword, suzanne](RHI::CommandContext& context)
+    // The depth buffer only lives during the pass, so it is a transient resource of the graph.
+    RS::RenderGraph& graph = RS::Renderer::Get()->GetGraph();
+    const RS::RGTexture color = graph.Import(m_pColorTarget);
+    struct MeshPassData { RS::RGTexture color, depth; };
+    graph.AddPass<MeshPassData>("Sandbox Meshes", RS::RGQueue::Graphics,
+        [&](RS::RGBuilder& builder, MeshPassData& data)
         {
-            context.SetRenderTarget(pColor.get(), pDepth.get());
+            data.color = builder.WriteRenderTarget(color);
+            data.depth = builder.WriteDepth(builder.Create(RHI::TextureDesc::DepthStencil("Sandbox Depth",
+                m_pColorTarget->GetWidth(), m_pColorTarget->GetHeight(), RS::Format::D32_FLOAT)));
+            builder.Read(m_pNormalTexture);
+            builder.Read(m_pNullTexture);
+            builder.Read(m_pVertexBuffer, RHI::ResourceState::VertexAndConstantBuffer);
+            builder.Read(m_pVertexBuffer2, RHI::ResourceState::VertexAndConstantBuffer);
+        },
+        [pPipeline = m_pPipeline, pNormalTexture = m_pNormalTexture,
+         pNullTexture = m_pNullTexture, pVertexBuffer = m_pVertexBuffer, pVertexBuffer2 = m_pVertexBuffer2,
+         numVertices = m_NumVertices, numVertices2 = m_NumVertices2, sword, suzanne](const MeshPassData& data, RS::RGContext& ctx)
+        {
+            RHI::CommandContext& context = ctx.GetCommandContext();
+            RHI::Texture* pColor = &ctx.Get(data.color);
+            RHI::Texture* pDepth = &ctx.Get(data.depth);
+            context.SetRenderTarget(pColor, pDepth);
             context.ClearColor(*pColor);
             context.ClearDepth(*pDepth);
             context.SetPipeline(*pPipeline);
@@ -178,8 +195,7 @@ void SandboxApp::CreateRenderTargets(uint32 width, uint32 height)
     RHI::Device* pDevice = RHI::GetDevice();
     m_pColorTarget = pDevice->CreateTexture(RHI::TextureDesc::RenderTarget("Sandbox Color", width, height, RS::Format::RGBA8_UNORM,
         RHI::ClearValue::Color(0.2f, 0.5f, 0.1f, 1.0f)));
-    m_pDepthTarget = pDevice->CreateTexture(RHI::TextureDesc::DepthStencil("Sandbox Depth", width, height, RS::Format::D32_FLOAT));
-    RS_ASSERT(m_pColorTarget && m_pDepthTarget, "Sandbox: failed to create the render targets ({}x{}).", width, height);
+    RS_ASSERT(m_pColorTarget, "Sandbox: failed to create the render targets ({}x{}).", width, height);
 }
 
 bool SandboxApp::CreatePipeline()

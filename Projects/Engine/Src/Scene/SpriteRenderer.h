@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Graphics/RHI/RHI.h"
+#include "Render/RenderGraph.h"
 #include "Scene/Level.h"
 
 #include <string>
@@ -19,15 +20,17 @@ namespace RS
 		  test against 'pDepthTarget' (reversed depth, cleared to 0), so sprites that cross each other are cut
 		  correctly. Fully transparent pixels write no depth.
 
-		The sprites are collected on the game thread and drawn in a render pass on the render thread. The caller owns
-		the targets and the camera:
+		The sprites are collected on the game thread and drawn in a render graph pass on the render thread. The caller
+		owns the targets and the camera:
 
-			SpriteDrawList sprites = spriteRenderer.Extract(level, viewProjection, options);	// Game thread.
-			Renderer::Get()->AddPass("Sprites", [sprites = std::move(sprites), pTarget, pDepth](RHI::CommandContext& ctx)
+			auto pSprites = std::make_shared<SpriteDrawList>(spriteRenderer.Extract(level, viewProjection, options));
+			graph.AddPass("Sprites", RGQueue::Graphics,
+				[&](RGBuilder& b) { b.WriteRenderTarget(target); SpriteRenderer::DeclareReads(b, *pSprites); },
+				[pSprites, target](RGContext& ctx)
 				{
-					ctx.SetRenderTarget(pTarget.get(), pDepth.get());
-					ctx.SetViewportAndScissor(0, 0, w, h);
-					SpriteRenderer::Draw(ctx, sprites);
+					ctx->SetRenderTarget(&ctx.Get(target));
+					ctx->SetViewportAndScissor(0, 0, w, h);
+					SpriteRenderer::Draw(ctx.GetCommandContext(), *pSprites);
 				});
 
 		The draw list holds everything it draws with (vertices, textures, pipeline), so it can outlive the level's state.
@@ -86,6 +89,8 @@ namespace RS
 		// Records 'list' into 'context' (render thread). The render target (and depth target, when the list was made
 		// with a depth test) must be bound.
 		static void Draw(RHI::CommandContext& context, const SpriteDrawList& list);
+		// Declares the textures 'list' samples, for the render graph pass that draws it.
+		static void DeclareReads(RGBuilder& builder, const SpriteDrawList& list);
 
 		uint32 GetLastSpriteCount() const { return m_LastSpriteCount; }
 		uint32 GetLastDrawCount() const { return m_LastDrawCount; }

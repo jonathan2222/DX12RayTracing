@@ -207,10 +207,11 @@ void RSE::Editor::Present()
     }
 
     // The editor is all ImGui: clear the window, and the Renderer draws ImGui on it and presents it.
-    RS::Renderer::Get()->AddPass("Editor Clear", [pTarget = m_pWindowTarget](RS::RHI::CommandContext& context)
-        {
-            context.ClearColor(*pTarget);
-        });
+    RS::RenderGraph& graph = RS::Renderer::Get()->GetGraph();
+    const RS::RGTexture target = graph.Import(m_pWindowTarget);
+    graph.AddPass("Editor Clear", RS::RGQueue::Graphics,
+        [&](RS::RGBuilder& builder) { builder.WriteRenderTarget(target); },
+        [target](RS::RGContext& ctx) { ctx->ClearColor(ctx.Get(target)); });
     RS::Renderer::Get()->Present(m_pWindowTarget);
 }
 

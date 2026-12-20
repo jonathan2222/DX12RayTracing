@@ -2,6 +2,7 @@
 #include "Render/Renderer.h"
 
 #include "Core/RenderDoc.h"
+#include "Core/Remote/RemoteControl.h"
 #include "Profiler/Profiler.h"
 
 namespace RS
@@ -25,6 +26,7 @@ namespace RS
 		m_Busy = false;
 		m_pBuilding = std::make_unique<FrameData>();
 		m_IsInitialized = true;
+		RegisterRemoteCommands();
 
 #if RS_PROFILER_ENABLED
 		// The render thread times the GPU frames now, so they line up with the frames it records.
@@ -62,6 +64,7 @@ namespace RS
 		// Commands enqueued after the last frame (for example a resize while closing) are dropped with the frame.
 		m_pBuilding.reset();
 		m_FrameFences.clear();
+		m_ResourcePool.Clear();
 		m_RenderThreadId = {};
 		m_IsInitialized = false;
 
@@ -75,6 +78,13 @@ namespace RS
 		return std::this_thread::get_id() == m_RenderThreadId;
 	}
 
+	RenderGraph& Renderer::GetGraph()
+	{
+		RS_ASSERT(m_IsInitialized, "Renderer::GetGraph: the renderer is not initialized.");
+		RS_ASSERT(m_Desc.singleThreaded || !IsRenderThread(), "Renderer::GetGraph is for the game thread. Passes on the render thread add to the graph they run in.");
+		return *m_pBuilding->pGraph;
+	}
+
 	void Renderer::AddPass(const std::string& name, PassFunction execute)
 	{
 		if (!m_IsInitialized)
@@ -84,8 +94,7 @@ namespace RS
 		}
 		if (!execute)
 			return;
-		std::lock_guard<std::mutex> lock(m_BuildMutex);
-		m_pBuilding->passes.push_back({ name, std::move(execute) });
+		GetGraph().AddCustomPass(name, std::move(execute));
 	}
 
 	void Renderer::Present(const RHI::Ref<RHI::Texture>& pTarget)
@@ -173,6 +182,54 @@ namespace RS
 		return m_RenderedFrames;
 	}
 
+	uint64 Renderer::GetLastGraph(nlohmann::json& out) const
+	{
+		std::lock_guard<std::mutex> lock(m_GraphDumpMutex);
+		out = m_LastGraph;
+		return m_LastGraphFrame;
+	}
+
+	void Renderer::RegisterRemoteCommands()
+	{
+#if RS_REMOTE_CONTROL_ENABLED
+		RemoteControl::RegisterCommand({ "renderer.graph",
+			"The render graph of the next rendered frame: its passes (queue, culled or not, resources read and written with "
+			"their states, dependencies, barriers recorded before the pass), its resources (transient or imported, size, "
+			"format) and the barriers at the end of the graph.",
+			R"({"type":"object","properties":{}})" },
+			[](const nlohmann::json&, RemoteControl::Reply reply)
+			{
+				Renderer* pRenderer = Renderer::Get();
+				if (!pRenderer->IsInitialized())
+				{
+					reply.Error("The renderer is not initialized.");
+					return;
+				}
+				nlohmann::json unused;
+				const uint64 previous = pRenderer->GetLastGraph(unused);
+				pRenderer->RequestGraphDump();
+				uint32 framesLeft = 600;
+				RemoteControl::AddFrameTask([=]() mutable -> bool
+					{
+						nlohmann::json graph;
+						const uint64 frame = pRenderer->GetLastGraph(graph);
+						if (frame != previous)
+						{
+							graph["frame"] = frame;
+							reply.Ok(graph);
+							return true;
+						}
+						if (--framesLeft == 0)
+						{
+							reply.Error("No frame was rendered.");
+							return true;
+						}
+						return false;
+					});
+			});
+#endif
+	}
+
 	void Renderer::ThreadMain()
 	{
 		m_RenderThreadId = std::this_thread::get_id();
@@ -239,29 +296,47 @@ namespace RS
 		Profiler::BeginGpuFrame(frame.profilerFrameIndex);
 #endif
 
-		std::unique_ptr<RHI::CommandContext> pContext = pDevice->BeginCommandContext("Frame");
-		for (Pass& pass : frame.passes)
-		{
-#if RS_PROFILER_ENABLED
-			// Passes are named at run time, so their timers are registered here (once per name, then looked up).
-			const Profiler::TimerId cpuTimer = Profiler::RegisterTimer("Passes", pass.name.c_str(), 0, Profiler::TimerType::CPU);
-			const Profiler::TimerId gpuTimer = Profiler::RegisterTimer("Passes", pass.name.c_str(), 0, Profiler::TimerType::GPU);
-			Profiler::ScopeGuard cpuScope(cpuTimer);
-			Profiler::GpuScopeGuard gpuScope(*pContext, gpuTimer, pass.name.c_str());
-#else
-			RS_RHI_SCOPED_EVENT(*pContext, pass.name.c_str());
-#endif
-			pass.execute(*pContext);
-		}
-
+		m_ResourcePool.BeginFrame();
+		RenderGraph& graph = *frame.pGraph;
 		RHI::SwapChain* pSwapChain = pDevice->GetSwapChain();
 		if (frame.pPresentTarget)
 		{
+			// ImGui on top of the presented texture, reading the textures its windows show.
+			const RGTexture target = graph.Import(frame.pPresentTarget);
 			if (frame.imgui.IsValid())
 			{
-				RS_PROFILE_SCOPE_G("Renderer", "ImGui", 0);
-				ImGuiRenderer::Get()->RenderFrame(frame.imgui, *frame.pPresentTarget, *pContext);
+				const ImGuiRenderer::FrameData* pImGui = &frame.imgui;
+				RHI::Texture* pTargetTexture = frame.pPresentTarget.get();
+				graph.AddPass("ImGui", RGQueue::Graphics,
+					[&](RGBuilder& builder)
+					{
+						builder.WriteRenderTarget(target);
+						for (const RHI::Ref<RHI::Texture>& pTexture : pImGui->textures)
+						{
+							if (pTexture.get() != pTargetTexture)
+								builder.Read(pTexture);
+							else
+								RS_LOG_WARNING_ONCE_IF(true, "ImGui shows '{}', the texture it is drawn on. It is not drawn.", pTexture->GetName());
+						}
+					},
+					[pImGui, target](RGContext& ctx) { ImGuiRenderer::Get()->RenderFrame(*pImGui, ctx.Get(target), ctx.GetCommandContext()); });
 			}
+			graph.AddPass("Present", RGQueue::Graphics,
+				[&](RGBuilder& builder)
+				{
+					builder.Read(target, RHI::ResourceState::PixelShaderResource);
+					builder.SideEffect();
+				},
+				{});
+		}
+
+		std::unique_ptr<RHI::CommandContext> pContext = graph.Execute(m_ResourcePool, "Frame");
+		if (m_GraphDumpRequested.exchange(false))
+		{
+			nlohmann::json json = graph.ToJson();
+			std::lock_guard<std::mutex> lock(m_GraphDumpMutex);
+			m_LastGraph = std::move(json);
+			m_LastGraphFrame = frame.frameIndex;
 		}
 
 		if (frame.pPresentTarget && pSwapChain)
@@ -269,6 +344,8 @@ namespace RS
 		else
 			pContext->Finish();
 		pContext.reset();
+		// The frame's work is submitted: the next frame runs after it on the same queue, so it may reuse the resources.
+		m_ResourcePool.ReleaseAll();
 
 #if RS_PROFILER_ENABLED
 		Profiler::EndGpuFrame();

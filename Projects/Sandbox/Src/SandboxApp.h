@@ -39,7 +39,6 @@ private:
 	RS::RHI::Ref<RS::RHI::Texture> m_pNormalTexture;
 
 	RS::RHI::Ref<RS::RHI::Texture> m_pColorTarget;
-	RS::RHI::Ref<RS::RHI::Texture> m_pDepthTarget;
 
 	uint32 m_NumVertices = 0;
 	uint32 m_NumVertices2 = 0;

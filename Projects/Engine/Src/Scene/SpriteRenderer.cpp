@@ -160,6 +160,14 @@ namespace RS
 		}
 	}
 
+	void SpriteRenderer::DeclareReads(RGBuilder& builder, const SpriteDrawList& list)
+	{
+		if (list.IsEmpty())
+			return;
+		for (const SpriteDrawList::Batch& batch : list.batches)
+			builder.Read(batch.pTexture);
+	}
+
 	const RHI::Ref<RHI::Texture>& SpriteRenderer::GetTexture(const std::string& path)
 	{
 		auto it = m_Textures.find(path);

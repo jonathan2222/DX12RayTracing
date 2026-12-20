@@ -177,6 +177,24 @@ std::vector<RS::TextRenderer::RenderItem> RS::TextRenderer::TakeRenderItems()
     return items;
 }
 
+void RS::TextRenderer::DeclareReads(RGBuilder& builder, const std::vector<RenderItem>& items) const
+{
+    if (items.empty() || m_TextureMapList.empty())
+        return;
+
+    const uint fontIndex = 0; // Same font as Render.
+    const std::unordered_map<char, RHI::Ref<RHI::Texture>>& textureMap = m_TextureMapList[fontIndex];
+    for (const RenderItem& item : items)
+    {
+        for (char c : item.text)
+        {
+            auto it = textureMap.find(c);
+            if (it != textureMap.end() && it->second)
+                builder.Read(it->second);
+        }
+    }
+}
+
 void RS::TextRenderer::Render(RHI::CommandContext& context, const RHI::Ref<RHI::Texture>& pRenderTarget, const std::vector<RenderItem>& items)
 {
     if (items.empty() || m_TextureMapList.empty())
