@@ -3,6 +3,7 @@
 
 # Ignore all Visual Studio project and solution files
 *.sln
+*.slnx
 *.vcxproj*
 
 # Ignore visual studio hint files

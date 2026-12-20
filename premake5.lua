@@ -2,7 +2,7 @@ workspace "RayTracingProjectD3D12"
 	startproject "Sandbox"
 	architecture "x64"
 	warnings "extra"
-	flags { "MultiProcessorCompile" }
+	multiprocessorcompile "On"
 	
 	cppdialect "C++20"
 	systemversion "latest"
