@@ -161,11 +161,14 @@ namespace RS
 
 		bool RemoveVar(const std::string& name);
 
+		// Names are not case sensitive.
 		Variable* GetVariable(const std::string& name);
 		std::vector<Variable> GetVariables() const;
 		std::vector<Variable> GetVariables(const std::vector<Type>& includeList) const;
 
-		void ExecuteCommand(const std::string& cmd);
+		// Runs a command line as if the user typed it. Command names are not case sensitive. Returns false if the command
+		// was not found or failed (its error is printed to the console).
+		bool ExecuteCommand(const std::string& cmd);
 
 		void Render();
 
@@ -176,6 +179,9 @@ namespace RS
 
 		void Print(const char* txt);
 		void Print(const ImVec4& color, const char* txt);
+
+		// Number of lines in the console log.
+		size_t GetHistorySize() const { return m_History.size(); }
 
 		// TODO: thread safe these?
 		void Enable() { m_Enabled = true; }
@@ -222,6 +228,28 @@ namespace RS
 			ImVec4		color = { 1.0f, 1.0f, 1.0f, 1.0f };
 		};
 
+		// A position in the log: line index and byte offset in that line.
+		struct TextPos
+		{
+			int32 line = 0;
+			int32 col = 0;
+			bool operator==(const TextPos& o) const { return line == o.line && col == o.col; }
+			bool operator<(const TextPos& o) const { return line < o.line || (line == o.line && col < o.col); }
+		};
+
+		void RenderLog();
+		void RenderInput();
+		void SelectAllLog();
+		void ClearLogSelection();
+		void CopyLogSelection() const;
+		std::string GetLogSelectionText() const;
+
+		using VariableMap = std::unordered_map<std::string, Variable>;
+		static std::string ToKey(const std::string& name); // The map key of a name: lower case.
+		VariableMap::iterator FindVar(const std::string& name);
+
+		void RegisterRemoteCommands();
+
 		bool AddVarInternal(const std::string& name, const Variable& var);
 
 		inline static int InputTextCallback(ImGuiInputTextCallbackData* data)
@@ -251,7 +279,7 @@ namespace RS
 
 	private:
 		std::mutex m_VariablesMutex;
-		std::unordered_map<std::string, Variable> m_VariablesMap;
+		VariableMap m_VariablesMap; // Key: the lower case name (see ToKey). Variable::name keeps the registered case.
 
 		std::vector<Line> m_History; // All history of prints to the console.
 		std::vector<std::string> m_CommandHistory; // All history of command executions to the console.
@@ -262,8 +290,25 @@ namespace RS
 		std::vector<MatchedSearchItem> m_MatchedSearchList; // Items that were matched with when searched.
 		std::vector<FuncArg::TypeFlags> m_ValidSearchableArgTypes;
 
+		bool	m_Initialized = false;
 		bool	m_Enabled = false;
+		bool	m_ScrollToBottom = false; // Set when a command runs: the history view jumps to the newest line.
 		char	m_InputBuf[512];
+
+		// Log selection. While the log has a selection it has the keyboard (Ctrl+C, Ctrl+A); typing goes back to the input line.
+		TextPos	m_SelAnchor;
+		TextPos	m_SelEnd;
+		bool	m_HasSelection = false;
+		bool	m_Selecting = false; // Mouse held after a click in the log.
+		bool	m_LogFocused = false;
+
+		// Input line. Its cursor and selection are kept while it is not focused: refocusing it would otherwise select all of its text.
+		int32	m_InputCursor = 0;
+		int32	m_InputSelStart = 0;
+		int32	m_InputSelEnd = 0;
+		bool	m_RestoreInputCursor = false;
+		bool	m_InputEditedByCallback = false;
+		std::string m_PendingInputChars; // Typed while the log had the keyboard; inserted when the input line has it again.
 
 		int32	m_CurrentCmdHistoryIndexOffset = -1;
 		float	m_DisplayHeightRatio = 0.25f;

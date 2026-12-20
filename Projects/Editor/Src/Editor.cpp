@@ -133,6 +133,9 @@ void RSE::Editor::Render()
     if (m_ShowToastDemoWindow)
         RenderToastDemo();
 
+    // Console (toggled with § or Windows > Console) on top of the editor windows.
+    RS::Console::Get()->Render();
+
     // Notifications last so they are drawn on top of every other window.
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 5.f);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(43.f / 255.f, 43.f / 255.f, 43.f / 255.f, 100.f / 255.f));

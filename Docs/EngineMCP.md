@@ -40,6 +40,8 @@ Engine commands (tool name = command name with `_` for `.`):
 | `engine.info` | App, pid, exe, working directory, config, frame, average FPS, window size and title, vsync. |
 | `engine.wait_frames` | Answers after N more frames. |
 | `engine.quit` | Closes the application normally. The bridge answers when the process has exited. |
+| `console.execute` | Runs a command line in the engine console exactly as a user typing it (read or write a variable, call a function with arguments). Answers `ok` and the lines the command printed, each with a level (`info`, `warning`, `error`). |
+| `console.list` | The console's commands: name, function or variable, type, value and read only (variables), documentation. Filter by name and kind. |
 | `profiler.status` | Frame counter, history size, frozen, overlay state, recording progress, last CPU/GPU frame time, threads. |
 | `profiler.frames` | Frame time summary over the newest N frames: avg/min/p50/p90/p95/p99/max of the CPU and GPU frame time, FPS, hitches and the slowest frames. |
 | `profiler.stats` | Per timer avg/min/p50/p95/max/last, exclusive time, calls per frame, longest call, percent of the frame. Filter, type, sort and limit. |
@@ -52,6 +54,10 @@ Engine commands (tool name = command name with `_` for `.`):
 | `profiler.export_trace` | Chrome trace (`.json`) of the overlay's view, for https://ui.perfetto.dev. |
 | `profiler.overlay` | Shows the overlay (`full`, `hud`, `closed`) and picks its view. `full` takes the game's input. |
 | `profiler.freeze`, `profiler.reset`, `profiler.configure`, `profiler.group_visibility` | The same as the overlay's controls. |
+
+Everything a user can do in the console (toggled with §) an agent can do with `console_execute`: every command
+registered with `Console::AddVar` or `Console::AddFunction` is reachable, nothing has to be registered twice. Command
+names are not case sensitive.
 
 All times are milliseconds. Timers are named `Group/Name`. The stats commands compute their numbers from the frame
 history (1024 frames by default), so they do not depend on the overlay's statistics window or on `profiler.reset`.

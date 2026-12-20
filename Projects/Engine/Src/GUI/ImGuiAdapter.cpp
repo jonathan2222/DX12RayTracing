@@ -14,6 +14,109 @@
 
 using namespace RS;
 
+namespace
+{
+    ImGuiKey GlfwKeyToImGuiKey(int key)
+    {
+        switch (key)
+        {
+        case GLFW_KEY_TAB: return ImGuiKey_Tab;
+        case GLFW_KEY_LEFT: return ImGuiKey_LeftArrow;
+        case GLFW_KEY_RIGHT: return ImGuiKey_RightArrow;
+        case GLFW_KEY_UP: return ImGuiKey_UpArrow;
+        case GLFW_KEY_DOWN: return ImGuiKey_DownArrow;
+        case GLFW_KEY_PAGE_UP: return ImGuiKey_PageUp;
+        case GLFW_KEY_PAGE_DOWN: return ImGuiKey_PageDown;
+        case GLFW_KEY_HOME: return ImGuiKey_Home;
+        case GLFW_KEY_END: return ImGuiKey_End;
+        case GLFW_KEY_INSERT: return ImGuiKey_Insert;
+        case GLFW_KEY_DELETE: return ImGuiKey_Delete;
+        case GLFW_KEY_BACKSPACE: return ImGuiKey_Backspace;
+        case GLFW_KEY_SPACE: return ImGuiKey_Space;
+        case GLFW_KEY_ENTER: return ImGuiKey_Enter;
+        case GLFW_KEY_ESCAPE: return ImGuiKey_Escape;
+        case GLFW_KEY_APOSTROPHE: return ImGuiKey_Apostrophe;
+        case GLFW_KEY_COMMA: return ImGuiKey_Comma;
+        case GLFW_KEY_MINUS: return ImGuiKey_Minus;
+        case GLFW_KEY_PERIOD: return ImGuiKey_Period;
+        case GLFW_KEY_SLASH: return ImGuiKey_Slash;
+        case GLFW_KEY_SEMICOLON: return ImGuiKey_Semicolon;
+        case GLFW_KEY_EQUAL: return ImGuiKey_Equal;
+        case GLFW_KEY_LEFT_BRACKET: return ImGuiKey_LeftBracket;
+        case GLFW_KEY_BACKSLASH: return ImGuiKey_Backslash;
+        case GLFW_KEY_RIGHT_BRACKET: return ImGuiKey_RightBracket;
+        case GLFW_KEY_GRAVE_ACCENT: return ImGuiKey_GraveAccent;
+        case GLFW_KEY_CAPS_LOCK: return ImGuiKey_CapsLock;
+        case GLFW_KEY_SCROLL_LOCK: return ImGuiKey_ScrollLock;
+        case GLFW_KEY_NUM_LOCK: return ImGuiKey_NumLock;
+        case GLFW_KEY_PRINT_SCREEN: return ImGuiKey_PrintScreen;
+        case GLFW_KEY_PAUSE: return ImGuiKey_Pause;
+        case GLFW_KEY_KP_0: return ImGuiKey_Keypad0;
+        case GLFW_KEY_KP_1: return ImGuiKey_Keypad1;
+        case GLFW_KEY_KP_2: return ImGuiKey_Keypad2;
+        case GLFW_KEY_KP_3: return ImGuiKey_Keypad3;
+        case GLFW_KEY_KP_4: return ImGuiKey_Keypad4;
+        case GLFW_KEY_KP_5: return ImGuiKey_Keypad5;
+        case GLFW_KEY_KP_6: return ImGuiKey_Keypad6;
+        case GLFW_KEY_KP_7: return ImGuiKey_Keypad7;
+        case GLFW_KEY_KP_8: return ImGuiKey_Keypad8;
+        case GLFW_KEY_KP_9: return ImGuiKey_Keypad9;
+        case GLFW_KEY_KP_DECIMAL: return ImGuiKey_KeypadDecimal;
+        case GLFW_KEY_KP_DIVIDE: return ImGuiKey_KeypadDivide;
+        case GLFW_KEY_KP_MULTIPLY: return ImGuiKey_KeypadMultiply;
+        case GLFW_KEY_KP_SUBTRACT: return ImGuiKey_KeypadSubtract;
+        case GLFW_KEY_KP_ADD: return ImGuiKey_KeypadAdd;
+        case GLFW_KEY_KP_ENTER: return ImGuiKey_KeypadEnter;
+        case GLFW_KEY_KP_EQUAL: return ImGuiKey_KeypadEqual;
+        case GLFW_KEY_LEFT_SHIFT: return ImGuiKey_LeftShift;
+        case GLFW_KEY_LEFT_CONTROL: return ImGuiKey_LeftCtrl;
+        case GLFW_KEY_LEFT_ALT: return ImGuiKey_LeftAlt;
+        case GLFW_KEY_LEFT_SUPER: return ImGuiKey_LeftSuper;
+        case GLFW_KEY_RIGHT_SHIFT: return ImGuiKey_RightShift;
+        case GLFW_KEY_RIGHT_CONTROL: return ImGuiKey_RightCtrl;
+        case GLFW_KEY_RIGHT_ALT: return ImGuiKey_RightAlt;
+        case GLFW_KEY_RIGHT_SUPER: return ImGuiKey_RightSuper;
+        case GLFW_KEY_MENU: return ImGuiKey_Menu;
+        default: break;
+        }
+        if (key >= GLFW_KEY_0 && key <= GLFW_KEY_9)
+            return (ImGuiKey)(ImGuiKey_0 + (key - GLFW_KEY_0));
+        if (key >= GLFW_KEY_A && key <= GLFW_KEY_Z)
+            return (ImGuiKey)(ImGuiKey_A + (key - GLFW_KEY_A));
+        if (key >= GLFW_KEY_F1 && key <= GLFW_KEY_F12)
+            return (ImGuiKey)(ImGuiKey_F1 + (key - GLFW_KEY_F1));
+        return ImGuiKey_None;
+    }
+
+    // GLFW reports keys by their position on a US layout. Shortcuts (Ctrl+Z, ...) should follow the letter printed on the key instead.
+    int TranslateUntranslatedKey(int key, int scancode)
+    {
+        if (key >= GLFW_KEY_KP_0 && key <= GLFW_KEY_KP_EQUAL)
+            return key;
+        GLFWerrorfun prevErrorCallback = glfwSetErrorCallback(nullptr);
+        const char* pKeyName = glfwGetKeyName(key, scancode);
+        glfwSetErrorCallback(prevErrorCallback);
+        (void)glfwGetError(nullptr);
+        if (pKeyName && pKeyName[0] != 0 && pKeyName[1] == 0)
+        {
+            const char c = pKeyName[0];
+            if (c >= '0' && c <= '9')       key = GLFW_KEY_0 + (c - '0');
+            else if (c >= 'A' && c <= 'Z')  key = GLFW_KEY_A + (c - 'A');
+            else if (c >= 'a' && c <= 'z')  key = GLFW_KEY_A + (c - 'a');
+        }
+        return key;
+    }
+
+    void UpdateKeyModifiers(GLFWwindow* window)
+    {
+        ImGuiIO& io = ImGui::GetIO();
+        io.AddKeyEvent(ImGuiMod_Ctrl, (glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS) || (glfwGetKey(window, GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS));
+        io.AddKeyEvent(ImGuiMod_Shift, (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS) || (glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS));
+        io.AddKeyEvent(ImGuiMod_Alt, (glfwGetKey(window, GLFW_KEY_LEFT_ALT) == GLFW_PRESS) || (glfwGetKey(window, GLFW_KEY_RIGHT_ALT) == GLFW_PRESS));
+        io.AddKeyEvent(ImGuiMod_Super, (glfwGetKey(window, GLFW_KEY_LEFT_SUPER) == GLFW_PRESS) || (glfwGetKey(window, GLFW_KEY_RIGHT_SUPER) == GLFW_PRESS));
+    }
+}
+
 #define GLFW_HAS_WINDOW_TOPMOST       (GLFW_VERSION_MAJOR * 1000 + GLFW_VERSION_MINOR * 100 >= 3200) // 3.2+ GLFW_FLOATING
 #define GLFW_HAS_WINDOW_HOVERED       (GLFW_VERSION_MAJOR * 1000 + GLFW_VERSION_MINOR * 100 >= 3300) // 3.3+ GLFW_HOVERED
 #define GLFW_HAS_WINDOW_ALPHA         (GLFW_VERSION_MAJOR * 1000 + GLFW_VERSION_MINOR * 100 >= 3300) // 3.3+ glfwSetWindowOpacity
@@ -36,29 +139,7 @@ bool RS::ImGuiAdapter::Init(GLFWwindow* window, bool install_callbacks, ClientAP
     io.BackendFlags |= ImGuiBackendFlags_HasSetMousePos;          // We can honor io.WantSetMousePos requests (optional, rarely used)
     io.BackendPlatformName = "imgui_impl_glfw";
 
-    // Keyboard mapping. ImGui will use those indices to peek into the io.KeysDown[] array.
-    io.KeyMap[ImGuiKey_Tab] = GLFW_KEY_TAB;
-    io.KeyMap[ImGuiKey_LeftArrow] = GLFW_KEY_LEFT;
-    io.KeyMap[ImGuiKey_RightArrow] = GLFW_KEY_RIGHT;
-    io.KeyMap[ImGuiKey_UpArrow] = GLFW_KEY_UP;
-    io.KeyMap[ImGuiKey_DownArrow] = GLFW_KEY_DOWN;
-    io.KeyMap[ImGuiKey_PageUp] = GLFW_KEY_PAGE_UP;
-    io.KeyMap[ImGuiKey_PageDown] = GLFW_KEY_PAGE_DOWN;
-    io.KeyMap[ImGuiKey_Home] = GLFW_KEY_HOME;
-    io.KeyMap[ImGuiKey_End] = GLFW_KEY_END;
-    io.KeyMap[ImGuiKey_Insert] = GLFW_KEY_INSERT;
-    io.KeyMap[ImGuiKey_Delete] = GLFW_KEY_DELETE;
-    io.KeyMap[ImGuiKey_Backspace] = GLFW_KEY_BACKSPACE;
-    io.KeyMap[ImGuiKey_Space] = GLFW_KEY_SPACE;
-    io.KeyMap[ImGuiKey_Enter] = GLFW_KEY_ENTER;
-    io.KeyMap[ImGuiKey_Escape] = GLFW_KEY_ESCAPE;
-    io.KeyMap[ImGuiKey_KeyPadEnter] = GLFW_KEY_KP_ENTER;
-    io.KeyMap[ImGuiKey_A] = GLFW_KEY_A;
-    io.KeyMap[ImGuiKey_C] = GLFW_KEY_C;
-    io.KeyMap[ImGuiKey_V] = GLFW_KEY_V;
-    io.KeyMap[ImGuiKey_X] = GLFW_KEY_X;
-    io.KeyMap[ImGuiKey_Y] = GLFW_KEY_Y;
-    io.KeyMap[ImGuiKey_Z] = GLFW_KEY_Z;
+    // Keys are sent as events (io.AddKeyEvent), see KeyCallback.
 
     io.SetClipboardTextFn = ImGuiAdapter::SetClipboardText;
     io.GetClipboardTextFn = ImGuiAdapter::GetClipboardText;
@@ -151,6 +232,14 @@ void RS::ImGuiAdapter::NewFrame()
     io.DeltaTime = s_Time > 0.0 ? (float)(current_time - s_Time) : (float)(1.0f / 60.0f);
     s_Time = current_time;
 
+    // Losing the OS focus releases every key, so none stays held (a Ctrl held while alt-tabbing would turn typing into shortcuts).
+    const bool windowFocused = glfwGetWindowAttrib(s_Window, GLFW_FOCUSED) != 0;
+    if (windowFocused != s_WindowFocused)
+    {
+        io.AddFocusEvent(windowFocused);
+        s_WindowFocused = windowFocused;
+    }
+
     if (s_IsInputActive)
     {
         UpdateMousePosAndButtons();
@@ -164,6 +253,8 @@ void RS::ImGuiAdapter::NewFrame()
 void RS::ImGuiAdapter::DisableInput()
 {
     s_IsInputActive = false;
+    // Key releases are not sent while the input is off.
+    ImGui::GetIO().ClearInputKeys();
 }
 
 void RS::ImGuiAdapter::EnableInput()
@@ -303,23 +394,18 @@ void RS::ImGuiAdapter::KeyCallback(GLFWwindow* window, int key, int scancode, in
     if (s_PrevUserCallbackKey != NULL)
         s_PrevUserCallbackKey(window, key, scancode, action, mods);
 
+    if (action != GLFW_PRESS && action != GLFW_RELEASE)
+        return; // ImGui makes its own key repeats.
+
     if (s_IsInputActive && !Input::Get()->ShouldAlwaysListenToKey((RS::Key)key))
     {
-        ImGuiIO& io = ImGui::GetIO();
-        if (action == GLFW_PRESS)
-            io.KeysDown[key] = true;
-        if (action == GLFW_RELEASE)
-            io.KeysDown[key] = false;
+        UpdateKeyModifiers(window);
 
-        // Modifiers are not reliable across systems
-        io.KeyCtrl = io.KeysDown[GLFW_KEY_LEFT_CONTROL] || io.KeysDown[GLFW_KEY_RIGHT_CONTROL];
-        io.KeyShift = io.KeysDown[GLFW_KEY_LEFT_SHIFT] || io.KeysDown[GLFW_KEY_RIGHT_SHIFT];
-        io.KeyAlt = io.KeysDown[GLFW_KEY_LEFT_ALT] || io.KeysDown[GLFW_KEY_RIGHT_ALT];
-#ifdef _WIN32
-        io.KeySuper = false;
-#else
-        io.KeySuper = io.KeysDown[GLFW_KEY_LEFT_SUPER] || io.KeysDown[GLFW_KEY_RIGHT_SUPER];
-#endif
+        const int translatedKey = TranslateUntranslatedKey(key, scancode);
+        const ImGuiKey imguiKey = GlfwKeyToImGuiKey(translatedKey);
+        ImGuiIO& io = ImGui::GetIO();
+        io.AddKeyEvent(imguiKey, action == GLFW_PRESS);
+        io.SetKeyEventNativeData(imguiKey, translatedKey, scancode);
     }
 }
 

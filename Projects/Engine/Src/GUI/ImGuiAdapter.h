@@ -44,6 +44,7 @@ namespace RS
 		inline static GLFWcursor* s_MouseCursors[ImGuiMouseCursor_COUNT] = {};
 		inline static bool					s_InstalledCallbacks = false;
 		inline static bool					s_IsInputActive = true;
+		inline static bool					s_WindowFocused = true;
 
 		// Chain GLFW callbacks: our callbacks will call the user's previously installed callbacks, if any.
 		inline static GLFWmousebuttonfun	s_PrevUserCallbackMousebutton = nullptr;

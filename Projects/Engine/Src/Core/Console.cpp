@@ -2,7 +2,9 @@
 #include "Console.h"
 
 #include "GUI/LogNotifier.h"
+#include "Core/Remote/RemoteControl.h"
 
+#include <imgui_internal.h>
 #include <ctype.h>
 
 RS::Console* RS::Console::Get()
@@ -13,6 +15,10 @@ RS::Console* RS::Console::Get()
 
 void RS::Console::Init()
 {
+	if (m_Initialized)
+		return;
+	m_Initialized = true;
+
 	memset(m_InputBuf, 0, ARRAYSIZE(m_InputBuf));
 
 	AddVar("Console.DisplayHeightRatio", m_DisplayHeightRatio, Flag::NONE, "Ratio of the console to the height of the window.");
@@ -86,22 +92,29 @@ void RS::Console::Init()
 			auto arg = args.Get(0);
 			if (arg)
 			{
-				Variable* pVariable = GetVariable(arg.value().name);
-				if (pVariable)
+				const std::string& name = arg.value().name;
+				Variable* pVariable = GetVariable(name);
+				if (!pVariable)
 				{
-					std::vector<std::string> v = Utils::Split(pVariable->documentation, '\n');
-					if (v.empty())
-						Print(ImVec4(1.0f, 1.0f, 0.0f, 1.0f), "\tMissing documentation");
-					for (std::string docsLine : v)
-						Print(ImVec4(0.0f, 1.0f, 1.0f, 1.0f), "\t{}", docsLine);
+					Print(ImVec4(1.0f, 1.0f, 0.0f, 1.0f), "Command '{}' not found!", name);
+					return true; // The command line was right, so do not print the usage of Console.Help.
 				}
+
+				Print(ImVec4(0.0f, 1.0f, 1.0f, 1.0f), "{} [{}]:", pVariable->name, VarTypeToString(pVariable->type));
+				std::vector<std::string> v = Utils::Split(pVariable->documentation, '\n');
+				if (v.empty())
+					Print(ImVec4(1.0f, 1.0f, 0.0f, 1.0f), "\tMissing documentation");
+				for (std::string docsLine : v)
+					Print(ImVec4(0.0f, 1.0f, 1.0f, 1.0f), "\t{}", docsLine);
 			}
 
 			return true;
 		},
-		{ FuncArg::TypeFlag::Int, FuncArg::TypeFlag::Float, FuncArg::TypeFlag::Function },
+		{ FuncArg::TypeFlag::Bool, FuncArg::TypeFlag::Int, FuncArg::TypeFlag::Float, FuncArg::TypeFlag::Function },
 		Flag::NONE, "Get the documentation from the passed command.\nExample:\n\tConsole.Help Console.Clear\n\tGives you the documentation of the Clear command."
 	);
+
+	RegisterRemoteCommands();
 }
 
 void RS::Console::Release()
@@ -111,9 +124,50 @@ void RS::Console::Release()
 bool RS::Console::RemoveVar(const std::string& name)
 {
 	std::lock_guard<std::mutex> lock(m_VariablesMutex);
-	UpdateStateHash(m_VariablesMap[name]);
-	m_VariablesMap.erase(name);
-	return false;
+	auto it = m_VariablesMap.find(ToKey(name));
+	if (it == m_VariablesMap.end())
+		return false;
+	UpdateStateHash(it->second);
+	const std::string registeredName = it->second.name;
+	m_VariablesMap.erase(it);
+	m_SearchableItems.erase(std::remove(m_SearchableItems.begin(), m_SearchableItems.end(), registeredName), m_SearchableItems.end());
+	return true;
+}
+
+namespace
+{
+	const ImVec4 s_ColorWhite = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
+
+	// Byte offset of the character boundary closest to 'x' pixels into 'str'.
+	int32 ColumnFromX(const std::string& str, float x)
+	{
+		if (x <= 0.f)
+			return 0;
+		float prevWidth = 0.f;
+		for (int32 i = 0; i < (int32)str.size(); )
+		{
+			int32 next = i + 1;
+			while (next < (int32)str.size() && ((unsigned char)str[next] & 0xC0) == 0x80) // Skip UTF-8 continuation bytes.
+				next++;
+			const float width = ImGui::CalcTextSize(str.c_str(), str.c_str() + next).x;
+			if (x < (prevWidth + width) * 0.5f)
+				return i;
+			prevWidth = width;
+			i = next;
+		}
+		return (int32)str.size();
+	}
+
+	float XFromColumn(const std::string& str, int32 col)
+	{
+		col = std::clamp(col, 0, (int32)str.size());
+		return ImGui::CalcTextSize(str.c_str(), str.c_str() + col).x;
+	}
+
+	bool IsWordChar(char c)
+	{
+		return std::isalnum((unsigned char)c) || c == '_' || c == '.' || c == '-' || ((unsigned char)c & 0x80);
+	}
 }
 
 void RS::Console::Render()
@@ -121,53 +175,241 @@ void RS::Console::Render()
 	if (!m_Enabled)
 		return;
 
-	const ImVec2& vp_size = ImGui::GetMainViewport()->Size;
+	const ImGuiViewport* pViewport = ImGui::GetMainViewport();
+	const ImVec2& vp_size = pViewport->Size;
 
+	// Fixed size: the log scrolls inside it, the input line stays at the bottom.
+	const float minHeight = ImGui::GetFrameHeightWithSpacing() * 3.f;
+	const float height = std::max(vp_size.y * m_DisplayHeightRatio, minHeight);
+
+	ImVec2 winPivot(0.f, 0.0f);
+	ImGui::SetNextWindowPos(pViewport->Pos, ImGuiCond_Always, winPivot);
+	ImGui::SetNextWindowSize(ImVec2(vp_size.x, height), ImGuiCond_Always);
 	ImGui::SetNextWindowBgAlpha(m_Opacity);
 
-	const uint32 height = vp_size.y * m_DisplayHeightRatio;
-
-	ImVec2 winPos(0.f, 0.0f);
-	ImVec2 winPivot(0.f, 0.0f);
-	ImGui::SetNextWindowPos(winPos, ImGuiCond_Always, winPivot);
-
-	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-	const ImGuiWindowFlags flags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysVerticalScrollbar;
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4, 2));
+	const ImGuiWindowFlags flags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse
+		| ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
 	ImGui::Begin("_RS_Console", NULL, flags);
 
+	// Log: a scrolling region filling everything above the input line. Sticks to the bottom unless the user scrolled up.
+	const float footerHeight = ImGui::GetStyle().ItemSpacing.y + ImGui::GetFrameHeight();
+	if (ImGui::BeginChild("_RS_ConsoleHistory", ImVec2(0.f, -footerHeight), false, ImGuiWindowFlags_HorizontalScrollbar))
+		RenderLog();
+	ImGui::EndChild();
+
+	RenderInput();
+
+	ImGui::End();
+	ImGui::PopStyleVar(); // ImGuiStyleVar_WindowPadding
+
+	// Pupop search matches window.
+	if (m_MatchedSearchList.empty() == false)
+	{
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(0, 0));
+		ImVec2 popupWinPos(pViewport->Pos.x, pViewport->Pos.y + height);
+		ImGui::SetNextWindowPos(popupWinPos, ImGuiCond_Always, winPivot);
+		if (ImGui::Begin("_SearchPopup", NULL, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing))
+		{
+			// Seems to not do what I want. This will resize it depending on the contents of the window.
+			ImGui::SetWindowSize(ImVec2(vp_size.x, 0.0f), ImGuiCond_Always);
+
+			uint32 frameOffset = 0;
+			if (m_CurrentMatchedVarIndex != UINT32_MAX)
+			{
+				if (m_CurrentMatchedVarIndex >= m_SearchPopupMaxDisplayCount)
+					frameOffset = m_CurrentMatchedVarIndex - m_SearchPopupMaxDisplayCount + 1;
+			}
+			for (uint32 i = 0; i < m_SearchPopupMaxDisplayCount; ++i)
+			{
+				uint32 index = (uint32)(i + frameOffset);
+				if (index < m_MatchedSearchList.size())
+				{
+					MatchedSearchItem& item = m_MatchedSearchList[index];
+					std::vector<Line>& parts = item.parts;
+					for (size_t j = 0; j < parts.size(); ++j)
+					{
+						Line line = parts[j];
+						line.color.w = index == m_CurrentMatchedVarIndex ? 1.0f : 0.5f;
+						ImGui::PushStyleColor(ImGuiCol_Text, line.color);
+						ImGui::TextUnformatted(line.str.c_str(), line.str.c_str() + line.str.size());
+						ImGui::PopStyleColor();
+						if (j != parts.size() - 1)
+							ImGui::SameLine(0, 0);
+					}
+				}
+			}
+		}
+		ImGui::End(); // Always paired with Begin, also when it returns false.
+		ImGui::PopStyleVar(2); // ImGuiStyleVar_WindowPadding, ImGuiStyleVar_WindowMinSize
+	}
+}
+
+void RS::Console::RenderLog()
+{
+	ImGuiIO& io = ImGui::GetIO();
+	ImGuiWindow* pWindow = ImGui::GetCurrentWindow();
+
 	ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4, 1)); // Tighten spacing
+	const float lineStep = ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y; // What the clipper steps by.
+	const ImVec2 origin = ImGui::GetCursorScreenPos(); // Top left of line 0, scrolling included.
+	const int32 lineCount = (int32)m_History.size();
 
-	// Seems to not do what I want. This will resize it depending on the contents of the window.
-	ImGui::SetWindowSize(ImVec2(vp_size.x, -(float)height), ImGuiCond_Always);
+	// Console.Clear can leave the selection past the end of the log.
+	if (m_HasSelection && std::max(m_SelAnchor.line, m_SelEnd.line) >= lineCount)
+		ClearLogSelection();
 
-	// Sets a clipping space, will not allow the window to resize, though negates the effect of the negative height. So need to set it again.
+	auto HitTest = [&](const ImVec2& p) -> TextPos
+		{
+			const int32 line = (int32)std::floor((p.y - origin.y) / lineStep);
+			if (line < 0)
+				return { 0, 0 };
+			if (line >= lineCount)
+				return { lineCount - 1, (int32)m_History[lineCount - 1].str.size() };
+			return { line, ColumnFromX(m_History[line].str, p.x - origin.x) };
+		};
+
+	// Mouse selection: drag to select, double-click selects a word, triple-click a line, Shift+click extends.
+	const bool hovered = ImGui::IsWindowHovered() && pWindow->InnerRect.Contains(io.MousePos); // Not over the scrollbars.
+	if (hovered)
+		ImGui::SetMouseCursor(ImGuiMouseCursor_TextInput);
+	if (hovered && lineCount > 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+	{
+		const TextPos pos = HitTest(io.MousePos);
+		const int clicks = ImGui::GetMouseClickedCount(ImGuiMouseButton_Left);
+		const std::string& str = m_History[pos.line].str;
+		if (clicks == 2)
+		{
+			int32 begin = std::min(pos.col, (int32)str.size());
+			int32 end = begin;
+			while (begin > 0 && IsWordChar(str[begin - 1]))
+				begin--;
+			while (end < (int32)str.size() && IsWordChar(str[end]))
+				end++;
+			m_SelAnchor = { pos.line, begin };
+			m_SelEnd = { pos.line, end };
+			m_Selecting = false;
+		}
+		else if (clicks >= 3)
+		{
+			m_SelAnchor = { pos.line, 0 };
+			m_SelEnd = { pos.line, (int32)str.size() };
+			m_Selecting = false;
+		}
+		else
+		{
+			if (!(io.KeyShift && m_HasSelection))
+				m_SelAnchor = pos;
+			m_SelEnd = pos;
+			m_Selecting = true;
+		}
+		m_HasSelection = true;
+		m_LogFocused = true;
+	}
+	if (m_Selecting)
+	{
+		if (ImGui::IsMouseDown(ImGuiMouseButton_Left))
+		{
+			m_SelEnd = HitTest(io.MousePos);
+			// Dragging above or below the log scrolls it.
+			if (io.MousePos.y < pWindow->InnerRect.Min.y)
+				ImGui::SetScrollY(ImGui::GetScrollY() - lineStep);
+			else if (io.MousePos.y > pWindow->InnerRect.Max.y)
+				ImGui::SetScrollY(ImGui::GetScrollY() + lineStep);
+		}
+		else
+			m_Selecting = false;
+	}
+	// A click without a drag selects nothing, and gives the keyboard back to the input line.
+	if (m_HasSelection && !m_Selecting && m_SelAnchor == m_SelEnd)
+		ClearLogSelection();
+
+	const TextPos selMin = std::min(m_SelAnchor, m_SelEnd);
+	const TextPos selMax = std::max(m_SelAnchor, m_SelEnd);
+	ImDrawList* pDrawList = ImGui::GetWindowDrawList();
+	const ImU32 selectionColor = ImGui::GetColorU32(ImGuiCol_TextSelectedBg);
+	const float lineBreakWidth = ImGui::CalcTextSize(" ").x;
+
 	ImGuiListClipper clipper;
-	int maxItemDisplayCount = height / ImGui::GetTextLineHeightWithSpacing();
-	clipper.Begin(maxItemDisplayCount, ImGui::GetTextLineHeightWithSpacing());
+	clipper.Begin(lineCount, lineStep);
 	while (clipper.Step())
 	{
 		for (int32 i = clipper.DisplayStart; i < clipper.DisplayEnd; i++)
 		{
-			int32 start = (int32)std::max(0, (int)m_History.size() - maxItemDisplayCount);
-			uint32 index = (uint32)(i + start);
-			if (index < m_History.size())
+			const Line& line = m_History[i];
+			if (m_HasSelection && i >= selMin.line && i <= selMax.line)
 			{
-				Line& line = m_History[index];
-				ImGui::TextColored(line.color, line.str.c_str());
+				const ImVec2 rowPos = ImGui::GetCursorScreenPos();
+				const float x0 = rowPos.x + (i == selMin.line ? XFromColumn(line.str, selMin.col) : 0.f);
+				float x1 = rowPos.x + (i == selMax.line ? XFromColumn(line.str, selMax.col) : XFromColumn(line.str, (int32)line.str.size()));
+				if (i != selMax.line)
+					x1 += lineBreakWidth; // The selected line break.
+				if (x1 > x0)
+					pDrawList->AddRectFilled(ImVec2(x0, rowPos.y), ImVec2(x1, rowPos.y + lineStep), selectionColor);
 			}
+			ImGui::PushStyleColor(ImGuiCol_Text, line.color);
+			ImGui::TextUnformatted(line.str.c_str(), line.str.c_str() + line.str.size());
+			ImGui::PopStyleColor();
 		}
 	}
 
 	ImGui::PopStyleVar(); // ImGuiStyleVar_ItemSpacing
 
-	// Command-line input
-	bool reclaim_focus = true; // Always focus.
-	ImGuiInputTextFlags input_text_flags = ImGuiInputTextFlags_EscapeClearsAll | ImGuiInputTextFlags_CallbackCompletion | ImGuiInputTextFlags_CallbackHistory | ImGuiInputTextFlags_CallbackCharFilter | ImGuiInputTextFlags_CallbackEdit;
-	ImGui::PushItemWidth(-1); // Span full width.
-	if (ImGui::InputText("Input", m_InputBuf, IM_ARRAYSIZE(m_InputBuf), input_text_flags, Console::InputTextCallback, (void*)this))
+	if (ImGui::BeginPopupContextWindow("_RS_ConsoleLogMenu"))
 	{
-		ImGuiIO& io = ImGui::GetIO();
-		bool usedHistory = io.KeysDown[ImGuiKey_DownArrow] || io.KeysDown[ImGuiKey_UpArrow];
+		if (ImGui::MenuItem("Copy", "Ctrl+C", false, m_HasSelection))
+			CopyLogSelection();
+		if (ImGui::MenuItem("Select All", "Ctrl+A", false, lineCount > 0))
+			SelectAllLog();
+		ImGui::Separator();
+		if (ImGui::MenuItem("Clear"))
+		{
+			m_History.clear();
+			ClearLogSelection();
+		}
+		ImGui::EndPopup();
+	}
+
+	if (m_ScrollToBottom || (!m_Selecting && ImGui::GetScrollY() >= ImGui::GetScrollMaxY()))
+		ImGui::SetScrollHereY(1.0f);
+	m_ScrollToBottom = false;
+
+	// Keyboard while the log has a selection. Nothing else has the keyboard then (no item is active).
+	if (m_LogFocused && !ImGui::IsAnyItemActive())
+	{
+		if (io.KeyCtrl && (ImGui::IsKeyPressed(ImGuiKey_C, false) || ImGui::IsKeyPressed(ImGuiKey_Insert, false)))
+			CopyLogSelection();
+		else if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_A, false))
+			SelectAllLog();
+		else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+			ClearLogSelection();
+		else if (!io.KeyCtrl && !io.KeyAlt && io.InputQueueCharacters.Size > 0)
+		{
+			// Typing: the characters go to the input line, which gets the keyboard back.
+			for (ImWchar c : io.InputQueueCharacters)
+			{
+				char utf8[5] = {};
+				ImTextCharToUtf8(utf8, c);
+				m_PendingInputChars += utf8;
+			}
+			ClearLogSelection();
+		}
+	}
+}
+
+void RS::Console::RenderInput()
+{
+	ImGuiInputTextFlags input_text_flags = ImGuiInputTextFlags_EscapeClearsAll | ImGuiInputTextFlags_CallbackCompletion | ImGuiInputTextFlags_CallbackHistory
+		| ImGuiInputTextFlags_CallbackCharFilter | ImGuiInputTextFlags_CallbackEdit | ImGuiInputTextFlags_CallbackAlways;
+	ImGui::PushItemWidth(-1); // Span full width.
+	m_InputEditedByCallback = false;
+	const bool edited = ImGui::InputText("##Input", m_InputBuf, IM_ARRAYSIZE(m_InputBuf), input_text_flags, Console::InputTextCallback, (void*)this);
+	if (ImGui::IsItemActivated() && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+		ClearLogSelection(); // Clicked into the input line.
+	if (edited || m_InputEditedByCallback)
+	{
+		const bool usedHistory = ImGui::IsKeyDown(ImGuiKey_DownArrow) || ImGui::IsKeyDown(ImGuiKey_UpArrow);
 		if (!usedHistory)
 		{
 			ComputeCurrentSearchableItem(m_InputBuf);
@@ -180,7 +422,7 @@ void RS::Console::Render()
 	}
 	ImGui::PopItemWidth();
 
-	// Enter pressed on CMD.
+	// Enter pressed on CMD. Enter also takes the keyboard from the input line, so the buffer can be changed here.
 	bool isEnterPressed = ImGui::IsKeyPressed(ImGuiKey_Enter, true) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, true);
 	if (ImGui::IsItemFocused() && isEnterPressed)
 	{
@@ -191,7 +433,8 @@ void RS::Console::Render()
 			if (m_CurrentMatchedVarIndex < m_MatchedSearchList.size())
 			{
 				MatchedSearchItem& item = m_MatchedSearchList[m_CurrentMatchedVarIndex];
-				memcpy(m_InputBuf + m_CurrentSearchableItemStartPos, item.fullLine.c_str(), std::min((size_t)ARRAYSIZE(m_InputBuf), item.fullLine.size()));
+				const std::string text = std::string(m_InputBuf, std::min<size_t>(m_CurrentSearchableItemStartPos, strlen(m_InputBuf))) + item.fullLine;
+				strncpy_s(m_InputBuf, text.c_str(), _TRUNCATE);
 				m_MatchedSearchList.clear();
 				m_CurrentMatchedVarIndex = UINT32_MAX;
 
@@ -204,63 +447,69 @@ void RS::Console::Render()
 			std::string cmd = m_InputBuf;
 			if (cmd.empty() == false)
 				ExecuteCommand(cmd);
-			strcpy(m_InputBuf, "");
+			m_ScrollToBottom = true;
+			m_InputBuf[0] = '\0';
 			m_CurrentSearchableItemStartPos = 0;
 			m_DisplaySearchResultsForEmptySearchWord = false;
 			m_CurrentSearchableItem.clear();
 			m_CurrentCmdHistoryIndexOffset = -1;
 		}
-		reclaim_focus = true;
+		m_InputCursor = m_InputSelStart = m_InputSelEnd = (int32)strlen(m_InputBuf);
 	}
 
-	// Auto-focus on window apparition
-	ImGui::SetItemDefaultFocus();
-	if (reclaim_focus)
-		ImGui::SetKeyboardFocusHere(-1); // Auto focus previous widget
-
-	ImGui::End();
-	ImGui::PopStyleVar(); // ImGuiStyleVar_WindowPadding
-
-	// Pupop search matches window.
-	if (m_MatchedSearchList.empty() == false)
+	// Give the keyboard back to the input line unless something else uses it: the log selection, another widget,
+	// a popup or menu, or a mouse drag.
+	const bool keepFocusElsewhere = m_LogFocused || ImGui::IsAnyItemActive() || ImGui::IsMouseDown(ImGuiMouseButton_Left)
+		|| ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+	if (!keepFocusElsewhere)
 	{
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(0, 0));
-		ImVec2 popupWinPos(0.f, height + ImGui::GetTextLineHeight());
-		ImGui::SetNextWindowPos(popupWinPos, ImGuiCond_Always, winPivot);
-		if (ImGui::Begin("_SearchPopup", NULL, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse))
-		{
-			// Seems to not do what I want. This will resize it depending on the contents of the window.
-			ImGui::SetWindowSize(ImVec2(vp_size.x, 0.0f), ImGuiCond_Always);
-
-			uint32 frameOffset = 0;
-			if (m_CurrentMatchedVarIndex != UINT32_MAX)
-			{
-				if (m_CurrentMatchedVarIndex >= m_SearchPopupMaxDisplayCount)
-					frameOffset = m_CurrentMatchedVarIndex - m_SearchPopupMaxDisplayCount + 1;
-			}
-			for (int32 i = 0; i < m_SearchPopupMaxDisplayCount; ++i)
-			{
-				uint32 index = (uint32)(i + frameOffset);
-				if (index < m_MatchedSearchList.size())
-				{
-					MatchedSearchItem& item = m_MatchedSearchList[index];
-					std::vector<Line>& parts = item.parts;
-					for (int32 j = 0; j < parts.size(); ++j)
-					{
-						Line line = parts[j];
-						line.color.w = index == m_CurrentMatchedVarIndex ? 1.0f : 0.5f;
-						ImGui::TextColored(line.color, line.str.c_str());
-						if (j != parts.size() - 1)
-							ImGui::SameLine(0, 0);
-					}
-				}
-			}
-
-			ImGui::End();
-		}
-		ImGui::PopStyleVar(2); // ImGuiStyleVar_WindowPadding, ImGuiStyleVar_WindowMinSize
+		ImGui::SetKeyboardFocusHere(-1);
+		m_RestoreInputCursor = true;
 	}
+}
+
+void RS::Console::SelectAllLog()
+{
+	if (m_History.empty())
+		return;
+	m_SelAnchor = { 0, 0 };
+	m_SelEnd = { (int32)m_History.size() - 1, (int32)m_History.back().str.size() };
+	m_HasSelection = true;
+	m_Selecting = false;
+	m_LogFocused = true;
+}
+
+void RS::Console::ClearLogSelection()
+{
+	m_HasSelection = false;
+	m_Selecting = false;
+	m_LogFocused = false;
+}
+
+std::string RS::Console::GetLogSelectionText() const
+{
+	if (!m_HasSelection || m_History.empty())
+		return {};
+	const TextPos selMin = std::min(m_SelAnchor, m_SelEnd);
+	const TextPos selMax = std::max(m_SelAnchor, m_SelEnd);
+	std::string text;
+	for (int32 i = selMin.line; i <= selMax.line && i < (int32)m_History.size(); ++i)
+	{
+		const std::string& str = m_History[i].str;
+		const int32 begin = i == selMin.line ? std::clamp(selMin.col, 0, (int32)str.size()) : 0;
+		const int32 end = i == selMax.line ? std::clamp(selMax.col, begin, (int32)str.size()) : (int32)str.size();
+		text.append(str, begin, end - begin);
+		if (i != selMax.line)
+			text += '\n';
+	}
+	return text;
+}
+
+void RS::Console::CopyLogSelection() const
+{
+	const std::string text = GetLogSelectionText();
+	if (!text.empty())
+		ImGui::SetClipboardText(text.c_str());
 }
 
 void RS::Console::Print(const char* txt)
@@ -270,11 +519,22 @@ void RS::Console::Print(const char* txt)
 
 void RS::Console::Print(const ImVec4& color, const char* txt)
 {
-	Line line;
-	line.str = txt;
-	line.str = Utils::ReplaceAll(line.str, "\t", "    "); // Allow tab character to be printed. (If not, ImGui will convert it to a completion call)
-	line.color = color;
-	m_History.push_back(line);
+	// One history entry per line, so every entry is one row high (the history list clipper relies on that).
+	std::string str = Utils::ReplaceAll(txt ? txt : "", "\t", "    "); // Allow tab character to be printed. (If not, ImGui will convert it to a completion call)
+	size_t start = 0;
+	while (true)
+	{
+		const size_t end = str.find('\n', start);
+		Line line;
+		line.str = str.substr(start, end == std::string::npos ? std::string::npos : end - start);
+		if (!line.str.empty() && line.str.back() == '\r')
+			line.str.pop_back();
+		line.color = color;
+		m_History.push_back(std::move(line));
+		if (end == std::string::npos)
+			break;
+		start = end + 1;
+	}
 }
 
 bool RS::Console::AddFunction(const std::string& name, Func func, Flags flags, const std::string& docs)
@@ -364,7 +624,7 @@ bool RS::Console::ValidateFuncArgs(FuncArgs args, FuncArgs validArgs, ValidateFu
 	);
 
 	if ((!argCountMustMatch && nonNamedArgCount > validNonNamedArgCount) ||
-		(argCountMustMatch && nonNamedArgCount == validNonNamedArgCount))
+		(argCountMustMatch && nonNamedArgCount != validNonNamedArgCount))
 	{
 		PrintStart();
 		if (argCountMustMatch)
@@ -390,16 +650,15 @@ bool RS::Console::AddVarInternal(const std::string& name, const Variable& var)
 	RS_ASSERT((var.type != Type::Function && var.pVar != nullptr) || (var.type == Type::Function && var.func));
 
 	std::lock_guard<std::mutex> lock(m_VariablesMutex);
-	if (auto it = std::find_if(m_VariablesMap.begin(), m_VariablesMap.end(),
-		[&var](auto& e)->bool {
-			return (e.second.name == var.name) && e.second.type == var.type;
-		}); it != m_VariablesMap.end())
+	const std::string key = ToKey(name);
+	if (auto it = m_VariablesMap.find(key); it != m_VariablesMap.end())
 	{
-		LOG_ERROR("Trying to add a var ({}) that already exists!", name.c_str());
+		// Names are not case sensitive, so 'a.b' and 'A.B' are the same command.
+		LOG_ERROR("Trying to add a var ({}) that already exists ({})!", name.c_str(), it->second.name.c_str());
 		return false;
 	}
 
-	m_VariablesMap[name] = var;
+	m_VariablesMap[key] = var;
 
 	m_SearchableItems.push_back(name);
 
@@ -410,9 +669,19 @@ bool RS::Console::AddVarInternal(const std::string& name, const Variable& var)
 	return true;
 }
 
+std::string RS::Console::ToKey(const std::string& name)
+{
+	return Utils::ToLower(name);
+}
+
+RS::Console::VariableMap::iterator RS::Console::FindVar(const std::string& name)
+{
+	return m_VariablesMap.find(ToKey(name));
+}
+
 RS::Console::Variable* RS::Console::GetVariable(const std::string& name)
 {
-	auto it = m_VariablesMap.find(name);
+	auto it = FindVar(name);
 	if (it != m_VariablesMap.end())
 		return &it->second;
 	return nullptr;
@@ -447,6 +716,39 @@ int RS::Console::HandleInputText(ImGuiInputTextCallbackData* data)
 {
 	switch (data->EventFlag)
 	{
+	case ImGuiInputTextFlags_CallbackAlways: // Every frame while the input line has the keyboard.
+		{
+			if (m_RestoreInputCursor)
+			{
+				// Focusing the input line from code selects all of its text. Put the cursor back where it was instead.
+				data->CursorPos = std::clamp(m_InputCursor, 0, data->BufTextLen);
+				data->SelectionStart = std::clamp(m_InputSelStart, 0, data->BufTextLen);
+				data->SelectionEnd = std::clamp(m_InputSelEnd, 0, data->BufTextLen);
+				m_RestoreInputCursor = false;
+			}
+			if (!m_PendingInputChars.empty())
+			{
+				if (data->HasSelection())
+				{
+					const int32 selMin = std::min(data->SelectionStart, data->SelectionEnd);
+					data->DeleteChars(selMin, std::abs(data->SelectionEnd - data->SelectionStart));
+					data->CursorPos = selMin;
+				}
+				data->InsertChars(data->CursorPos, m_PendingInputChars.c_str());
+				data->SelectionStart = data->SelectionEnd = data->CursorPos;
+				m_PendingInputChars.clear();
+				m_InputEditedByCallback = true;
+			}
+			m_InputCursor = data->CursorPos;
+			m_InputSelStart = data->SelectionStart;
+			m_InputSelEnd = data->SelectionEnd;
+		}
+		break;
+	case ImGuiInputTextFlags_CallbackCharFilter:
+		// The console toggle key types a character too.
+		if (data->EventChar == 0xA7) // The section sign.
+			return 1;
+		break;
 	case ImGuiInputTextFlags_CallbackCompletion: // Pressing Tab
 		{
 			if (m_MatchedSearchList.size() < 1)
@@ -472,7 +774,7 @@ int RS::Console::HandleInputText(ImGuiInputTextCallbackData* data)
 					m_CurrentCmdHistoryIndexOffset = std::min(m_CurrentCmdHistoryIndexOffset + 1, (int32)m_CommandHistory.size() - 1);
 
 				// Note: This does not change the searchable item!
-				if (m_CurrentCmdHistoryIndexOffset < m_CommandHistory.size())
+				if (m_CurrentCmdHistoryIndexOffset >= 0 && m_CurrentCmdHistoryIndexOffset < (int32)m_CommandHistory.size())
 				{
 					std::string& cmd = m_CommandHistory[m_CommandHistory.size() - m_CurrentCmdHistoryIndexOffset - 1];
 					data->DeleteChars(m_CurrentSearchableItemStartPos, data->BufTextLen - m_CurrentSearchableItemStartPos);
@@ -505,29 +807,33 @@ int RS::Console::HandleInputText(ImGuiInputTextCallbackData* data)
 	return 0;
 }
 
-void RS::Console::ExecuteCommand(const std::string& cmdLine)
+bool RS::Console::ExecuteCommand(const std::string& cmdLine)
 {
-	std::vector<std::string> tokens = Utils::Split(cmdLine, ' ');
+	// Split on whitespace. Repeated spaces give no empty arguments.
+	std::vector<std::string> tokens;
+	for (std::string& token : Utils::Split(Utils::ReplaceAll(cmdLine, "\t", " "), ' '))
+		if (!token.empty())
+			tokens.push_back(std::move(token));
 	if (tokens.empty())
 	{
 		RS_NOTIFY_ERROR("Trying to execute an empty command line!");
-		return;
+		return false;
 	}
 
 	const uint32 numArguments = (uint32)tokens.size() - 1;
 
 	// Find command.
-	std::string cmd = tokens[0];
-	auto it = m_VariablesMap.find(cmd);
+	auto it = FindVar(tokens[0]);
 	if (it == m_VariablesMap.end())
 	{
-		RS_NOTIFY_WARNING("Command '{}' not found!", cmd);
-		Print(ImVec4(1.0f, 1.0f, 0.0f, 1.0f), "Command '{}' not found!", cmd);
+		RS_NOTIFY_WARNING("Command '{}' not found!", tokens[0]);
+		Print(ImVec4(1.0f, 1.0f, 0.0f, 1.0f), "Command '{}' not found!", tokens[0]);
 		m_CommandHistory.push_back(cmdLine);
-		return;
+		return false;
 	}
 
 	Variable& var = it->second;
+	const std::string& cmd = var.name; // As registered, whatever case was typed.
 	if (var.type == Type::Function)
 	{
 		RS_NOTIFY_SUCCESS("Executing: {}", cmd);
@@ -546,7 +852,7 @@ void RS::Console::ExecuteCommand(const std::string& cmdLine)
 				if (i >= tokens.size())
 				{
 					arg.type |= FuncArg::TypeFlag::Named;
-					auto it = m_VariablesMap.find(arg.name);
+					auto it = FindVar(arg.name);
 					if (it != m_VariablesMap.end())
 						arg.type |= TypeToFuncArgType(it->second.type);
 					args.push_back(arg);
@@ -559,7 +865,7 @@ void RS::Console::ExecuteCommand(const std::string& cmdLine)
 			{
 				i--;
 				arg.type |= FuncArg::TypeFlag::Named;
-				auto it = m_VariablesMap.find(arg.name);
+				auto it = FindVar(arg.name);
 				if (it != m_VariablesMap.end())
 					arg.type |= TypeToFuncArgType(it->second.type);
 				args.push_back(arg);
@@ -587,7 +893,7 @@ void RS::Console::ExecuteCommand(const std::string& cmdLine)
 			if (!arg.name.empty())
 			{
 				arg.type |= FuncArg::TypeFlag::Named;
-				auto it = m_VariablesMap.find(arg.name);
+				auto it = FindVar(arg.name);
 				if (it != m_VariablesMap.end())
 					arg.type |= TypeToFuncArgType(it->second.type);
 			}
@@ -598,7 +904,7 @@ void RS::Console::ExecuteCommand(const std::string& cmdLine)
 		if (!result)
 			Print(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), var.documentation);
 		m_CommandHistory.push_back(cmdLine);
-		return;
+		return result;
 	}
 	else
 	{
@@ -608,7 +914,7 @@ void RS::Console::ExecuteCommand(const std::string& cmdLine)
 			std::string line = std::format("{} == {}", cmd, VarValueToString(var.type, var.pVar));
 			Print(ImVec4(1.0f, 1.0f, 1.0f, 1.0f), line.c_str());
 			m_CommandHistory.push_back(cmdLine);
-			return;
+			return true;
 		}
 		else if (numArguments == 1 || (numArguments == 2 && tokens[1] == "="))
 		{ // Writing
@@ -618,7 +924,7 @@ void RS::Console::ExecuteCommand(const std::string& cmdLine)
 				RS_NOTIFY_ERROR("Trying to write to a variable that is read only!");
 				Print(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), "Trying to write to a variable that is read only!");
 				m_CommandHistory.push_back(cmdLine);
-				return;
+				return false;
 			}
 
 			std::string value = tokens[numArguments];
@@ -639,7 +945,7 @@ void RS::Console::ExecuteCommand(const std::string& cmdLine)
 					RS_NOTIFY_ERROR("The given type is too large for the stored type. Wants {} but got {}", wantType, gotType);
 					Print(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), "The given type is too large for the stored type. Wants {} but got {}", wantType, gotType);
 					m_CommandHistory.push_back(cmdLine);
-					return;
+					return false;
 				}
 			}
 
@@ -662,7 +968,7 @@ void RS::Console::ExecuteCommand(const std::string& cmdLine)
 				std::string line = std::format("{} = {}", cmd, value);
 				Print(ImVec4(1.0f, 1.0f, 1.0f, 1.0f), line.c_str());
 				m_CommandHistory.push_back(cmdLine);
-				return;
+				return true;
 			}
 			// Convert integer type to float
 			if (IsTypeFloat(var.type) && (IsTypeInt(type) || IsTypeUInt(type)))
@@ -683,7 +989,7 @@ void RS::Console::ExecuteCommand(const std::string& cmdLine)
 				std::string line = std::format("{} = {}", cmd, value);
 				Print(ImVec4(1.0f, 1.0f, 1.0f, 1.0f), line.c_str());
 				m_CommandHistory.push_back(cmdLine);
-				return;
+				return true;
 			}
 			else if (IsOfSameType(type, var.type))
 			{
@@ -692,7 +998,7 @@ void RS::Console::ExecuteCommand(const std::string& cmdLine)
 				std::string line = std::format("{} = {}", cmd, value);
 				Print(ImVec4(1.0f, 1.0f, 1.0f, 1.0f), line.c_str());
 				m_CommandHistory.push_back(cmdLine);
-				return;
+				return true;
 			}
 			else
 			{
@@ -702,7 +1008,7 @@ void RS::Console::ExecuteCommand(const std::string& cmdLine)
 				RS_NOTIFY_ERROR("Type does not match! Variable wants {} but got {}", wantType, gotType);
 				Print(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), "Type does not match! Variable wants {} but got {}", wantType, gotType);
 				m_CommandHistory.push_back(cmdLine);
-				return;
+				return false;
 			}
 		}
 		else
@@ -711,7 +1017,7 @@ void RS::Console::ExecuteCommand(const std::string& cmdLine)
 			RS_NOTIFY_ERROR("Writing {} arguments to a variable is not supported!", numArguments);
 			Print(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), "Writing {} arguments to a variable is not supported!", numArguments);
 			m_CommandHistory.push_back(cmdLine);
-			return;
+			return false;
 		}
 	}
 }
@@ -757,7 +1063,7 @@ void RS::Console::Search(const std::string& searchLine)
 		auto interIt = std::remove_if(intermediateMatchedList.begin(), intermediateMatchedList.end(),
 			[&](const MatchedSearchItem& e)->bool
 			{
-				auto it = m_VariablesMap.find(e.fullLine);
+				auto it = FindVar(e.fullLine);
 				if (it != m_VariablesMap.end())
 				{
 					bool valid = false;
@@ -996,7 +1302,7 @@ void RS::Console::ComputeCurrentSearchableItem(const char* searchableLine)
 
 void RS::Console::SetValidSearchableArgTypesFromCMD(const std::string& cmd)
 {
-	auto it = m_VariablesMap.find(cmd);
+	auto it = FindVar(cmd);
 	if (it != m_VariablesMap.end())
 	{
 		m_ValidSearchableArgTypes = it->second.searchableTypes;
@@ -1250,4 +1556,90 @@ bool RS::Console::SearchSinglePart(const std::string& searchWord, const std::str
 	}
 
 	return outMatchedCount > 0;
+}
+
+namespace
+{
+	// The console colors its lines by kind: red errors, yellow warnings.
+	const char* LineLevel(const ImVec4& color)
+	{
+		if (color.x > 0.9f && color.y < 0.1f && color.z < 0.1f)
+			return "error";
+		if (color.x > 0.9f && color.y > 0.9f && color.z < 0.1f)
+			return "warning";
+		return "info";
+	}
+}
+
+void RS::Console::RegisterRemoteCommands()
+{
+#if RS_REMOTE_CONTROL_ENABLED
+	RemoteControl::RegisterCommand({ "console.execute",
+		"Runs a command line in the engine console, exactly as if a user typed it into the in-game console and pressed Enter. "
+		"Reads a variable ('Console.Opacity'), writes one ('Console.Opacity 0.5') or calls a function with its arguments "
+		"('Console.Help profiler.stats', 'Console.ListCommands -d'). Names are not case sensitive. "
+		"Answers with 'ok' (false if the command was not found or failed) and the lines the command printed to the console. "
+		"console_list lists the commands and their documentation.",
+		R"({"type":"object","properties":{"command":{"type":"string","description":"The command line, for example \"Console.Help profiler.stats\"."}},"required":["command"]})" },
+		[this](const nlohmann::json& params, RemoteControl::Reply reply)
+		{
+			const std::string commandLine = params.at("command").get<std::string>();
+			const size_t firstLine = m_History.size();
+			const bool ok = ExecuteCommand(commandLine);
+
+			nlohmann::json output = nlohmann::json::array();
+			for (size_t i = std::min(firstLine, m_History.size()); i < m_History.size(); ++i) // Console.Clear empties the log.
+				output.push_back({ {"text", m_History[i].str}, {"level", LineLevel(m_History[i].color)} });
+			reply.Ok({ {"command", commandLine}, {"ok", ok}, {"output", std::move(output)} });
+		});
+
+	RemoteControl::RegisterCommand({ "console.list",
+		"Lists the engine console commands a user can run: functions and variables, with their type, current value "
+		"(variables), whether they are read only, and their documentation. Run them with console_execute.",
+		R"({"type":"object","properties":{"filter":{"type":"string","description":"Only commands whose name contains this text (not case sensitive)."},)"
+		R"("kind":{"type":"string","enum":["all","function","variable"],"description":"Default all."}}})" },
+		[this](const nlohmann::json& params, RemoteControl::Reply reply)
+		{
+			const std::string filter = Utils::ToLower(params.value("filter", std::string()));
+			const std::string kind = params.value("kind", std::string("all"));
+			if (kind != "all" && kind != "function" && kind != "variable")
+			{
+				reply.Error("kind must be all, function or variable.");
+				return;
+			}
+
+			std::vector<Variable> variables;
+			{
+				std::lock_guard<std::mutex> lock(m_VariablesMutex);
+				for (const auto& [key, var] : m_VariablesMap)
+				{
+					const bool isFunction = var.type == Type::Function;
+					if ((kind == "function" && !isFunction) || (kind == "variable" && isFunction))
+						continue;
+					if (!filter.empty() && key.find(filter) == std::string::npos)
+						continue;
+					variables.push_back(var);
+				}
+			}
+			std::sort(variables.begin(), variables.end(), [](const Variable& a, const Variable& b) { return Utils::ToLower(a.name) < Utils::ToLower(b.name); });
+
+			nlohmann::json commands = nlohmann::json::array();
+			for (const Variable& var : variables)
+			{
+				nlohmann::json entry = {
+					{"name", var.name},
+					{"kind", var.type == Type::Function ? "function" : "variable"},
+					{"type", VarTypeToString(var.type)},
+					{"documentation", var.documentation},
+				};
+				if (var.type != Type::Function)
+				{
+					entry["value"] = VarValueToString(var.type, var.pVar);
+					entry["readOnly"] = (var.flags & Flag::ReadOnly) != 0;
+				}
+				commands.push_back(std::move(entry));
+			}
+			reply.Ok({ {"count", commands.size()}, {"commands", std::move(commands)} });
+		});
+#endif
 }

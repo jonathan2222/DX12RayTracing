@@ -27,10 +27,6 @@ namespace RS::Profiler
 		TimerId s_ContextTimer = InvalidTimerId;
 		std::string s_ContextThread;
 
-		// Keys that ImGui knows by their legacy native index (GLFW key codes, which are ASCII for letters).
-		constexpr int KeyF = 'F';
-		constexpr int KeyR = 'R';
-
 		bool ContainsNoCase(const std::string& text, const char* pPattern)
 		{
 			if (!pPattern || !pPattern[0])
@@ -449,18 +445,18 @@ namespace RS::Profiler
 
 		if (ImGui::IsKeyPressed(ImGuiKey_Space, false) && !Core::IsViewingFile())
 			Defer([] { SetFrozen(!IsFrozen()); });
-		if (io.KeyCtrl && ImGui::IsKeyPressed((ImGuiKey)KeyR, false))
+		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_R, false))
 		{
 			ResetStats();
 			m_pSelectionStats.reset();
 			Core::SetStatusMessage("Statistics reset.");
 		}
-		if (io.KeyCtrl && ImGui::IsKeyPressed((ImGuiKey)KeyF, false))
+		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F, false))
 		{
 			m_Settings.mode = (int)Mode::Timers;
 			m_FocusSearch = true;
 		}
-		if (!io.KeyCtrl && ImGui::IsKeyPressed((ImGuiKey)KeyF, false))
+		if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F, false))
 		{
 			FrameSelection(source);
 			if ((Mode)m_Settings.mode != Mode::Detailed)
