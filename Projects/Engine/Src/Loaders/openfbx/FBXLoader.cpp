@@ -3,7 +3,10 @@
 
 #include "Core/CorePlatform.h"
 
+#pragma warning(push)
+#pragma warning(disable: 4100) // ofbx.h is third-party code.
 #include "Loaders/openfbx/ofbx.h"
+#pragma warning(pop)
 #include "Profiler/Profiler.h"
 
 using namespace RS;
@@ -58,10 +61,6 @@ Mesh* RS::FBXLoader::Load(const std::string& path, bool isInternalPath)
 	if (meshCount > 1)
 		LOG_WARNING("[FBXLoader::Loade] Warning: Multiple meshes was found in the file, using the first one! File: {}", path.c_str());
 
-	const ofbx::Mesh* pFbxMesh = pScene->getMesh(0);
-	const ofbx::Geometry* pGeometry = pFbxMesh->getGeometry();
-	const ofbx::GeometryData& geometryData = pGeometry->getGeometryData();
-	ofbx::Vec3Attributes positions = geometryData.getPositions();
 
 	int indices_offset = 0;
 	int mesh_count = pScene->getMeshCount();

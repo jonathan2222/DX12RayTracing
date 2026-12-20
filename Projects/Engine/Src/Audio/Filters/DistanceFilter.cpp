@@ -4,7 +4,7 @@
 #include "Audio/SoundData.h"
 #include <glm/gtx/vector_angle.hpp>
 
-void RS::DistanceFilter::Init(uint64 sampleRate)
+void RS::DistanceFilter::Init(uint64 /*sampleRate*/)
 {
 }
 

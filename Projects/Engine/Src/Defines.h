@@ -8,7 +8,7 @@
 #define RS_PROJECT_NAME "RSDefault"
 #endif
 
-#define RS_UNUSED(x) ((void*)x)
+#define RS_UNUSED(x) ((void)(x))
 
 #define LOG_DEBUG_ENABLED 1
 #define LOG_ENABLE_WINDOWS_DEBUGGER_LOGGING 1
@@ -160,8 +160,8 @@ concept VecSizeConstant = ForceUIntType<T> && requires (T t) {
 #define NameToStr(n) #n
 #define ValueToStr(v) NameToStr(v)
 
-#define _CONCAT(a,b) a##b
-#define CONCAT(a,b) _CONCAT(a,b)
+#define RS_CONCAT_IMPL(a,b) a##b
+#define CONCAT(a,b) RS_CONCAT_IMPL(a,b)
 
 #include "ClassTemplates.h"
 

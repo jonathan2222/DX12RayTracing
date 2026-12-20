@@ -223,7 +223,7 @@ void RenderDoc::RegisterCommands()
 
             bool specifiesNumberOfFrames = !args.empty();
             if (specifiesNumberOfFrames)
-                TakeMultiFrameCapture(args[0].value);
+                TakeMultiFrameCapture((uint32)args[0].value);
             else
                 TakeCapture();
             return true;
@@ -231,7 +231,7 @@ void RenderDoc::RegisterCommands()
         Console::Flag::NONE, "Take a render doc capture.\nUse -n <num frames> to capture n frames."
     );
 
-    Console::Get()->AddFunction("RenderDoc.GetAPIVersion", [this](Console::FuncArgs args)->bool
+    Console::Get()->AddFunction("RenderDoc.GetAPIVersion", [this](Console::FuncArgs)->bool
         {
             if (!FetchAPI())
                 return false;
@@ -246,7 +246,7 @@ void RenderDoc::RegisterCommands()
         Console::Flag::NONE, "Returns the RenderDoc API version."
     );
 
-    Console::Get()->AddFunction("RenderDoc.GetFilePathTemplate", [this](Console::FuncArgs args)->bool
+    Console::Get()->AddFunction("RenderDoc.GetFilePathTemplate", [this](Console::FuncArgs)->bool
         {
             if (!FetchAPI())
                 return false;
@@ -258,7 +258,7 @@ void RenderDoc::RegisterCommands()
         Console::Flag::NONE, "Returns the RenderDoc capture file path template."
     );
 
-    Console::Get()->AddFunction("RenderDoc.ShowReplayUI", [this](Console::FuncArgs args)->bool
+    Console::Get()->AddFunction("RenderDoc.ShowReplayUI", [this](Console::FuncArgs)->bool
         {
             if (!FetchAPI())
                 return false;
@@ -269,7 +269,7 @@ void RenderDoc::RegisterCommands()
         Console::Flag::NONE, "Raise the RenderDocUI window to the top."
     );
 
-    Console::Get()->AddFunction("RenderDoc.GetNumCaptures", [this](Console::FuncArgs args)->bool
+    Console::Get()->AddFunction("RenderDoc.GetNumCaptures", [this](Console::FuncArgs)->bool
         {
             if (!FetchAPI())
                 return false;

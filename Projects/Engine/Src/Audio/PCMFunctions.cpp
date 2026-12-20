@@ -23,7 +23,7 @@ void RS::PCM::SetPos(SoundHandle* pHandle, uint64 newPos)
 	}
 }
 
-int RS::PCM::PaCallbackPCM(const void* pInputBuffer, void* pOutputBuffer, unsigned long framesPerBuffer, const PaStreamCallbackTimeInfo* pTimeInfo, PaStreamCallbackFlags statusFlags, void* pUserData)
+int RS::PCM::PaCallbackPCM(const void* /*pInputBuffer*/, void* pOutputBuffer, unsigned long framesPerBuffer, const PaStreamCallbackTimeInfo* /*pTimeInfo*/, PaStreamCallbackFlags /*statusFlags*/, void* pUserData)
 {
 	UserData* pData = (UserData*)pUserData;
 	uint64 framesRead = ReadPCM(pData, framesPerBuffer, pOutputBuffer);
@@ -108,7 +108,7 @@ std::pair<float, float> RS::PCM::GetSamples(UserData* pData, OutputData* pOutput
 	return std::pair<float, float>(left, right);
 }
 
-RS::PCM::OutputData RS::PCM::GetOutputData(UserData* pData, void* pOut)
+RS::PCM::OutputData RS::PCM::GetOutputData(UserData* /*pData*/, void* pOut)
 {
 	OutputData outData;
 	outData.pOutF32 = (float*)pOut;

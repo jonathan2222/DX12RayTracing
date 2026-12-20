@@ -114,7 +114,7 @@ void RS::DX12::DXTexture::CreateCube(size_t RowPitchBytes, size_t Width, size_t 
     DXCore::GetDevice()->CreateShaderResourceView(m_pResource.Get(), &srvDesc, m_hCpuDescriptorHandle);
 }
 
-void RS::DX12::DXTexture::CreateTGAFromMemory(const void* pMemBuffer, size_t fileSize, bool sRGB)
+void RS::DX12::DXTexture::CreateTGAFromMemory(const void* pMemBuffer, size_t /*fileSize*/, bool sRGB)
 {
     const uint8_t* filePtr = (const uint8_t*)pMemBuffer;
 
@@ -166,7 +166,7 @@ void RS::DX12::DXTexture::CreateTGAFromMemory(const void* pMemBuffer, size_t fil
     delete[] formattedData;
 }
 
-bool RS::DX12::DXTexture::CreateDDSFromMemory(const void* memBuffer, size_t fileSize, bool sRGB)
+bool RS::DX12::DXTexture::CreateDDSFromMemory(const void* /*memBuffer*/, size_t /*fileSize*/, bool /*sRGB*/)
 {
     RS_ASSERT(false, "Not implemented!");
     //if (m_hCpuDescriptorHandle.ptr == D3D12_GPU_VIRTUAL_ADDRESS_UNKNOWN)

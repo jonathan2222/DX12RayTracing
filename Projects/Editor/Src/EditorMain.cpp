@@ -26,6 +26,8 @@ int main(int argc, char* argv[])
         int width = vmap["Display/Width"];
         RS::VArray arr = vmap["Array"];
         auto data = arr[1];
+        RS_UNUSED(version);
+        RS_UNUSED(width);
     }
 
     RS::DisplayDescription displayDesc = {};
@@ -41,7 +43,7 @@ int main(int argc, char* argv[])
     RS::ImGuiRenderer::Get()->additionalResizeFunction = [](uint32 width, uint32 height) { RSE::Editor::Get()->Resize(width, height); };
     auto pEngineLoop = RS::EngineLoop::Get();
     pEngineLoop->additionalFixedTickFunction = []() { RSE::Editor::Get()->FixedUpdate(); };
-    pEngineLoop->additionalTickFunction = [](const RS::FrameStats& frameStats)
+    pEngineLoop->additionalTickFunction = [](const RS::FrameStats&)
         {
             RSE::Editor::Get()->Update();
             RS::ImGuiRenderer::Get()->Draw([&]()

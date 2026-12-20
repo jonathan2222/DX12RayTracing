@@ -69,7 +69,12 @@ namespace RS::Utils
 	inline T IndexOfPow2Bit(T x)
 	{
 		if (!IsPowerOfTwo<T>(x))
-			return (T)-1;
+		{
+			if constexpr (std::is_integral_v<T>)
+				return (std::numeric_limits<T>::max)();
+			else
+				return static_cast<T>((std::numeric_limits<uint32>::max)());
+		}
 
 		T i = 1, pos = 0;
 		while (!(i & x))

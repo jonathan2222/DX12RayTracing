@@ -211,7 +211,7 @@ void RSE::Editor::Present()
     pDevice->GetSwapChain()->Present(*m_pWindowTarget, pContext.get());
 }
 
-void RSE::Editor::Resize(uint32 width, uint32 height)
+void RSE::Editor::Resize(uint32 /*width*/, uint32 /*height*/)
 {
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;

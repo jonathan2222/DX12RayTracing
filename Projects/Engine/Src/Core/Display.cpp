@@ -204,7 +204,7 @@ void RS::Display::FrameBufferResizeCallback(GLFWwindow* window, int width, int h
 	}
 }
 
-void RS::Display::WindowFocusCallback(GLFWwindow* window, int focus)
+void RS::Display::WindowFocusCallback(GLFWwindow* /*window*/, int focus)
 {
 	if (focus == GLFW_TRUE)
 	{

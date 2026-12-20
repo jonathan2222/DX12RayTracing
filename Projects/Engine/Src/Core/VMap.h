@@ -348,7 +348,7 @@ namespace RS
 			try
 			{
 				int version = std::stoi(tmp);
-				if (version != m_sVersion)
+				if (version != (int)m_sVersion)
 				{
 					errorMsg = std::format("Failed to read from disk. Version on disk '{}' does not match current supported version '{}'", version, m_sVersion);
 					stream.close();
@@ -549,18 +549,18 @@ namespace RS
 					{
 						// Example:
 						//		"Version":
-						std::string compactionStr;
+						std::string childCompactionStr;
 						std::string finalLine = "\"" + key + "\":";
 						if (compact)
 						{
 							if (value.m_Type == Type::ELEMENT)
 							{
-								if (!WriteToStream(stream, value, indentationIndex + 1, compact, debugStruct, compactionStr))
+								if (!WriteToStream(stream, value, indentationIndex + 1, compact, debugStruct, childCompactionStr))
 								{
 									debugStruct.errorCode = FileIOErrorCode::OTHER;
 									return false;
 								}
-								finalLine += " " + compactionStr;
+								finalLine += " " + childCompactionStr;
 								PushLine(2, finalLine);
 								continue;
 							}
@@ -568,8 +568,8 @@ namespace RS
 						if (!compact)
 							PushLine(1, finalLine);
 						else
-							compactionStr = finalLine + " ";
-						if (!WriteToStream(stream, value, indentationIndex + 1, compact, debugStruct, compactionStr))
+							childCompactionStr = finalLine + " ";
+						if (!WriteToStream(stream, value, indentationIndex + 1, compact, debugStruct, childCompactionStr))
 						{
 							debugStruct.errorCode = FileIOErrorCode::OTHER;
 							return false;
@@ -670,7 +670,7 @@ namespace RS
 				{
 					vmap.m_Type = Type::TABLE;
 					tmp = tmp.substr(2);
-					uint dataCount = std::stoll(tmp);
+					uint dataCount = (uint)std::stoull(tmp);
 					for (uint i = 0; i < dataCount; ++i)
 					{
 						FetchLine();

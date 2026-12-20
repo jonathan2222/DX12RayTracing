@@ -31,7 +31,7 @@ namespace RS::Utils
 		private:
 			std::uniform_int_distribution<>& GetUniformIntDist(int minVal, int maxVal)
 			{
-				uint64 hash = ((uint64)maxVal << 32) | minVal;
+				uint64 hash = ((uint64)(uint32)maxVal << 32) | (uint32)minVal;
 				auto entry = m_UniformIntDists.find(hash);
 				if (entry != m_UniformIntDists.end())
 					return entry->second;
@@ -55,7 +55,7 @@ namespace RS::Utils
 			std::random_device m_RandomDevice; // Non-deterministic generator
 			std::mt19937 m_Generator; // Mersenne Twister engine
 			
-			std::unordered_map<uint, std::uniform_int_distribution<>> m_UniformIntDists; // Uniform distribution
+			std::unordered_map<uint64, std::uniform_int_distribution<>> m_UniformIntDists; // Uniform distribution
 			std::unordered_map<uint64, std::uniform_real_distribution<float>> m_UniformFloatDists; // Uniform distribution
 		};
 	}

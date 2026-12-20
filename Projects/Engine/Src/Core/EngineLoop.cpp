@@ -795,7 +795,7 @@ void RS::EngineLoop::OnSizeChange(uint32 width, uint32 height, bool isFullscreen
 
 void RS::EngineLoop::InitConsoleCommands()
 {
-    Console::Get()->AddFunction("Engine.Quit", [this](Console::FuncArgs args)->bool
+    Console::Get()->AddFunction("Engine.Quit", [this](Console::FuncArgs)->bool
         {
             Display::Get()->Close();
             return true;

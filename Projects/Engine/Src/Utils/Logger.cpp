@@ -20,7 +20,7 @@ std::vector<Logger::Listener> Logger::s_Callbacks;
 class FilePathFormatter : public spdlog::custom_flag_formatter
 {
 public:
-    void format(const spdlog::details::log_msg& msg, const std::tm& tm_time, spdlog::memory_buf_t& dest) override
+    void format(const spdlog::details::log_msg& msg, const std::tm& /*tm_time*/, spdlog::memory_buf_t& dest) override
     {
         std::string someTxt = msg.source.filename;
         dest.append(someTxt.data(), someTxt.data() + someTxt.size());

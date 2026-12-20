@@ -15,7 +15,7 @@ void RS::EchoFilter::Begin()
     m_DelayBuffer.SetDelay(m_Delay);
 }
 
-std::pair<float, float> RS::EchoFilter::Process(SoundData* pData, float left, float right)
+std::pair<float, float> RS::EchoFilter::Process(SoundData* /*pData*/, float left, float right)
 {
 	float oldLeftSampel = m_DelayBuffer.Get();
 	float newLeftInput = left + m_Gain * oldLeftSampel;

@@ -142,9 +142,9 @@ public:
 			callback();
 	}
 
-	IMGUI_NOTIFY_INLINE ImGuiToast& bind(std::function<void(void)> callback)
+	IMGUI_NOTIFY_INLINE ImGuiToast& bind(std::function<void(void)> newCallback)
 	{
-		this->callback = callback;
+		this->callback = std::move(newCallback);
 		return *this;
 	}
 
@@ -172,9 +172,9 @@ public:
 		strcpy(this->content, str.data());
 	}
 
-	IMGUI_NOTIFY_INLINE auto set_type(const ImGuiToastType& type) -> void { IM_ASSERT(type < ImGuiToastType_COUNT); this->type = type; };
+	IMGUI_NOTIFY_INLINE auto set_type(const ImGuiToastType& newType) -> void { IM_ASSERT(newType < ImGuiToastType_COUNT); this->type = newType; };
 
-	IMGUI_NOTIFY_INLINE void set_highlighted(bool highlighted) { this->highlighted = highlighted; }
+	IMGUI_NOTIFY_INLINE void set_highlighted(bool isHighlighted) { this->highlighted = isHighlighted; }
 
 public:
 	// Getters

@@ -40,7 +40,7 @@ namespace RS
 			return s_TempFilePath;
 		}
 
-		static inline const std::string& GetCurrentWorkingDirectory()
+		static inline std::string GetCurrentWorkingDirectory()
 		{
 			return std::filesystem::current_path().string();
 		}

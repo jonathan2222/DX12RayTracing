@@ -504,7 +504,7 @@ namespace RS_New
 	inline void VecNew<N, Type>::Copy(const VecNew& other)
 	{
 		for (SizeType i = (SizeType)0; i < N; ++i)
-			this->data[i] = other.data[i];
+			this->data[i] = static_cast<Type>(other.data[i]);
 	}
 
 	template<auto N, NumberType Type> requires VecSizeConstant<decltype(N)>
@@ -520,7 +520,7 @@ namespace RS_New
 	{
 		const SizeType count = M < N ? M : N;
 		for (SizeType i = (SizeType)0; i < count; ++i)
-			this->data[i] = other.data[i];
+			this->data[i] = static_cast<Type>(other.data[i]);
 	}
 
 	template<auto N, NumberType Type> requires VecSizeConstant<decltype(N)>

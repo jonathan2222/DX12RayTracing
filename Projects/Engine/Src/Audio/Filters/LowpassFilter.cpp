@@ -19,7 +19,7 @@ void RS::LowpassFilter::Begin()
     m_DelayBuffer.SetDelayInSamples(1); // One sample per ear
 }
 
-std::pair<float, float> RS::LowpassFilter::Process(SoundData* pData, float left, float right)
+std::pair<float, float> RS::LowpassFilter::Process(SoundData* /*pData*/, float left, float right)
 {
 	// Lowpass calculations
 	constexpr float PI = glm::pi<float>();

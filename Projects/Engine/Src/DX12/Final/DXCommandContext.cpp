@@ -263,7 +263,7 @@ void RS::DX12::DXCommandContext::HotShaderReloading(DXPSO& pso)
     {
         if (!DXCore::GetContextManager()->m_ShaderFileWatcher.HasExactListener(entry.first, pso.GetID()))
         {
-            DXCore::GetContextManager()->m_ShaderFileWatcher.AddFileListener(entry.first, pso.GetID(), [entry, this](std::filesystem::path, uint64 userKey, FileWatcher::FileStatus status)
+            DXCore::GetContextManager()->m_ShaderFileWatcher.AddFileListener(entry.first, pso.GetID(), [entry, this](std::filesystem::path, uint64 userKey, FileWatcher::FileStatus)
                 {
                     RS_LOG_INFO("[DX12] Shader changed on disk, recompiling: {}", entry.first);
                     std::shared_ptr<DXShader> pShader = std::make_shared<DXShader>();

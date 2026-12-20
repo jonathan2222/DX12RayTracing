@@ -715,7 +715,7 @@ std::string RS::DX12::DXShader::TypesToString(ShaderTypeFlags types)
 	if (!result.empty())
 	{
 		std::for_each(result.begin(), result.end(), [](char& c) {
-			c = std::toupper(c);
+			c = (char)std::toupper((unsigned char)c);
 			});
 	}
 

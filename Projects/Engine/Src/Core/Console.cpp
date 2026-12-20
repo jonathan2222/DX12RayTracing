@@ -852,9 +852,9 @@ bool RS::Console::ExecuteCommand(const std::string& cmdLine)
 				if (i >= tokens.size())
 				{
 					arg.type |= FuncArg::TypeFlag::Named;
-					auto it = FindVar(arg.name);
-					if (it != m_VariablesMap.end())
-						arg.type |= TypeToFuncArgType(it->second.type);
+					auto argIt = FindVar(arg.name);
+					if (argIt != m_VariablesMap.end())
+						arg.type |= TypeToFuncArgType(argIt->second.type);
 					args.push_back(arg);
 					break;
 				}
@@ -865,9 +865,9 @@ bool RS::Console::ExecuteCommand(const std::string& cmdLine)
 			{
 				i--;
 				arg.type |= FuncArg::TypeFlag::Named;
-				auto it = FindVar(arg.name);
-				if (it != m_VariablesMap.end())
-					arg.type |= TypeToFuncArgType(it->second.type);
+				auto argIt = FindVar(arg.name);
+				if (argIt != m_VariablesMap.end())
+					arg.type |= TypeToFuncArgType(argIt->second.type);
 				args.push_back(arg);
 				continue;
 			}
@@ -893,9 +893,9 @@ bool RS::Console::ExecuteCommand(const std::string& cmdLine)
 			if (!arg.name.empty())
 			{
 				arg.type |= FuncArg::TypeFlag::Named;
-				auto it = FindVar(arg.name);
-				if (it != m_VariablesMap.end())
-					arg.type |= TypeToFuncArgType(it->second.type);
+				auto argIt = FindVar(arg.name);
+				if (argIt != m_VariablesMap.end())
+					arg.type |= TypeToFuncArgType(argIt->second.type);
 			}
 			StringToVarValue(type, value, (void*)&arg.value);
 			args.push_back(arg);
@@ -1119,7 +1119,8 @@ std::string RS::Console::PerformSearchCompletion()
 		}
 	}
 
-	std::remove_if(validMatches.begin(), validMatches.end(), [maxMatchedCount](const MatchedSearchItem& e)->bool { return e.matchedCount == maxMatchedCount; });
+	// Only the matches with the longest match are candidates for completion.
+	std::erase_if(validMatches, [maxMatchedCount](const MatchedSearchItem& e)->bool { return e.matchedCount != maxMatchedCount; });
 
 	// Get max match.
 	for (int32 matchedCount = maxMatchedCount; matchedCount < 512; ++matchedCount)
@@ -1231,7 +1232,7 @@ RS::Console::Type RS::Console::StringToVarValue(Type type, const std::string& st
 			break;
 		}
 	}
-	catch (std::invalid_argument const& ex)
+	catch (std::invalid_argument const&)
 	{
 		// Try to change from signed to unsigned
 		if (IsTypeInt(type))
@@ -1245,7 +1246,7 @@ RS::Console::Type RS::Console::StringToVarValue(Type type, const std::string& st
 		refValue = nullptr;
 		return Type::Unknown;
 	}
-	catch (std::out_of_range const& ex)
+	catch (std::out_of_range const&)
 	{
 		// Promote it to a higher value.
 		if ((IsTypeInt(type) && type < Type::Int64) ||
@@ -1285,7 +1286,7 @@ void RS::Console::ComputeCurrentSearchableItem(const char* searchableLine)
 	}
 	else
 	{
-		m_CurrentSearchableItemStartPos = pos + 1;
+		m_CurrentSearchableItemStartPos = (uint32)(pos + 1);
 	}
 
 	m_CurrentSearchableItem = m_CurrentSearchableItem.substr(m_CurrentSearchableItemStartPos, m_CurrentSearchableItem.size() - m_CurrentSearchableItemStartPos);
@@ -1348,12 +1349,12 @@ void RS::Console::Search(const std::string& item, const std::vector<std::string>
 					auto it = std::find(searchableLinePartList.begin(), searchableLinePartList.end(), currentSearchString);
 					if (it != searchableLinePartList.end())
 					{
-						lastLinePartMatchIndex = it - searchableLinePartList.begin();
+						lastLinePartMatchIndex = (int32)(it - searchableLinePartList.begin());
 
 						combinedMatchedCount = (int32)searchableLinePartList[lastLinePartMatchIndex].length();
 						int32 startPos = 0;
 						for (int32 linePartIndex = 0; linePartIndex < lastLinePartMatchIndex; ++linePartIndex)
-							startPos += (linePartIndex == 0 ? 0 : 1) + searchableLinePartList[linePartIndex].length();
+							startPos += (linePartIndex == 0 ? 0 : 1) + (int32)searchableLinePartList[linePartIndex].length();
 						combinedStartIndex = startPos;
 					}
 				}
@@ -1362,7 +1363,6 @@ void RS::Console::Search(const std::string& item, const std::vector<std::string>
 				{
 					if (lastLinePartMatchIndex + 1 < searchableLinePartList.size())
 					{
-						int32 pos = combinedStartIndex.value();
 						if (searchWord == searchableLinePartList[lastLinePartMatchIndex + 1])
 						{
 							lastLinePartMatchIndex++;
@@ -1394,10 +1394,10 @@ void RS::Console::Search(const std::string& item, const std::vector<std::string>
 					matchedLine.parts.push_back(line);
 				}
 
-				Line line;
-				line.str = item.substr(combinedStartIndex.value(), combinedMatchedCount.value() + 1);
-				line.color = ImVec4(1.0f, 1.0f, 0.0f, 1.0f);
-				matchedLine.parts.push_back(line);
+				Line matchPart;
+				matchPart.str = item.substr(combinedStartIndex.value(), combinedMatchedCount.value() + 1);
+				matchPart.color = ImVec4(1.0f, 1.0f, 0.0f, 1.0f);
+				matchedLine.parts.push_back(matchPart);
 
 				int baseIndex = combinedStartIndex.value() + combinedMatchedCount.value() + 1;
 				int matchedCount = -1;

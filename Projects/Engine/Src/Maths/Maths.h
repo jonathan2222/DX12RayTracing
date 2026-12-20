@@ -7,7 +7,10 @@ namespace RS
 		template<NumberType Type>
 		inline static Type Abs(Type value)
 		{
-			return value < (Type)0 ? (Type)-value : value;
+			if constexpr (std::is_unsigned_v<Type>)
+				return value;
+			else
+				return value < (Type)0 ? (Type)-value : value;
 		}
 
 		template<FloatType Type>

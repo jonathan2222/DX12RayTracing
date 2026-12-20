@@ -110,7 +110,6 @@ RS::CorePlatform::BinaryFile RS::CorePlatform::LoadBinaryFile(const std::string&
 	BinaryFile file;
 
 	FILE* pFile = stbi__fopen(path.c_str(), "rb");
-	uint8* pData = nullptr;
 	if (!pFile)
 	{
 		LOG_ERROR("[LoadFileData] Cannot open file!");

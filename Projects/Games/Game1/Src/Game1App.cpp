@@ -169,11 +169,11 @@ void Game1App::Tick(const RS::FrameStats& frameStats)
     }
 
     std::string score = RS::Utils::Format("Kills: {}", g_killCount);
-    RS::TextRenderer::Get()->RenderText(score, 50, RS::Display::Get()->GetHeight() * 0.9f, 1.f, glm::vec3(0.f, 0.f, 1.f));
+    RS::TextRenderer::Get()->RenderText(score, 50, (uint)(RS::Display::Get()->GetHeight() * 0.9f), 1.f, glm::vec3(0.f, 0.f, 1.f));
     std::string health = RS::Utils::Format("Health: {}", m_PlayerCurrentHealth);
-    RS::TextRenderer::Get()->RenderText(health, 50, RS::Display::Get()->GetHeight() * 0.9f - 50, 1.f, glm::vec3(0.f, 0.f, 1.f));
+    RS::TextRenderer::Get()->RenderText(health, 50, (uint)(RS::Display::Get()->GetHeight() * 0.9f - 50), 1.f, glm::vec3(0.f, 0.f, 1.f));
     std::string bits = RS::Utils::Format("Bits: {}", g_BitCount);
-    RS::TextRenderer::Get()->RenderText(bits, 50, RS::Display::Get()->GetHeight() * 0.9f - 100, 1.f, glm::vec3(0.f, 0.f, 1.f));
+    RS::TextRenderer::Get()->RenderText(bits, 50, (uint)(RS::Display::Get()->GetHeight() * 0.9f - 100), 1.f, glm::vec3(0.f, 0.f, 1.f));
 
     RS::TextRenderer::Get()->Render(pContext.get(), m_pColorTarget);
 
@@ -217,7 +217,7 @@ void Game1App::Init()
 {
     float aspect = RS::Display::Get()->GetAspectRatio();
     m_WorldSize = glm::vec2(20 * aspect, 20);
-    m_Camera.Init(-m_WorldSize.x * .5f, m_WorldSize.x * .5f, -m_WorldSize.y*.5, m_WorldSize.y*.5f, -10.f, 10.f, { 0.f, 0.f, 1.f });
+    m_Camera.Init(-m_WorldSize.x * .5f, m_WorldSize.x * .5f, -m_WorldSize.y*.5f, m_WorldSize.y*.5f, -10.f, 10.f, { 0.f, 0.f, 1.f });
 
     CreateBindingLayout();
     m_pEntitiesPipeline = CreatePipeline("Game/EntityShader.hlsl", "Game1 Entities Pipeline");
@@ -351,7 +351,7 @@ void Game1App::DrawPlayer(RS::RHI::CommandContext& context)
 
 void Game1App::UpdateEntities(const RS::FrameStats& frameStats)
 {
-    for (int i = 0; i < m_ActiveEntities; i++)
+    for (uint i = 0; i < m_ActiveEntities; i++)
     {
         Entity& ent = m_Entities[i];
         ent.m_Position += ent.m_Velocity * frameStats.frame.currentDT;

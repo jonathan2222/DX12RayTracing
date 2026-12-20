@@ -375,30 +375,30 @@ namespace RS
 	RS_ADD_VAR(float, Console::Type::Float);
 	RS_ADD_VAR(double, Console::Type::Double);
 
-#undef RS_ADD_VAR(type, enumType) 
+#undef RS_ADD_VAR
 
 }
 
 // Example usage: RS_ADD_GLOBAL_CONSOLE_VAR(bool, "Canvas.debug1", g_Debug1, false, "A debug var");
 #define RS_ADD_GLOBAL_CONSOLE_VAR(type, name, var, defaultValue, docs) static inline type var = defaultValue; \
-	class _CONCAT(_RSGlobalConsoleVar,var) \
+	class CONCAT(_RSGlobalConsoleVar,var) \
 	{ \
 	public: \
-		_CONCAT(_RSGlobalConsoleVar, var)() \
+		CONCAT(_RSGlobalConsoleVar, var)() \
 		{ \
 			RS::Console::Get()->AddVar<type>(name, var, RS::Console::Flag::NONE, docs); \
 		}\
 	}; \
-	static inline _CONCAT(_RSGlobalConsoleVar, var) _CONCAT(g_RSGlobalConsoleVar, var) = _CONCAT(_RSGlobalConsoleVar, var)();
+	static inline CONCAT(_RSGlobalConsoleVar, var) CONCAT(g_RSGlobalConsoleVar, var) = CONCAT(_RSGlobalConsoleVar, var)();
 
 // Example usage: RS_ADD_GLOBAL_READONLY_CONSOLE_VAR(bool, "Canvas.debug1", g_Debug1, false, "A debug var");
 #define RS_ADD_GLOBAL_READONLY_CONSOLE_VAR(type, name, var, defaultValue, docs) static inline type var = defaultValue; \
-	class _CONCAT(_RSGlobalRConsoleVar,var) \
+	class CONCAT(_RSGlobalRConsoleVar,var) \
 	{ \
 	public: \
-		_CONCAT(_RSGlobalRConsoleVar, var)() \
+		CONCAT(_RSGlobalRConsoleVar, var)() \
 		{ \
 			RS::Console::Get()->AddVar<type>(name, var, RS::Console::Flag::ReadOnly, docs); \
 		}\
 	}; \
-	static inline _CONCAT(_RSGlobalRConsoleVar, var) _CONCAT(g_RSGlobalRConsoleVar, var) = _CONCAT(_RSGlobalRConsoleVar, var)();
+	static inline CONCAT(_RSGlobalRConsoleVar, var) CONCAT(g_RSGlobalRConsoleVar, var) = CONCAT(_RSGlobalRConsoleVar, var)();

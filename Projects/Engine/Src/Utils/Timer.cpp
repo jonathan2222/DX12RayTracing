@@ -50,7 +50,7 @@ double RS::Timer::CalcTimeIntervalInSeconds(uint64 startTick, uint64 endTick)
 	if (endTick < startTick) return FLT_EPSILON;
 	uint64 diff = endTick - startTick;
 	std::chrono::steady_clock::duration duration(diff);
-	return std::chrono::duration_cast<std::chrono::seconds>(duration).count();
+	return std::chrono::duration<double>(duration).count();
 }
 
 float TimeStamp::GetDeltaTimeSec() const

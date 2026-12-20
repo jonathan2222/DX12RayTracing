@@ -1,4 +1,6 @@
 #include "PreCompiled.h"
+// Third-party code: no warnings for the rest of this file (no pop, so warnings issued at the end of the file are covered too).
+#pragma warning(push, 0)
 
 #include "ofbx.h"
 #include "libdeflate.h"
@@ -2817,7 +2819,7 @@ template <typename T> static bool parseMemoryLinked(const Property& property, T*
 	int count = 0;
 	int max_count = max_size_bytes / sizeof(T);
 	while (p) {
-		T tmp;
+		T tmp{};
 		if (count == max_count) return false;
 		for (u32 i = 0; i < sizeof(T) / elem_size; ++i) {
 			if (!p) return false;

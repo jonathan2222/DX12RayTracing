@@ -11,6 +11,8 @@ namespace RS
 	class Filter
 	{
 	public:
+		virtual ~Filter() = default;
+
 		virtual void Init(uint64 sampleRate) = 0;
 		virtual void Destroy() = 0;
 		/*

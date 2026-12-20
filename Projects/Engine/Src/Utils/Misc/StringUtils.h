@@ -88,14 +88,14 @@ namespace RS::Utils
 	{
 		if (s.size() >= count)
 			return s;
-		return PaddLeft(s, c, count - s.size());
+		return PaddLeft(s, c, count - (uint32)s.size());
 	}
 
 	inline std::string FillRight(const std::string& s, char c, uint32 count)
 	{
 		if (s.size() >= count)
 			return s;
-		return PaddRight(s, c, count - s.size());
+		return PaddRight(s, c, count - (uint32)s.size());
 	}
 
 	inline std::string ReplaceAll(const std::string& s, const std::string& from, const std::string& to)
@@ -125,10 +125,10 @@ namespace RS::Utils
 	inline std::string FindTag(const std::string& s, const std::string& start, const std::string& end, size_t& foundAt, size_t offset = 0)
 	{
 		std::string result;
-		foundAt = s.find_first_of(start, offset);
+		foundAt = s.find(start, offset);
 		if (foundAt == std::string::npos) return result;
 		size_t startP = foundAt + start.size();
-		size_t endP = s.find_first_of(start, startP);
+		size_t endP = s.find(end, startP);
 		if (endP == std::string::npos)
 		{
 			foundAt = std::string::npos;

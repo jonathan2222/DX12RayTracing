@@ -95,7 +95,7 @@ void RS::DX12::DXPSO::ResetHashes()
 void RS::DX12::DXPSO::ValidateHashes()
 {
     RS_ASSERT(m_HashCodeRootSignature != 0u, "Missing Root signature! Did you forget to call SetRootSignature?");
-    uint shaderHash = 0u;
+    uint64 shaderHash = 0u;
     for (uint8 i = 0u; i < ShaderTypeFlags::COUNT - 1u; i++)
     {
         uint shaderType = m_ShaderFlags & (1 << i);

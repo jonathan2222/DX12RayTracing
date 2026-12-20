@@ -1,4 +1,6 @@
 #include "PreCompiled.h"
+// Third-party code: no warnings for the rest of this file (no pop, so warnings issued at the end of the file are covered too).
+#pragma warning(push, 0)
 // ofbx changes : removed unused code, single .h and .c
 /*
  * Copyright 2016 Eric Biggers

@@ -226,7 +226,7 @@ void RS::Sound::SetReceiverPosition(const glm::vec3& receiverPos)
 	m_pUserData->soundData.receiverPos = receiverPos;
 }
 
-void RS::Sound::SetReceiverDir(const glm::vec3& receiverDir)
+void RS::Sound::SetReceiverDir(const glm::vec3& /*receiverDir*/)
 {
 	RS_LOG_WARNING("SetReceiverDir is not implemented!");
 	//m_pUserData->receiverDir = receiverDir;

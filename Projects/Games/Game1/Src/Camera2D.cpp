@@ -112,7 +112,7 @@ void RS::Camera2D::Destroy()
 {
 }
 
-void RS::Camera2D::Update(float dt)
+void RS::Camera2D::Update(float /*dt*/)
 {
 	m_Left = g_Left;
 	m_Right = g_Right;

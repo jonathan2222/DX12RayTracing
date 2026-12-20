@@ -10,11 +10,14 @@ namespace RS
 	class Camera2D
 	{
 	public:
+#pragma warning(push)
+#pragma warning(disable: 4324) // The padding from alignas is intended.
 		struct Plane
 		{
 			alignas(16) glm::vec3 normal;
 			alignas(16) glm::vec3 point;
 		};
+#pragma warning(pop)
 	public:
 
 		void Init(float left, float right, float bottom, float top, float nearPlane, float farPlane, const glm::vec3& position);
