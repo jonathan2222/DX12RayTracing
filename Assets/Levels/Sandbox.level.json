@@ -1,0 +1,82 @@
+{
+	"format": "RSLevel",
+	"layers": [
+		{
+			"entities": [
+				{
+					"components": {
+						"Mesh": {
+							"Cast Shadows": true,
+							"Color": [
+								0.0,
+								0.6700213551521301,
+								0.017363861203193665,
+								1.0
+							],
+							"Mesh": "@Plane",
+							"Texture": "",
+							"Visible": true
+						},
+						"Transform": {
+							"Position": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Rotation": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Scale": [
+								100.0,
+								100.0,
+								100.0
+							]
+						}
+					},
+					"name": "Ground"
+				},
+				{
+					"components": {
+						"Mesh": {
+							"Cast Shadows": true,
+							"Color": [
+								1.0,
+								0.0,
+								0.0,
+								1.0
+							],
+							"Mesh": "@Sphere",
+							"Texture": "",
+							"Visible": true
+						},
+						"Transform": {
+							"Position": [
+								0.0,
+								5.769999980926514,
+								0.0
+							],
+							"Rotation": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						}
+					},
+					"name": "Sphere"
+				}
+			],
+			"locked": false,
+			"name": "Default",
+			"visible": true
+		}
+	],
+	"name": "Sandbox",
+	"version": 1
+}
