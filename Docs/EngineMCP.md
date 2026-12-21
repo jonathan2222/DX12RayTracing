@@ -62,6 +62,7 @@ Engine commands (tool name = command name with `_` for `.`):
 | `scene.set_components` / `scene.remove_component` | Set fields (adding missing components) or remove a component. Bad input changes nothing. |
 | `scene.move_entity` | Reparent, move to a layer, or reorder among siblings. |
 | `scene.create_layer` / `scene.update_layer` / `scene.destroy_layer` / `scene.new_level` | Layers (name, visible, locked, draw order) and a fresh level. |
+| `scene.save_level` / `scene.load_level` / `scene.list_levels` | JSON level files (`Assets/Levels/*.level.json` by default; see `Scene/LevelSerializer.h`). `scene.get_tree` reports the level's file and whether it has unsaved changes. |
 | `editor.select` / `editor.get_selection` | The editor's selection (Editor only). |
 | `editor.canvas_view` | The editor canvas camera: 2D or 3D mode, the 2D center and zoom, the 3D target, distance, yaw and pitch (Editor only). |
 | `editor.gizmo` | The gizmo on the selected entity: operation, world or local axes, snapping (Editor only). |

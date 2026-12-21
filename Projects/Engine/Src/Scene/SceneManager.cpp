@@ -4,6 +4,8 @@
 #include "Scene/ComponentReflection.h"
 #include "Scene/SceneRemote.h"
 
+#include <nlohmann/json.hpp>
+
 RS::SceneManager* RS::SceneManager::Get()
 {
 	static SceneManager s_Instance;
@@ -26,15 +28,90 @@ void RS::SceneManager::Release()
 		return;
 	SceneRemote::UnregisterCommands();
 	m_pActiveLevel.reset();
+	m_ActiveLevelPath.clear();
+	m_SavedState.clear();
 	m_Initialized = false;
 }
 
 RS::Level& RS::SceneManager::NewLevel(const std::string& name, bool addDefaultLayer)
 {
-	m_pActiveLevel = std::make_unique<Level>(name);
+	auto pLevel = std::make_unique<Level>(name);
 	if (addDefaultLayer)
-		m_pActiveLevel->CreateLayer("Default");
+		pLevel->CreateLayer("Default");
+	SetActiveLevel(std::move(pLevel), "");
 	return *m_pActiveLevel;
+}
+
+bool RS::SceneManager::LoadLevel(const std::string& path, std::string* pError, std::vector<std::string>* pWarnings)
+{
+	const std::string resolved = LevelSerializer::ResolvePath(path);
+	LevelLoadResult result = LevelSerializer::LoadFromFile(resolved);
+	if (pWarnings)
+		*pWarnings = result.warnings;
+	if (!result)
+	{
+		RS_LOG_ERROR("Failed to load the level '{}': {}", resolved, result.error);
+		if (pError)
+			*pError = result.error;
+		return false;
+	}
+
+	for (const std::string& warning : result.warnings)
+		RS_LOG_WARNING("Level '{}': {}", resolved, warning);
+
+	SetActiveLevel(std::move(result.pLevel), resolved);
+	RS_LOG_INFO("Loaded the level '{}' from '{}' ({} entities).", m_pActiveLevel->GetName(), resolved, m_pActiveLevel->GetEntityCount());
+	return true;
+}
+
+bool RS::SceneManager::SaveActiveLevel(const std::string& path, std::string* pError)
+{
+	if (!m_pActiveLevel)
+	{
+		if (pError)
+			*pError = "No level is open.";
+		return false;
+	}
+
+	const std::string resolved = path.empty() ? m_ActiveLevelPath : LevelSerializer::ResolvePath(path);
+	if (resolved.empty())
+	{
+		if (pError)
+			*pError = "The level has no file yet: give a path.";
+		return false;
+	}
+
+	if (m_pActiveLevel->GetName() == "Untitled")
+		m_pActiveLevel->SetName(LevelSerializer::GetLevelNameFromPath(resolved));
+
+	std::string error;
+	if (!LevelSerializer::SaveToFile(*m_pActiveLevel, resolved, &error))
+	{
+		RS_LOG_ERROR("Failed to save the level '{}' to '{}': {}", m_pActiveLevel->GetName(), resolved, error);
+		if (pError)
+			*pError = error;
+		return false;
+	}
+
+	m_ActiveLevelPath = resolved;
+	m_SavedState = LevelSerializer::ToJson(*m_pActiveLevel).dump();
+	RS_LOG_INFO("Saved the level '{}' to '{}'.", m_pActiveLevel->GetName(), resolved);
+	return true;
+}
+
+bool RS::SceneManager::HasUnsavedChanges()
+{
+	if (!m_pActiveLevel)
+		return false;
+	return LevelSerializer::ToJson(*m_pActiveLevel).dump() != m_SavedState;
+}
+
+void RS::SceneManager::SetActiveLevel(std::unique_ptr<Level> pLevel, const std::string& path)
+{
+	m_pActiveLevel = std::move(pLevel);
+	m_ActiveLevelPath = path;
+	m_SavedState = LevelSerializer::ToJson(*m_pActiveLevel).dump();
+	++m_LevelGeneration;
 }
 
 void RS::SceneManager::Update(float deltaTime, bool isPlaying)

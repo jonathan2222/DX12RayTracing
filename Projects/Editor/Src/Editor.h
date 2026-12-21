@@ -72,10 +72,29 @@ namespace RSE
 		// Delete, Ctrl+D. Call from a window that has focus.
 		void HandleSelectionShortcuts();
 
+		// ----------------------------------------------- Level files -----------------------------------------------
+		// These ask to save unsaved changes first, and run after the windows are drawn (Defer).
+		void NewLevel();
+		void OpenLevel();							// Asks for a file.
+		void OpenLevel(const std::string& path);
+		// Saves to the level's file, or asks for one (SaveLevelAs) if it has none. Returns false if not saved.
+		bool SaveLevel();
+		bool SaveLevelAs();
+
 	private:
 		Editor() = default;
 
 		void RenderMenuBar();
+		void RenderLevelStatus();
+		void RenderUnsavedChangesPopup();
+		void HandleFileShortcuts();
+		// Runs 'action' now if the level has no unsaved changes, otherwise after the user chose to save or discard them.
+		void RequestLevelChange(std::function<void()> action);
+		// Keeps the editor open if the window is closing with unsaved changes, and asks the user instead.
+		void InterceptClose();
+		void OnLevelFileChanged();	// After a load or save: recent list and persistent data.
+		void LoadRecentLevels();
+		void SaveRecentLevels();
 
 		void RegisterEditorWindows();
 		void SetupDefaultLayout(ImGuiID dockspaceId);
@@ -107,6 +126,16 @@ namespace RSE
 		RS::VMap m_PersistentData;
 
 		EditorSelection m_Selection;
+		uint64 m_LevelGeneration = 0;				// SceneManager's, when the selection was last valid.
+
+		std::function<void()> m_PendingLevelChange;	// Waits for the answer of the unsaved changes popup.
+		bool m_OpenUnsavedChangesPopup = false;
+		bool m_CloseConfirmed = false;				// The user chose to close without saving.
+		bool m_HasUnsavedChanges = false;			// Checked now and then for the status in the menu bar.
+		float m_UnsavedChangesCheckTimer = 0.f;
+		std::vector<std::string> m_RecentLevels;	// Most recent first.
+		inline static const char* s_UnsavedChangesPopupName = "Unsaved Changes";
+		static constexpr size_t s_MaxRecentLevels = 8;
 		std::vector<std::function<void()>> m_DeferredActions;
 		uint32 m_CreatedEntityCount = 0;	// Gives new sprites different colors.
 

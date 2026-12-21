@@ -84,6 +84,13 @@ void RS::Display::Close() noexcept
 	m_ShouldClose = true;
 }
 
+void RS::Display::CancelClose() noexcept
+{
+	m_ShouldClose = false;
+	if (m_pWindow)
+		glfwSetWindowShouldClose(m_pWindow, GLFW_FALSE);
+}
+
 void RS::Display::PollEvents()
 {
 	glfwPollEvents();

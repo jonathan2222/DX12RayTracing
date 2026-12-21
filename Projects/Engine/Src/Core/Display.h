@@ -35,6 +35,8 @@ namespace RS
 
 		bool ShouldClose() const;
 		void Close() noexcept;
+		// Undoes a close asked for this frame (Close, the window's close button), e.g. to ask the user to save first.
+		void CancelClose() noexcept;
 
 		void PollEvents();
 

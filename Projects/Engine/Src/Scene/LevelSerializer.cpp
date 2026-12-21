@@ -1,0 +1,343 @@
+#include "PreCompiled.h"
+#include "Scene/LevelSerializer.h"
+
+#include "Core/Engine.h"
+#include "Scene/ComponentReflection.h"
+#include "Scene/Level.h"
+#include "Scene/Systems.h"
+
+#include <nlohmann/json.hpp>
+
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <stdexcept>
+
+namespace RS
+{
+	namespace
+	{
+		using json = nlohmann::json;
+
+		// The entity's name is stored as "name" on the entity, so the Name component is not repeated in "components".
+		bool IsSavedComponent(const ComponentInfo& info)
+		{
+			return info.typeId != ECS::GetComponentTypeId<NameComponent>();
+		}
+
+		json EntityToJson(Level& level, ECS::Entity entity)
+		{
+			json components = json::object();
+			for (const ComponentInfo& info : ComponentReflection::GetAll())
+			{
+				if (!IsSavedComponent(info))
+					continue;
+				if (void* pComponent = level.GetRegistry().GetRaw(entity, info.typeId))
+					components[info.name] = ComponentReflection::ComponentToJson(info, pComponent);
+			}
+
+			json node{ {"name", level.GetEntityName(entity)}, {"components", std::move(components)} };
+
+			const std::vector<ECS::Entity>& children = level.GetChildren(entity);
+			if (!children.empty())
+			{
+				json childArray = json::array();
+				for (ECS::Entity child : children)
+					childArray.push_back(EntityToJson(level, child));
+				node["children"] = std::move(childArray);
+			}
+			return node;
+		}
+
+		// Throws std::runtime_error for a broken structure. Adds warnings for what it skips.
+		class Reader
+		{
+		public:
+			explicit Reader(std::vector<std::string>& warnings) : m_Warnings(warnings) {}
+
+			void ReadLayers(Level& level, const json& layers)
+			{
+				if (!layers.is_array())
+					throw std::runtime_error("'layers' must be an array.");
+
+				for (size_t layerIndex = 0; layerIndex < layers.size(); ++layerIndex)
+				{
+					const json& layerJson = layers[layerIndex];
+					const std::string where = "layers[" + std::to_string(layerIndex) + "]";
+					if (!layerJson.is_object())
+						throw std::runtime_error(where + " must be an object.");
+
+					const LayerId layerId = level.CreateLayer(ReadString(layerJson, "name", "Layer " + std::to_string(layerIndex + 1), where));
+					Layer& layer = *level.GetLayer(layerId);
+					layer.visible = ReadBool(layerJson, "visible", true, where);
+					layer.locked = ReadBool(layerJson, "locked", false, where);
+
+					if (layerJson.contains("entities"))
+					{
+						const json& entities = layerJson["entities"];
+						if (!entities.is_array())
+							throw std::runtime_error(where + ".entities must be an array.");
+						for (size_t i = 0; i < entities.size(); ++i)
+							ReadEntity(level, entities[i], layerId, ECS::NullEntity, where + ".entities[" + std::to_string(i) + "]");
+					}
+				}
+			}
+
+		private:
+			void ReadEntity(Level& level, const json& node, LayerId layer, ECS::Entity parent, const std::string& where)
+			{
+				if (!node.is_object())
+					throw std::runtime_error(where + " must be an object.");
+
+				const ECS::Entity entity = level.CreateEntity(ReadString(node, "name", "Entity", where), layer, parent);
+				if (!entity)
+					throw std::runtime_error(where + ": could not create the entity.");
+
+				if (node.contains("components"))
+				{
+					const json& components = node["components"];
+					if (!components.is_object())
+						throw std::runtime_error(where + ".components must be an object.");
+					for (auto it = components.begin(); it != components.end(); ++it)
+						ReadComponent(level, entity, it.key(), it.value(), where);
+				}
+
+				if (node.contains("children"))
+				{
+					const json& children = node["children"];
+					if (!children.is_array())
+						throw std::runtime_error(where + ".children must be an array.");
+					for (size_t i = 0; i < children.size(); ++i)
+						ReadEntity(level, children[i], layer, entity, where + ".children[" + std::to_string(i) + "]");
+				}
+			}
+
+			void ReadComponent(Level& level, ECS::Entity entity, const std::string& name, const json& fields, const std::string& where)
+			{
+				const std::string entityName = level.GetEntityName(entity);
+				const ComponentInfo* pInfo = ComponentReflection::Find(name);
+				if (!pInfo)
+				{
+					Warn("Entity '" + entityName + "' (" + where + "): unknown component '" + name + "' skipped.");
+					return;
+				}
+				if (!fields.is_object())
+				{
+					Warn("Entity '" + entityName + "' (" + where + "): component '" + name + "' is not an object; skipped.");
+					return;
+				}
+
+				void* pComponent = pInfo->add(level.GetRegistry(), entity);
+				for (auto it = fields.begin(); it != fields.end(); ++it)
+				{
+					const FieldInfo* pField = pInfo->FindField(it.key());
+					if (!pField)
+					{
+						Warn("Entity '" + entityName + "': component '" + name + "' has no field '" + it.key() + "'; skipped.");
+						continue;
+					}
+					try
+					{
+						ComponentReflection::FieldFromJson(*pField, pComponent, it.value());
+					}
+					catch (const std::exception& e)
+					{
+						Warn("Entity '" + entityName + "', component '" + name + "': " + e.what() + " Kept the default.");
+					}
+				}
+			}
+
+			std::string ReadString(const json& object, const char* key, const std::string& fallback, const std::string& where)
+			{
+				auto it = object.find(key);
+				if (it == object.end())
+					return fallback;
+				if (!it->is_string())
+				{
+					Warn(where + "." + key + " is not a string; using \"" + fallback + "\".");
+					return fallback;
+				}
+				return it->get<std::string>();
+			}
+
+			bool ReadBool(const json& object, const char* key, bool fallback, const std::string& where)
+			{
+				auto it = object.find(key);
+				if (it == object.end())
+					return fallback;
+				if (!it->is_boolean())
+				{
+					Warn(where + "." + key + " is not a boolean; using " + (fallback ? "true" : "false") + ".");
+					return fallback;
+				}
+				return it->get<bool>();
+			}
+
+			void Warn(std::string message) { m_Warnings.push_back(std::move(message)); }
+
+			std::vector<std::string>& m_Warnings;
+		};
+
+		bool EndsWith(const std::string& text, const std::string& suffix)
+		{
+			return text.size() >= suffix.size() && text.compare(text.size() - suffix.size(), suffix.size(), suffix) == 0;
+		}
+	}
+
+	nlohmann::json LevelSerializer::ToJson(Level& level)
+	{
+		json layers = json::array();
+		for (const Layer& layer : level.GetLayers())
+		{
+			json entities = json::array();
+			for (ECS::Entity root : layer.roots)
+				entities.push_back(EntityToJson(level, root));
+
+			layers.push_back({
+				{"name", layer.name},
+				{"visible", layer.visible},
+				{"locked", layer.locked},
+				{"entities", std::move(entities)},
+			});
+		}
+
+		return json{
+			{"format", FormatName},
+			{"version", FormatVersion},
+			{"name", level.GetName()},
+			{"layers", std::move(layers)},
+		};
+	}
+
+	LevelLoadResult LevelSerializer::FromJson(const nlohmann::json& document)
+	{
+		LevelLoadResult result;
+		try
+		{
+			if (!document.is_object())
+				throw std::runtime_error("The file is not a level: it is not a JSON object.");
+			if (document.value("format", std::string()) != FormatName)
+				throw std::runtime_error(std::string("The file is not a level: \"format\" is not \"") + FormatName + "\".");
+			if (!document.contains("version") || !document["version"].is_number_integer())
+				throw std::runtime_error("The level has no \"version\".");
+			const int version = document["version"].get<int>();
+			if (version > FormatVersion)
+				throw std::runtime_error("The level is version " + std::to_string(version) + "; this build reads up to version " +
+					std::to_string(FormatVersion) + ".");
+
+			std::string name = "Untitled";
+			if (document.contains("name") && document["name"].is_string())
+				name = document["name"].get<std::string>();
+
+			auto pLevel = std::make_unique<Level>(name);
+			if (document.contains("layers"))
+			{
+				Reader reader(result.warnings);
+				reader.ReadLayers(*pLevel, document["layers"]);
+			}
+
+			// World transforms are derived: compute them now so the level is complete before its first update.
+			for (const Layer& layer : pLevel->GetLayers())
+			{
+				for (ECS::Entity root : layer.roots)
+					TransformSystem::UpdateSubtree(pLevel->GetRegistry(), root);
+			}
+
+			result.pLevel = std::move(pLevel);
+		}
+		catch (const std::exception& e)
+		{
+			result.pLevel.reset();
+			result.error = e.what();
+		}
+		return result;
+	}
+
+	bool LevelSerializer::SaveToFile(Level& level, const std::string& path, std::string* pError)
+	{
+		auto Fail = [pError](const std::string& message)
+		{
+			if (pError)
+				*pError = message;
+			return false;
+		};
+
+		const std::filesystem::path filePath(path);
+		std::error_code ec;
+		if (filePath.has_parent_path())
+		{
+			std::filesystem::create_directories(filePath.parent_path(), ec);
+			if (ec)
+				return Fail("Could not create the folder '" + filePath.parent_path().string() + "': " + ec.message());
+		}
+
+		std::filesystem::path tempPath = filePath;
+		tempPath += ".tmp";
+		{
+			std::ofstream file(tempPath, std::ios::binary | std::ios::trunc);
+			if (!file)
+				return Fail("Could not open '" + tempPath.string() + "' for writing.");
+			file << ToJson(level).dump(1, '\t') << '\n';
+			file.close();
+			if (!file)
+				return Fail("Could not write '" + tempPath.string() + "'.");
+		}
+
+		std::filesystem::rename(tempPath, filePath, ec);
+		if (ec)
+		{
+			std::filesystem::remove(tempPath, ec);
+			return Fail("Could not replace '" + filePath.string() + "'.");
+		}
+		return true;
+	}
+
+	LevelLoadResult LevelSerializer::LoadFromFile(const std::string& path)
+	{
+		std::ifstream file(path, std::ios::binary);
+		if (!file)
+		{
+			LevelLoadResult result;
+			result.error = std::filesystem::exists(path) ? "Could not open '" + path + "'." : "'" + path + "' does not exist.";
+			return result;
+		}
+
+		json document = json::parse(file, nullptr, false, true); // No exceptions; comments allowed.
+		if (document.is_discarded())
+		{
+			LevelLoadResult result;
+			result.error = "'" + path + "' is not valid JSON.";
+			return result;
+		}
+		return FromJson(document);
+	}
+
+	std::string LevelSerializer::GetLevelsFolder()
+	{
+		return Engine::GetDataFilePath(false) + "Levels/";
+	}
+
+	std::string LevelSerializer::ResolvePath(const std::string& path)
+	{
+		std::string resolved = path;
+		std::replace(resolved.begin(), resolved.end(), '\\', '/');
+
+		const std::filesystem::path asPath(resolved);
+		const std::string& dataPath = Engine::GetDataFilePath(false);
+		const bool explicitlyRelative = resolved.starts_with("./") || resolved.starts_with("../");
+		if (asPath.is_relative() && !explicitlyRelative && !resolved.starts_with(dataPath))
+			resolved = GetLevelsFolder() + resolved;
+
+		if (!std::filesystem::path(resolved).has_extension())
+			resolved += FileExtension;
+		return resolved;
+	}
+
+	std::string LevelSerializer::GetLevelNameFromPath(const std::string& path)
+	{
+		std::string fileName = std::filesystem::path(path).filename().string();
+		if (EndsWith(fileName, FileExtension))
+			return fileName.substr(0, fileName.size() - std::string(FileExtension).size());
+		return std::filesystem::path(fileName).stem().string();
+	}
+}

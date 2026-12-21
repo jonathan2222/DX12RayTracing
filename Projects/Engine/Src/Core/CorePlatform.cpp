@@ -190,3 +190,70 @@ std::string RS::CorePlatform::CreateTemporaryPath()
 		resultPath += "/";
 	return Utils::ReplaceAll(resultPath, "\\", "/");
 }
+
+#include "Core/Display.h"
+#include <commdlg.h> // GetOpenFileNameW, GetSaveFileNameW
+#include <filesystem>
+#pragma comment(lib, "comdlg32.lib")
+namespace
+{
+	std::string RunFileDialog(bool save, const std::string& title, const std::string& filterName, const std::string& filterPattern,
+		const std::string& initialFolder, const std::string& defaultFileName, const std::string& defaultExtension)
+	{
+		// The filter is "Name\0Pattern\0All files\0*.*\0\0".
+		std::wstring filter = RS::Utils::ToWString(filterName + " (" + filterPattern + ")");
+		filter.push_back(L'\0');
+		filter += RS::Utils::ToWString(filterPattern);
+		filter.push_back(L'\0');
+		filter += L"All files (*.*)";
+		filter.push_back(L'\0');
+		filter += L"*.*";
+		filter.push_back(L'\0');
+		filter.push_back(L'\0');
+
+		std::wstring folder;
+		if (!initialFolder.empty())
+		{
+			std::error_code ec;
+			std::filesystem::path absolute = std::filesystem::absolute(initialFolder, ec);
+			if (!ec)
+				folder = absolute.lexically_normal().make_preferred().wstring();
+		}
+
+		const std::wstring wideTitle = RS::Utils::ToWString(title);
+		const std::wstring extension = RS::Utils::ToWString(defaultExtension);
+		WCHAR fileName[MAX_PATH] = {};
+		if (!defaultFileName.empty())
+			wcsncpy_s(fileName, RS::Utils::ToWString(defaultFileName).c_str(), _TRUNCATE);
+
+		OPENFILENAMEW ofn = {};
+		ofn.lStructSize = sizeof(ofn);
+		ofn.hwndOwner = RS::Display::Get() ? RS::Display::Get()->GetHWND() : nullptr;
+		ofn.lpstrFilter = filter.c_str();
+		ofn.nFilterIndex = 1;
+		ofn.lpstrFile = fileName;
+		ofn.nMaxFile = MAX_PATH;
+		ofn.lpstrInitialDir = folder.empty() ? nullptr : folder.c_str();
+		ofn.lpstrTitle = wideTitle.empty() ? nullptr : wideTitle.c_str();
+		ofn.lpstrDefExt = extension.empty() ? nullptr : extension.c_str();
+		// OFN_NOCHANGEDIR: asset paths are relative to the working directory, which must not move.
+		ofn.Flags = OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
+
+		const BOOL picked = save ? GetSaveFileNameW(&ofn) : GetOpenFileNameW(&ofn);
+		if (!picked)
+			return std::string();
+		return RS::Utils::ReplaceAll(RS::Utils::ToString(fileName), "\\", "/");
+	}
+}
+
+std::string RS::CorePlatform::OpenFileDialog(const std::string& title, const std::string& filterName, const std::string& filterPattern,
+	const std::string& initialFolder)
+{
+	return RunFileDialog(false, title, filterName, filterPattern, initialFolder, "", "");
+}
+
+std::string RS::CorePlatform::SaveFileDialog(const std::string& title, const std::string& filterName, const std::string& filterPattern,
+	const std::string& initialFolder, const std::string& defaultFileName, const std::string& defaultExtension)
+{
+	return RunFileDialog(true, title, filterName, filterPattern, initialFolder, defaultFileName, defaultExtension);
+}

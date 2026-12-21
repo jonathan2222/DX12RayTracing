@@ -14,11 +14,13 @@
 #include "Profiler/Profiler.h"
 #include "Render/Renderer.h"
 #include "Core/Remote/RemoteControl.h"
+#include "Scene/LevelSerializer.h"
 #include "Scene/SceneManager.h"
 #include "Scene/SceneRemote.h"
 #include "Scene/Systems.h"
 
 #include <imgui_internal.h>
+#include <filesystem>
 #include <nlohmann/json.hpp>
 
 RSE::Editor* RSE::Editor::Get()
@@ -63,9 +65,14 @@ void RSE::Editor::Init()
         RS::Console::Flag::NONE, "Closes all windows except the Canvas window.\nUse '-a' to also close the canvas window."
     );
 
-    // The level being edited. Saving and loading levels comes later; for now the editor starts with an empty one.
-    RS::SceneManager::Get()->Init();
-    RS::SceneManager::Get()->NewLevel("Untitled");
+    // The level being edited: the one open when the editor last closed, or a new one.
+    RS::SceneManager* pScene = RS::SceneManager::Get();
+    pScene->Init();
+    LoadRecentLevels();
+    const std::string lastLevel = m_PersistentData["Level"].Fetch("LastPath", "");
+    if (lastLevel.empty() || !std::filesystem::exists(lastLevel) || !pScene->LoadLevel(lastLevel))
+        pScene->NewLevel("Untitled");
+    m_LevelGeneration = pScene->GetLevelGeneration();
     RegisterRemoteCommands();
 
     RegisterEditorWindows();
@@ -79,6 +86,9 @@ void RSE::Editor::Release()
     // Windows can also be closed with their own close button, so read the state here.
     for (EditorWindow* pWindow : m_EditorWindows)
         m_PersistentData["Windows"][pWindow->GetName()]["Active"] = pWindow->GetEnable();
+    // Reopen this level next time (none if it was never saved).
+    m_PersistentData["Level"]["LastPath"] = RS::SceneManager::Get()->GetActiveLevelPath();
+    SaveRecentLevels();
     SavePersistentData();
 
     for (EditorWindow* pWindow : m_EditorWindows)
@@ -98,6 +108,26 @@ void RSE::Editor::Release()
 void RSE::Editor::Update()
 {
     RS_PROFILE_SCOPE_G("Editor", "Update", 0);
+
+    InterceptClose();
+
+    // A new or loaded level (from the menu, the console or a remote command) has other entities, and an old handle
+    // could name one of them: drop the selection.
+    RS::SceneManager* pScene = RS::SceneManager::Get();
+    if (m_LevelGeneration != pScene->GetLevelGeneration())
+    {
+        m_LevelGeneration = pScene->GetLevelGeneration();
+        m_Selection.Clear();
+        m_UnsavedChangesCheckTimer = 0.f;
+    }
+
+    // Comparing with the saved level serializes it, so only now and then.
+    m_UnsavedChangesCheckTimer -= ImGui::GetIO().DeltaTime;
+    if (m_UnsavedChangesCheckTimer <= 0.f)
+    {
+        m_HasUnsavedChanges = pScene->HasUnsavedChanges();
+        m_UnsavedChangesCheckTimer = 0.5f;
+    }
 
     // Drop a selection whose entity or layer is gone (deleted from a window, the console or a remote command).
     RS::Level* pLevel = GetLevel();
@@ -157,6 +187,9 @@ void RSE::Editor::Render()
     RenderMenuBar();
 
     ImGui::End();
+
+    HandleFileShortcuts();
+    RenderUnsavedChangesPopup();
 
     for (EditorWindow* pWindow : m_EditorWindows)
         pWindow->SuperRender();
@@ -227,10 +260,41 @@ void RSE::Editor::RenderMenuBar()
     {
         if (ImGui::BeginMenu("File"))
         {
-            if (ImGui::MenuItem("New", NULL))
-                RS_NOTIFY_ERROR("New is not implemented!");
-            if (ImGui::MenuItem("Open", NULL))
-                RS_NOTIFY_ERROR("Open is not implemented!");
+            if (ImGui::MenuItem("New Level", "Ctrl+N"))
+                NewLevel();
+            if (ImGui::MenuItem("Open Level...", "Ctrl+O"))
+                OpenLevel();
+            if (ImGui::BeginMenu("Open Recent", !m_RecentLevels.empty()))
+            {
+                const std::filesystem::path levelsFolder = std::filesystem::absolute(RS::LevelSerializer::GetLevelsFolder()).lexically_normal();
+                std::string clicked;
+                for (const std::string& path : m_RecentLevels)
+                {
+                    // Levels in the Levels folder by their path in it, others in full.
+                    std::string label = std::filesystem::path(path).lexically_relative(levelsFolder).generic_string();
+                    if (label.empty() || label.starts_with(".."))
+                        label = path;
+                    if (ImGui::MenuItem(label.c_str()))
+                        clicked = path;
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("%s", path.c_str());
+                }
+                ImGui::Separator();
+                if (ImGui::MenuItem("Clear Recent"))
+                {
+                    m_RecentLevels.clear();
+                    SaveRecentLevels();
+                }
+                ImGui::EndMenu();
+                if (!clicked.empty())
+                    OpenLevel(clicked);
+            }
+            ImGui::Separator();
+
+            if (ImGui::MenuItem("Save Level", "Ctrl+S"))
+                Defer([this]() { SaveLevel(); });
+            if (ImGui::MenuItem("Save Level As...", "Ctrl+Shift+S"))
+                Defer([this]() { SaveLevelAs(); });
             ImGui::Separator();
 
             if (ImGui::MenuItem("Flag: NoSplit", "", (m_DockspaceFlags & ImGuiDockNodeFlags_NoSplit) != 0)) { m_DockspaceFlags ^= ImGuiDockNodeFlags_NoSplit; }
@@ -281,11 +345,261 @@ void RSE::Editor::RenderMenuBar()
             "This demo app only demonstrate the use of ImGui::DockSpace() which allows you to manually create a docking node _within_ another window." "\n\n"
             "Read comments in ShowExampleAppDockSpace() for more details.");
 
+        RenderLevelStatus();
+
         ImGui::EndMenuBar();
     }
 
     m_PersistentData["Windows"][m_sImGuiDemoWindowName]["Active"] = m_ShowImGuiDemoWindow;
     m_PersistentData["Windows"][m_sToastDemoWindowName]["Active"] = m_ShowToastDemoWindow;
+}
+
+void RSE::Editor::RenderLevelStatus()
+{
+    // "Main* - Levels/Main.level.json" at the right end of the menu bar; '*' marks unsaved changes.
+    RS::Level* pLevel = GetLevel();
+    if (!pLevel)
+        return;
+
+    const std::string& path = RS::SceneManager::Get()->GetActiveLevelPath();
+    std::string text = pLevel->GetName() + (m_HasUnsavedChanges ? "*" : "");
+    text += path.empty() ? "  (not saved)" : "  " + std::filesystem::path(path).filename().string();
+
+    const float width = ImGui::CalcTextSize(text.c_str()).x;
+    const float x = ImGui::GetWindowContentRegionMax().x - width - ImGui::GetStyle().ItemSpacing.x;
+    if (x > ImGui::GetCursorPosX())
+        ImGui::SetCursorPosX(x);
+    ImGui::TextDisabled("%s", text.c_str());
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", path.empty() ? "The level has not been saved yet (Ctrl+S)." : path.c_str());
+}
+
+void RSE::Editor::HandleFileShortcuts()
+{
+    const ImGuiIO& io = ImGui::GetIO();
+    if (!io.KeyCtrl || m_PendingLevelChange)
+        return;
+
+    if (ImGui::IsKeyPressed(ImGuiKey_N, false))
+        NewLevel();
+    else if (ImGui::IsKeyPressed(ImGuiKey_O, false))
+        OpenLevel();
+    else if (ImGui::IsKeyPressed(ImGuiKey_S, false))
+    {
+        if (io.KeyShift)
+            Defer([this]() { SaveLevelAs(); });
+        else
+            Defer([this]() { SaveLevel(); });
+    }
+}
+
+void RSE::Editor::NewLevel()
+{
+    RequestLevelChange([]() { RS::SceneManager::Get()->NewLevel("Untitled"); });
+}
+
+void RSE::Editor::OpenLevel()
+{
+    // After the windows are drawn: the dialog blocks the frame.
+    Defer([this]()
+        {
+            const std::string folder = RS::LevelSerializer::GetLevelsFolder();
+            std::error_code ec;
+            std::filesystem::create_directories(folder, ec);
+            const std::string path = RS::CorePlatform::OpenFileDialog("Open Level", "Level files",
+                std::string("*") + RS::LevelSerializer::FileExtension, folder);
+            if (!path.empty())
+                OpenLevel(path);
+        });
+}
+
+void RSE::Editor::OpenLevel(const std::string& path)
+{
+    RequestLevelChange([this, path]()
+        {
+            if (!RS::SceneManager::Get()->LoadLevel(path))
+            {
+                // LoadLevel logged the error, which shows it as a toast. Forget a recent level that is gone.
+                if (!std::filesystem::exists(RS::LevelSerializer::ResolvePath(path)))
+                {
+                    std::erase(m_RecentLevels, path);
+                    SaveRecentLevels();
+                }
+                return;
+            }
+            OnLevelFileChanged();
+            RS_NOTIFY_SUCCESS("Opened the level '{}'.", GetLevel()->GetName());
+        });
+}
+
+bool RSE::Editor::SaveLevel()
+{
+    RS::SceneManager* pScene = RS::SceneManager::Get();
+    if (pScene->GetActiveLevelPath().empty())
+        return SaveLevelAs();
+
+    if (!pScene->SaveActiveLevel())
+        return false; // Logged, so shown as a toast.
+    OnLevelFileChanged();
+    RS_NOTIFY_SUCCESS("Saved the level '{}'.", GetLevel()->GetName());
+    return true;
+}
+
+bool RSE::Editor::SaveLevelAs()
+{
+    RS::Level* pLevel = GetLevel();
+    if (!pLevel)
+        return false;
+
+    const std::string folder = RS::LevelSerializer::GetLevelsFolder();
+    std::error_code ec;
+    std::filesystem::create_directories(folder, ec);
+    const std::string path = RS::CorePlatform::SaveFileDialog("Save Level As", "Level files",
+        std::string("*") + RS::LevelSerializer::FileExtension, folder, pLevel->GetName() + RS::LevelSerializer::FileExtension);
+    if (path.empty())
+        return false;
+
+    // A level is named after its file.
+    const std::string resolved = RS::LevelSerializer::ResolvePath(path);
+    const std::string previousName = pLevel->GetName();
+    pLevel->SetName(RS::LevelSerializer::GetLevelNameFromPath(resolved));
+    if (!RS::SceneManager::Get()->SaveActiveLevel(resolved))
+    {
+        pLevel->SetName(previousName);
+        return false;
+    }
+    OnLevelFileChanged();
+    RS_NOTIFY_SUCCESS("Saved the level '{}'.", pLevel->GetName());
+    return true;
+}
+
+void RSE::Editor::RequestLevelChange(std::function<void()> action)
+{
+    if (m_PendingLevelChange)
+        return; // Already asking about another change.
+
+    if (!RS::SceneManager::Get()->HasUnsavedChanges())
+    {
+        Defer(std::move(action));
+        return;
+    }
+    m_PendingLevelChange = std::move(action);
+    m_OpenUnsavedChangesPopup = true;
+}
+
+void RSE::Editor::InterceptClose()
+{
+    std::shared_ptr<RS::Display> pDisplay = RS::Display::Get();
+    if (m_CloseConfirmed || !pDisplay->ShouldClose())
+        return;
+
+    if (m_PendingLevelChange)
+    {
+        pDisplay->CancelClose(); // Already asking (Escape while the popup is open lands here too).
+        return;
+    }
+    if (!RS::SceneManager::Get()->HasUnsavedChanges())
+        return;
+
+    pDisplay->CancelClose();
+    RequestLevelChange([this]()
+        {
+            m_CloseConfirmed = true;
+            RS::Display::Get()->Close();
+        });
+}
+
+void RSE::Editor::RenderUnsavedChangesPopup()
+{
+    if (m_OpenUnsavedChangesPopup)
+    {
+        ImGui::OpenPopup(s_UnsavedChangesPopupName);
+        m_OpenUnsavedChangesPopup = false;
+    }
+
+    const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
+    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (!ImGui::BeginPopupModal(s_UnsavedChangesPopupName, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+        return;
+
+    RS::Level* pLevel = GetLevel();
+    ImGui::Text("The level '%s' has unsaved changes.", pLevel ? pLevel->GetName().c_str() : "");
+    ImGui::Text("Save them first?");
+    ImGui::Spacing();
+
+    bool close = false;
+    std::function<void()> action;
+    if (ImGui::Button("Save", ImVec2(100.f, 0.f)))
+    {
+        if (SaveLevel())
+            action = std::move(m_PendingLevelChange);
+        close = true; // Not saved (cancelled or failed): drop the change too, so nothing is lost.
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Don't Save", ImVec2(100.f, 0.f)))
+    {
+        action = std::move(m_PendingLevelChange);
+        close = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel", ImVec2(100.f, 0.f)) || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        close = true;
+
+    if (close)
+    {
+        m_PendingLevelChange = nullptr;
+        ImGui::CloseCurrentPopup();
+        if (action)
+            Defer(std::move(action));
+    }
+    ImGui::EndPopup();
+}
+
+void RSE::Editor::OnLevelFileChanged()
+{
+    m_HasUnsavedChanges = false;
+    m_UnsavedChangesCheckTimer = 0.5f;
+
+    const std::string& activePath = RS::SceneManager::Get()->GetActiveLevelPath();
+    if (activePath.empty())
+        return;
+
+    std::error_code ec;
+    const std::string path = std::filesystem::absolute(activePath, ec).lexically_normal().generic_string();
+    std::erase(m_RecentLevels, path);
+    m_RecentLevels.insert(m_RecentLevels.begin(), path);
+    if (m_RecentLevels.size() > s_MaxRecentLevels)
+        m_RecentLevels.resize(s_MaxRecentLevels);
+
+    // Saved right away, so a crash still reopens this level.
+    m_PersistentData["Level"]["LastPath"] = activePath;
+    SaveRecentLevels();
+    SavePersistentData();
+}
+
+void RSE::Editor::LoadRecentLevels()
+{
+    // One string, paths separated by '|' (not allowed in Windows paths).
+    const std::string recent = m_PersistentData["Level"].Fetch("Recent", "");
+    m_RecentLevels.clear();
+    size_t start = 0;
+    while (start < recent.size())
+    {
+        size_t end = recent.find('|', start);
+        if (end == std::string::npos)
+            end = recent.size();
+        if (end > start && m_RecentLevels.size() < s_MaxRecentLevels)
+            m_RecentLevels.push_back(recent.substr(start, end - start));
+        start = end + 1;
+    }
+}
+
+void RSE::Editor::SaveRecentLevels()
+{
+    std::string recent;
+    for (const std::string& path : m_RecentLevels)
+        recent += (recent.empty() ? "" : "|") + path;
+    m_PersistentData["Level"]["Recent"] = recent;
 }
 
 void RSE::Editor::RegisterEditorWindows()

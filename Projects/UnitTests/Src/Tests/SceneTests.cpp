@@ -6,9 +6,12 @@
 #include "Core/Remote/RemoteControl.h"
 #include "Scene/ComponentReflection.h"
 #include "Scene/Level.h"
+#include "Scene/LevelSerializer.h"
 #include "Scene/SceneManager.h"
 
 #include <nlohmann/json.hpp>
+
+#include <filesystem>
 
 using namespace RS;
 
@@ -253,6 +256,141 @@ TEST_CASE("Component reflection", "[Scene]")
 	CHECK_THROWS(ComponentReflection::ComponentFromJson(*pSprite, &sprite, nlohmann::json{ {"Size", {1, 1}}, {"Nope", 1} }));
 	CHECK_THROWS(ComponentReflection::ComponentFromJson(*pSprite, &sprite, nlohmann::json{ {"Size", {1, 1}}, {"Color", "red"} }));
 	CHECK(sprite.size == glm::vec2(64.f, 32.f));
+}
+
+TEST_CASE("Level save and load", "[Scene]")
+{
+	ComponentReflection::RegisterBuiltIns();
+
+	Level level("Saved");
+	const LayerId background = level.CreateLayer("Background");
+	const LayerId ui = level.CreateLayer("UI");
+	level.GetLayer(ui)->visible = false;
+	level.GetLayer(ui)->locked = true;
+
+	ECS::Entity player = level.CreateEntity("Player", background);
+	ECS::Entity sword = level.CreateEntity("Sword", InvalidLayerId, player);
+	ECS::Entity shield = level.CreateEntity("Shield", InvalidLayerId, player);
+	level.CreateEntity("Sky", background);
+	level.CreateEntity("Button", ui);
+
+	ECS::Registry& registry = level.GetRegistry();
+	registry.Get<TransformComponent>(player).position = { 10.f, 20.f, 30.f };
+	registry.Get<TransformComponent>(sword).rotation = { 0.f, 0.f, 45.f };
+	registry.Add<SpriteComponent>(player).color = { 0.25f, 0.5f, 0.75f, 1.f };
+	MeshComponent& mesh = registry.Add<MeshComponent>(shield);
+	mesh.mesh = "@Sphere";
+	mesh.castShadows = false;
+
+	const nlohmann::json document = LevelSerializer::ToJson(level);
+	CHECK(document["format"] == LevelSerializer::FormatName);
+	CHECK(document["layers"][0]["entities"][0]["children"][1]["name"] == "Shield");
+	CHECK_FALSE(document["layers"][0]["entities"][0]["components"].contains("Name"));
+
+	LevelLoadResult loaded = LevelSerializer::FromJson(document);
+	REQUIRE(loaded);
+	CHECK(loaded.warnings.empty());
+	Level& copy = *loaded.pLevel;
+	CHECK(copy.GetName() == "Saved");
+	REQUIRE(copy.GetLayers().size() == 2);
+	CHECK(copy.GetLayers()[1].name == "UI");
+	CHECK_FALSE(copy.GetLayers()[1].visible);
+	CHECK(copy.GetLayers()[1].locked);
+	CHECK(copy.GetEntityCount() == 5);
+
+	// Same tree, same order.
+	const ECS::Entity copyPlayer = copy.GetLayers()[0].roots[0];
+	CHECK(copy.GetEntityName(copyPlayer) == "Player");
+	CHECK(copy.GetEntityName(copy.GetLayers()[0].roots[1]) == "Sky");
+	REQUIRE(copy.GetChildren(copyPlayer).size() == 2);
+	const ECS::Entity copySword = copy.GetChildren(copyPlayer)[0];
+	const ECS::Entity copyShield = copy.GetChildren(copyPlayer)[1];
+	CHECK(copy.GetEntityName(copyShield) == "Shield");
+
+	ECS::Registry& copyRegistry = copy.GetRegistry();
+	CHECK(copyRegistry.Get<TransformComponent>(copyPlayer).position == glm::vec3(10.f, 20.f, 30.f));
+	CHECK(copyRegistry.Get<TransformComponent>(copySword).rotation == glm::vec3(0.f, 0.f, 45.f));
+	CHECK(copyRegistry.Get<SpriteComponent>(copyPlayer).color == glm::vec4(0.25f, 0.5f, 0.75f, 1.f));
+	CHECK_FALSE(copyRegistry.Has<SpriteComponent>(copySword));
+	CHECK(copyRegistry.Get<MeshComponent>(copyShield).mesh == "@Sphere");
+	CHECK_FALSE(copyRegistry.Get<MeshComponent>(copyShield).castShadows);
+	// World transforms are computed on load: the sword sits at its parent's position.
+	CHECK(glm::vec3(copyRegistry.Get<WorldTransformComponent>(copySword).matrix[3]) == glm::vec3(10.f, 20.f, 30.f));
+
+	// Saving the loaded level gives the same document.
+	CHECK(LevelSerializer::ToJson(copy) == document);
+
+	// Unknown components and fields, and values that do not fit, are skipped with warnings.
+	nlohmann::json changed = document;
+	nlohmann::json& playerJson = changed["layers"][0]["entities"][0];
+	playerJson["components"]["Jetpack"] = { {"Fuel", 3} };
+	playerJson["components"]["Sprite"]["Sparkle"] = true;
+	playerJson["components"]["Sprite"]["Size"] = "big";
+	LevelLoadResult lenient = LevelSerializer::FromJson(changed);
+	REQUIRE(lenient);
+	CHECK(lenient.warnings.size() == 3);
+	const ECS::Entity lenientPlayer = lenient.pLevel->GetLayers()[0].roots[0];
+	CHECK(lenient.pLevel->GetRegistry().Get<SpriteComponent>(lenientPlayer).size == SpriteComponent{}.size);
+	CHECK(lenient.pLevel->GetRegistry().Get<SpriteComponent>(lenientPlayer).color == glm::vec4(0.25f, 0.5f, 0.75f, 1.f));
+
+	// Broken files fail.
+	CHECK_FALSE(LevelSerializer::FromJson(nlohmann::json::array()));
+	CHECK_FALSE(LevelSerializer::FromJson(nlohmann::json{ {"format", "Other"}, {"version", 1} }));
+	CHECK_FALSE(LevelSerializer::FromJson(nlohmann::json{ {"format", LevelSerializer::FormatName}, {"version", LevelSerializer::FormatVersion + 1} }));
+	nlohmann::json badLayers = document;
+	badLayers["layers"][0]["entities"] = "none";
+	LevelLoadResult broken = LevelSerializer::FromJson(badLayers);
+	CHECK_FALSE(broken);
+	CHECK_FALSE(broken.error.empty());
+
+	// Through a file.
+	const std::string path = (std::filesystem::temp_directory_path() / "RSLevelTest" / "Saved.level.json").generic_string();
+	std::string error;
+	REQUIRE(LevelSerializer::SaveToFile(level, path, &error));
+	LevelLoadResult fromFile = LevelSerializer::LoadFromFile(path);
+	REQUIRE(fromFile);
+	CHECK(LevelSerializer::ToJson(*fromFile.pLevel) == document);
+	CHECK_FALSE(LevelSerializer::LoadFromFile(path + ".missing"));
+	std::filesystem::remove_all(std::filesystem::path(path).parent_path());
+
+	CHECK(LevelSerializer::GetLevelNameFromPath("a/b/Main.level.json") == "Main");
+	CHECK(LevelSerializer::GetLevelNameFromPath("Other.json") == "Other");
+}
+
+TEST_CASE("SceneManager level files", "[Scene]")
+{
+	SceneManager* pScenes = SceneManager::Get();
+	pScenes->Init();
+	pScenes->NewLevel("Untitled");
+	CHECK_FALSE(pScenes->HasUnsavedChanges());
+	CHECK(pScenes->GetActiveLevelPath().empty());
+
+	Level& level = *pScenes->GetActiveLevel();
+	level.CreateEntity("Thing", level.GetLayers().front().id);
+	CHECK(pScenes->HasUnsavedChanges());
+	CHECK_FALSE(pScenes->SaveActiveLevel()); // No file yet.
+
+	const std::string path = (std::filesystem::temp_directory_path() / "RSLevelTest2" / "Named.level.json").generic_string();
+	REQUIRE(pScenes->SaveActiveLevel(path));
+	CHECK(pScenes->GetActiveLevel()->GetName() == "Named"); // "Untitled" takes the file's name.
+	CHECK(pScenes->GetActiveLevelPath() == path);
+	CHECK_FALSE(pScenes->HasUnsavedChanges());
+
+	const uint64 generation = pScenes->GetLevelGeneration();
+	pScenes->NewLevel("Other");
+	CHECK(pScenes->GetLevelGeneration() != generation);
+
+	REQUIRE(pScenes->LoadLevel(path));
+	CHECK(pScenes->GetActiveLevel()->FindEntity("Thing"));
+	CHECK(pScenes->GetActiveLevelPath() == path);
+	CHECK_FALSE(pScenes->HasUnsavedChanges());
+
+	// A failed load keeps the open level.
+	CHECK_FALSE(pScenes->LoadLevel(path + ".missing.json"));
+	CHECK(pScenes->GetActiveLevel()->FindEntity("Thing"));
+
+	std::filesystem::remove_all(std::filesystem::path(path).parent_path());
+	pScenes->Release();
 }
 
 #if RS_REMOTE_CONTROL_ENABLED

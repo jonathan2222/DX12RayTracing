@@ -43,6 +43,17 @@ namespace RS
 
 		static std::string GetLastErrorString();
 
+		// A native file dialog for one file. Blocks until the user picks a file (returns its absolute path, with '/')
+		// or cancels (returns an empty string). 'filterName' and 'filterPattern' limit the files shown, for example
+		// "Level files" and "*.level.json". 'initialFolder' may be relative to the working directory. The working
+		// directory is not changed.
+		static std::string OpenFileDialog(const std::string& title, const std::string& filterName, const std::string& filterPattern,
+			const std::string& initialFolder = "");
+		// Like OpenFileDialog, but for a file to write: asks before overwriting, and adds 'defaultExtension' (without
+		// the leading dot) when the user types a name without one.
+		static std::string SaveFileDialog(const std::string& title, const std::string& filterName, const std::string& filterPattern,
+			const std::string& initialFolder = "", const std::string& defaultFileName = "", const std::string& defaultExtension = "");
+
 		static void SetCurrentThreadName(const std::string& name);
 		static void ThreadSleep(uint64 milliseconds);
 		static uint GetCoreCount(uint defaultCount = 8);

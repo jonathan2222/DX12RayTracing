@@ -3,10 +3,12 @@
 
 #include "Core/Remote/RemoteControl.h"
 #include "Scene/ComponentReflection.h"
+#include "Scene/LevelSerializer.h"
 #include "Scene/SceneManager.h"
 
 #include <nlohmann/json.hpp>
 
+#include <filesystem>
 #include <stdexcept>
 
 namespace RS::SceneRemote
@@ -17,6 +19,7 @@ namespace RS::SceneRemote
 
 		const char* s_CommandNames[] = {
 			"scene.get_tree", "scene.component_types", "scene.new_level",
+			"scene.save_level", "scene.load_level", "scene.list_levels",
 			"scene.create_layer", "scene.update_layer", "scene.destroy_layer",
 			"scene.create_entity", "scene.get_entity", "scene.find_entity", "scene.set_components",
 			"scene.remove_component", "scene.move_entity", "scene.duplicate_entity", "scene.destroy_entity",
@@ -148,7 +151,9 @@ namespace RS::SceneRemote
 					layerJson["entities"] = std::move(entities);
 					layers.push_back(std::move(layerJson));
 				}
-				return json{ {"level", level.GetName()}, {"entityCount", level.GetEntityCount()}, {"layers", std::move(layers)} };
+				SceneManager* pScene = SceneManager::Get();
+				return json{ {"level", level.GetName()}, {"path", pScene->GetActiveLevelPath()}, {"unsavedChanges", pScene->HasUnsavedChanges()},
+					{"entityCount", level.GetEntityCount()}, {"layers", std::move(layers)} };
 			});
 
 		Register("scene.component_types",
@@ -175,6 +180,54 @@ namespace RS::SceneRemote
 			{
 				Level& level = SceneManager::Get()->NewLevel(params.value("name", std::string("Untitled")));
 				return json{ {"level", level.GetName()}, {"layer", level.GetLayers().front().id} };
+			});
+
+		Register("scene.save_level",
+			"Saves the open level to a JSON level file. 'path' is relative to the Levels asset folder (\".level.json\" is "
+			"added when there is no extension) or absolute; omit it to save to the level's current file.",
+			R"({"type":"object","properties":{"path":{"type":"string"}}})",
+			[](const json& params) -> json
+			{
+				RequireLevel();
+				std::string error;
+				if (!SceneManager::Get()->SaveActiveLevel(params.value("path", std::string()), &error))
+					throw std::runtime_error(error);
+				return json{ {"level", RequireLevel().GetName()}, {"path", SceneManager::Get()->GetActiveLevelPath()} };
+			});
+
+		Register("scene.load_level",
+			"Replaces the open level with one loaded from a level file (path as for scene_save_level). Unsaved changes "
+			"are lost. Unknown components or fields are skipped and listed in 'warnings'.",
+			R"({"type":"object","properties":{"path":{"type":"string"}},"required":["path"]})",
+			[](const json& params) -> json
+			{
+				std::string error;
+				std::vector<std::string> warnings;
+				if (!SceneManager::Get()->LoadLevel(params.at("path").get<std::string>(), &error, &warnings))
+					throw std::runtime_error(error);
+				Level& level = RequireLevel();
+				return json{ {"level", level.GetName()}, {"path", SceneManager::Get()->GetActiveLevelPath()},
+					{"entityCount", level.GetEntityCount()}, {"warnings", warnings} };
+			});
+
+		Register("scene.list_levels",
+			"The level files in the Levels asset folder (and its subfolders), as paths scene_load_level takes.",
+			R"({"type":"object","properties":{}})",
+			[](const json&) -> json
+			{
+				const std::string folder = LevelSerializer::GetLevelsFolder();
+				json levels = json::array();
+				std::error_code ec;
+				if (std::filesystem::is_directory(folder, ec))
+				{
+					for (const auto& entry : std::filesystem::recursive_directory_iterator(folder, ec))
+					{
+						const std::string name = entry.path().filename().string();
+						if (entry.is_regular_file() && name.ends_with(LevelSerializer::FileExtension))
+							levels.push_back(std::filesystem::relative(entry.path(), folder).generic_string());
+					}
+				}
+				return json{ {"folder", folder}, {"levels", std::move(levels)} };
 			});
 
 		Register("scene.create_layer",
