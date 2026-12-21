@@ -123,6 +123,7 @@ capture at startup. `-stablePowerState` asks the driver for stable GPU clocks (n
 
 | Command | Effect |
 | --- | --- |
+| `profiler.overlay [full\|hud\|closed]` | Open or close the overlay. Without an argument it toggles the fullscreen overlay, like PAUSE. |
 | `profiler.reset [group or timer]` | Reset all statistics, one group, or one timer (`Name` or `Group/Name`). |
 | `profiler.window <frames>` | Set the statistics window. |
 | `profiler.freeze` | Toggle the frozen view. |

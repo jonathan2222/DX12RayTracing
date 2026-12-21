@@ -286,6 +286,34 @@ namespace RS::Profiler
 					return found;
 				}, Console::Flag::NONE, "Reset the profiler stats.\nprofiler.reset             All timers.\nprofiler.reset <group>     All timers of a group.\nprofiler.reset <timer>     One timer (Name or Group/Name).");
 
+			pConsole->AddFunction("profiler.overlay", [](FuncArgs args) -> bool
+				{
+					if (!ImGuiRenderer::Get()->IsInitialized())
+					{
+						PrintLine("Profiler: the overlay needs ImGuiRenderer.");
+						return false;
+					}
+					Overlay& overlay = GetState().overlay;
+					if (args.empty())
+					{
+						overlay.OnToggleKey(false);
+						return true;
+					}
+					const std::string visibility = Utils::ToLower(args[0].name);
+					if (visibility == "full")
+						overlay.SetVisibility(Overlay::Visibility::Full);
+					else if (visibility == "hud")
+						overlay.SetVisibility(Overlay::Visibility::Hud);
+					else if (visibility == "closed")
+						overlay.SetVisibility(Overlay::Visibility::Closed);
+					else
+					{
+						PrintLine("Profiler: the overlay can be full, hud or closed.");
+						return false;
+					}
+					return true;
+				}, Console::Flag::NONE, "Open or close the profiler overlay.\nprofiler.overlay           Toggle the fullscreen overlay (same as PAUSE).\nprofiler.overlay full      Open it fullscreen. It takes all input; close it with PAUSE or ESC.\nprofiler.overlay hud       Show the compact HUD.\nprofiler.overlay closed    Close it.");
+
 			pConsole->AddFunction("profiler.window", [](FuncArgs args) -> bool
 				{
 					if (args.empty() || !(args[0].type & Console::FuncArg::TypeFlag::Int) || args[0].types.i32 <= 0)
