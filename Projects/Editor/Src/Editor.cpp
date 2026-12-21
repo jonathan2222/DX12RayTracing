@@ -11,6 +11,7 @@
 #include "Windows/Canvas.h"
 #include "Windows/Hierarchy.h"
 #include "Windows/Properties.h"
+#include "Windows/HistoryWindow.h"
 #include "Windows/EditorWidgets.h"
 #include "Profiler/Profiler.h"
 #include "Render/Renderer.h"
@@ -80,6 +81,9 @@ void RSE::Editor::Init()
 
     for (EditorWindow* pWindow : m_EditorWindows)
         pWindow->Init();
+
+    // The editor as it opened is the first step of the undo history.
+    m_History.Reset();
 }
 
 void RSE::Editor::Release()
@@ -119,15 +123,6 @@ void RSE::Editor::Update()
     {
         m_LevelGeneration = pScene->GetLevelGeneration();
         m_Selection.Clear();
-        m_UnsavedChangesCheckTimer = 0.f;
-    }
-
-    // Comparing with the saved level serializes it, so only now and then.
-    m_UnsavedChangesCheckTimer -= ImGui::GetIO().DeltaTime;
-    if (m_UnsavedChangesCheckTimer <= 0.f)
-    {
-        m_HasUnsavedChanges = pScene->HasUnsavedChanges();
-        m_UnsavedChangesCheckTimer = 0.25f;
     }
 
     // Drop a selection whose entity or layer is gone (deleted from a window, the console or a remote command).
@@ -202,6 +197,12 @@ void RSE::Editor::Render()
     for (std::function<void()>& action : actions)
         action();
 
+    // The canvas draws the level now, with the camera and the transforms that every window and deferred action left
+    // this frame, so the image matches the grid and gizmo drawn over it.
+    for (EditorWindow* pWindow : m_EditorWindows)
+        if (Canvas* pCanvas = dynamic_cast<Canvas*>(pWindow))
+            pCanvas->RenderScene();
+
     // Debug stuff
     if (m_ShowImGuiDemoWindow)
         ImGui::ShowDemoWindow(&m_ShowImGuiDemoWindow);
@@ -217,6 +218,9 @@ void RSE::Editor::Render()
     ImGui::RenderNotifications();
     ImGui::PopStyleVar(1);
     ImGui::PopStyleColor(1);
+
+    // Last: a step of what the user changed this frame, once they are done.
+    m_History.Update(!actions.empty());
 }
 
 void RSE::Editor::Present()
@@ -320,6 +324,25 @@ void RSE::Editor::RenderMenuBar()
             ImGui::EndMenu();
         }
 
+        if (ImGui::BeginMenu("Edit"))
+        {
+            const std::vector<EditorHistory::Entry>& entries = m_History.GetEntries();
+            const size_t current = m_History.GetCurrentIndex();
+            const std::string undoLabel = m_History.CanUndo() ? "Undo " + entries[current].label : "Undo";
+            const std::string redoLabel = m_History.CanRedo() ? "Redo " + entries[current + 1].label : "Redo";
+            if (ImGui::MenuItem(undoLabel.c_str(), "Ctrl+Z", false, m_History.CanUndo()))
+                Undo();
+            if (ImGui::MenuItem(redoLabel.c_str(), "Ctrl+Y", false, m_History.CanRedo()))
+                Redo();
+            ImGui::Separator();
+            for (EditorWindow* pWindow : m_EditorWindows)
+            {
+                if (pWindow->GetName() == HistoryWindow::Name && ImGui::MenuItem("History", "", &pWindow->GetEnable()))
+                    m_PersistentData["Windows"][pWindow->GetName()]["Active"] = pWindow->GetEnable();
+            }
+            ImGui::EndMenu();
+        }
+
         if (ImGui::BeginMenu("Windows"))
         {
             RS::Console* pConsole = RS::Console::Get();
@@ -406,7 +429,17 @@ void RSE::Editor::HandleGlobalShortcuts()
     if (!io.KeyCtrl)
         return;
 
-    if (ImGui::IsKeyPressed(ImGuiKey_N, false))
+    // Undo and redo, repeating while held. A text field being typed in has its own.
+    if (!io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Z))
+    {
+        if (io.KeyShift)
+            Redo();
+        else
+            Undo();
+    }
+    else if (!io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Y))
+        Redo();
+    else if (ImGui::IsKeyPressed(ImGuiKey_N, false))
         NewLevel();
     else if (ImGui::IsKeyPressed(ImGuiKey_O, false))
         OpenLevel();
@@ -466,8 +499,11 @@ bool RSE::Editor::SaveLevel()
     if (pScene->GetActiveLevelPath().empty())
         return SaveLevelAs();
 
+    // Saving is not a step of the history: what the user did before is one, and what saving changes is not.
+    m_History.Commit();
     if (!pScene->SaveActiveLevel())
         return false; // Logged, so shown as a toast.
+    m_History.AdoptLiveState();
     OnLevelFileChanged();
     RS_NOTIFY_SUCCESS("Saved the level '{}'.", GetLevel()->GetName());
     return true;
@@ -487,7 +523,8 @@ bool RSE::Editor::SaveLevelAs()
     if (path.empty())
         return false;
 
-    // A level is named after its file.
+    // A level is named after its file. That rename is part of saving, not a step of the history.
+    m_History.Commit();
     const std::string resolved = RS::LevelSerializer::ResolvePath(path);
     const std::string previousName = pLevel->GetName();
     pLevel->SetName(RS::LevelSerializer::GetLevelNameFromPath(resolved));
@@ -496,6 +533,7 @@ bool RSE::Editor::SaveLevelAs()
         pLevel->SetName(previousName);
         return false;
     }
+    m_History.AdoptLiveState();
     OnLevelFileChanged();
     RS_NOTIFY_SUCCESS("Saved the level '{}'.", pLevel->GetName());
     return true;
@@ -586,7 +624,6 @@ void RSE::Editor::RenderUnsavedChangesPopup()
 void RSE::Editor::OnLevelFileChanged()
 {
     m_HasUnsavedChanges = false;
-    m_UnsavedChangesCheckTimer = 0.5f;
 
     const std::string& activePath = RS::SceneManager::Get()->GetActiveLevelPath();
     if (activePath.empty())
@@ -637,6 +674,7 @@ void RSE::Editor::RegisterEditorWindows()
     RegisterEditorWindow<Properties>(Properties::Name, true);
     RegisterEditorWindow<ConsoleInspector>("Console Inspector");
     RegisterEditorWindow<LifetimeTracker>("Lifetime Tracker");
+    RegisterEditorWindow<HistoryWindow>(HistoryWindow::Name);
 
     for (EditorWindow* pWindow : m_EditorWindows)
         pWindow->GetEnable() = m_PersistentData["Windows"][pWindow->GetName()].Fetch("Active", pWindow->GetEnable());
@@ -847,6 +885,21 @@ void RSE::Editor::HandleSelectionShortcuts()
         Defer([this]() { DuplicateSelection(); });
 }
 
+void RSE::Editor::Undo()
+{
+    Defer([this]() { m_History.Undo(); });
+}
+
+void RSE::Editor::Redo()
+{
+    Defer([this]() { m_History.Redo(); });
+}
+
+void RSE::Editor::JumpToHistoryStep(size_t index)
+{
+    Defer([this, index]() { m_History.JumpTo(index); });
+}
+
 void RSE::Editor::FocusSelection()
 {
     for (EditorWindow* pWindow : m_EditorWindows)
@@ -858,7 +911,7 @@ void RSE::Editor::FocusSelection()
 
 namespace
 {
-    const char* s_EditorCommandNames[] = { "editor.select", "editor.get_selection" };
+    const char* s_EditorCommandNames[] = { "editor.select", "editor.get_selection", "editor.undo", "editor.redo", "editor.history" };
 }
 
 void RSE::Editor::RegisterRemoteCommands()
@@ -900,6 +953,50 @@ void RSE::Editor::RegisterRemoteCommands()
                     {"dimension", RS::LevelDimensionToString(pLevel->GetSettings().dimension)} });
             else
                 reply.Ok({ {"kind", "none"} });
+        });
+
+    // The history as the commands answer: the steps (oldest first) and the one the editor is at.
+    const auto historyJson = [this](bool changed)
+        {
+            json steps = json::array();
+            for (size_t i = 0; i < m_History.GetEntries().size(); ++i)
+                steps.push_back({ {"index", i}, {"label", m_History.GetEntries()[i].label} });
+            return json{ {"changed", changed}, {"current", m_History.GetCurrentIndex()}, {"steps", std::move(steps)} };
+        };
+
+    RS::RemoteControl::RegisterCommand({ "editor.undo",
+        "Undoes the last step of the editor's history, as Ctrl+Z does: level edits, selection, camera, open windows and "
+        "console variables (saving is not undone). The answer is the history afterwards; 'changed' is false at the start "
+        "of the history or while the user is in the middle of an interaction.",
+        R"({"type":"object","properties":{}})" },
+        [this, historyJson](const json&, RS::RemoteControl::Reply reply)
+        {
+            Defer([this, historyJson, reply]() mutable { reply.Ok(historyJson(m_History.Undo())); });
+        });
+
+    RS::RemoteControl::RegisterCommand({ "editor.redo",
+        "Redoes the step undone last, as Ctrl+Y does. The answer is the history afterwards; 'changed' is false when "
+        "there is nothing to redo.",
+        R"({"type":"object","properties":{}})" },
+        [this, historyJson](const json&, RS::RemoteControl::Reply reply)
+        {
+            Defer([this, historyJson, reply]() mutable { reply.Ok(historyJson(m_History.Redo())); });
+        });
+
+    RS::RemoteControl::RegisterCommand({ "editor.history",
+        "The editor's undo history: its steps, oldest first, each with what it did, and 'current', the step the editor "
+        "is at (later steps can be redone). Give 'jump' (a step index) to undo or redo to that step, as clicking it in "
+        "the History window does.",
+        R"({"type":"object","properties":{"jump":{"type":"integer","minimum":0}}})" },
+        [this, historyJson](const json& params, RS::RemoteControl::Reply reply)
+        {
+            if (!params.contains("jump") || params["jump"].is_null())
+            {
+                reply.Ok(historyJson(false));
+                return;
+            }
+            const size_t index = params["jump"].get<size_t>();
+            Defer([this, historyJson, index, reply]() mutable { reply.Ok(historyJson(m_History.JumpTo(index))); });
         });
 #endif
 }

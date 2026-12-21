@@ -1,0 +1,596 @@
+#include "PreCompiled.h"
+#include "EditorHistory.h"
+
+#include "Editor.h"
+#include "Core/Console.h"
+#include "Scene/LevelSerializer.h"
+#include "Scene/SceneManager.h"
+
+#include <imgui_internal.h>
+#include <filesystem>
+
+namespace
+{
+	const float s_LevelCheckInterval = 0.25f;	// Seconds between level checks without user input.
+	const float s_WheelSettleTime = 0.35f;		// Mouse wheel steps closer than this are one step.
+	const int32 s_JoinFrames = 3;				// Changes without input this soon after a step join it.
+	const int32 s_StartupFrames = 60;			// The editor settles (windows open, the canvas frames the level).
+	const size_t s_MaxLabelParts = 3;
+
+	// The entities of a level document in draw order, flattened.
+	struct FlatEntity
+	{
+		const nlohmann::json* pEntity = nullptr;
+		size_t layer = 0;
+		uint32 depth = 0;
+		std::string name;
+	};
+
+	void Flatten(const nlohmann::json& entities, size_t layer, uint32 depth, std::vector<FlatEntity>& out)
+	{
+		if (!entities.is_array())
+			return;
+		for (const nlohmann::json& entity : entities)
+		{
+			out.push_back({ &entity, layer, depth, entity.value("name", std::string()) });
+			if (const auto it = entity.find("children"); it != entity.end())
+				Flatten(*it, layer, depth + 1, out);
+		}
+	}
+
+	std::vector<FlatEntity> FlattenLevel(const nlohmann::json& level)
+	{
+		std::vector<FlatEntity> out;
+		if (const auto layers = level.find("layers"); layers != level.end() && layers->is_array())
+		{
+			for (size_t i = 0; i < layers->size(); ++i)
+				if (const auto it = (*layers)[i].find("entities"); it != (*layers)[i].end())
+					Flatten(*it, i, 0, out);
+		}
+		return out;
+	}
+
+	const nlohmann::json& Member(const nlohmann::json& object, const char* pKey)
+	{
+		static const nlohmann::json s_Null;
+		if (!object.is_object())
+			return s_Null;
+		const auto it = object.find(pKey);
+		return it != object.end() ? *it : s_Null;
+	}
+
+	std::string Quote(const std::string& name) { return "'" + name + "'"; }
+
+	// "Move 'Cube'", "Add Sprite to 'Cube'", "Change 'Cube' Sprite.Color", ... for one entity whose components changed.
+	std::string DescribeComponents(const std::string& entity, const nlohmann::json& before, const nlohmann::json& after)
+	{
+		if (!before.is_object() || !after.is_object())
+			return "Edit " + Quote(entity);
+		for (const auto& [name, value] : after.items())
+			if (!before.contains(name))
+				return "Add " + name + " to " + Quote(entity);
+		for (const auto& [name, value] : before.items())
+			if (!after.contains(name))
+				return "Remove " + name + " from " + Quote(entity);
+		for (const auto& [name, value] : after.items())
+		{
+			const nlohmann::json& old = before[name];
+			if (old == value)
+				continue;
+			std::vector<std::string> fields;
+			if (value.is_object())
+				for (const auto& [field, fieldValue] : value.items())
+					if (Member(old, field.c_str()) != fieldValue)
+						fields.push_back(field);
+			if (name == "Transform" && fields.size() == 1)
+			{
+				if (fields[0] == "Position") return "Move " + Quote(entity);
+				if (fields[0] == "Rotation") return "Rotate " + Quote(entity);
+				if (fields[0] == "Scale") return "Scale " + Quote(entity);
+			}
+			if (fields.size() == 1)
+				return "Change " + Quote(entity) + " " + name + "." + fields[0];
+			return "Change " + Quote(entity) + " " + name;
+		}
+		return "Edit " + Quote(entity);
+	}
+}
+
+void RSE::EditorHistory::Reset()
+{
+	m_Entries.clear();
+	m_Current = 0;
+	m_SeenSelectionVersion = ~0ull;
+	m_Entries.push_back({ Capture(true), "Start" });
+	m_SeenLevelGeneration = RS::SceneManager::Get()->GetLevelGeneration();
+	// While the editor starts up, what changes on its own belongs to the first step.
+	m_FramesSinceStep = -s_StartupFrames;
+	m_PendingInput = false;
+	m_LevelCheckTimer = s_LevelCheckInterval;
+}
+
+void RSE::EditorHistory::Update(bool userInput)
+{
+	const ImGuiIO& io = ImGui::GetIO();
+	if (io.MouseWheel != 0.f || io.MouseWheelH != 0.f)
+		m_TimeSinceWheel = 0.f;
+	else
+		m_TimeSinceWheel += io.DeltaTime;
+
+	m_PendingInput |= userInput || DetectUserInput();
+	if (m_Entries.empty() || IsBusy())
+		return;
+
+	const bool input = m_PendingInput;
+	m_PendingInput = false;
+	m_FramesSinceStep = std::min(m_FramesSinceStep + 1, 1000000);
+	m_LevelCheckTimer -= io.DeltaTime;
+	const bool levelReplaced = RS::SceneManager::Get()->GetLevelGeneration() != m_SeenLevelGeneration;
+	CheckForChanges(input, input || levelReplaced || m_LevelCheckTimer <= 0.f, true);
+}
+
+void RSE::EditorHistory::Commit()
+{
+	if (!m_Entries.empty())
+		CheckForChanges(true, true, false);
+}
+
+void RSE::EditorHistory::CheckForChanges(bool userInput, bool checkLevel, bool allowJoin)
+{
+	if (checkLevel)
+	{
+		m_LevelCheckTimer = s_LevelCheckInterval;
+		m_SeenLevelGeneration = RS::SceneManager::Get()->GetLevelGeneration();
+	}
+
+	State live = Capture(checkLevel);
+	State& current = m_Entries[m_Current].state;
+	// Console variables the program changes by itself are not the user's.
+	if (!userInput)
+		current.consoleVariables = live.consoleVariables;
+	if (IsSameState(live, current))
+		return;
+
+	// Something that followed a step on its own (the canvas framing a level that was just opened) is part of it.
+	if (allowJoin && !userInput && m_FramesSinceStep <= s_JoinFrames && m_Current + 1 == m_Entries.size())
+	{
+		current = std::move(live);
+		return;
+	}
+	std::string label = Describe(current, live);
+	Push(std::move(live), std::move(label));
+}
+
+void RSE::EditorHistory::AdoptLiveState()
+{
+	if (m_Entries.empty())
+		return;
+	m_SeenLevelGeneration = RS::SceneManager::Get()->GetLevelGeneration();
+	m_Entries[m_Current].state = Capture(true);
+}
+
+void RSE::EditorHistory::Push(State state, std::string label)
+{
+	// A new step drops the steps that were undone.
+	m_Entries.resize(m_Current + 1);
+	m_Entries.push_back({ std::move(state), std::move(label) });
+	if (m_Entries.size() > MaxEntries)
+		m_Entries.erase(m_Entries.begin(), m_Entries.begin() + (m_Entries.size() - MaxEntries));
+	m_Current = m_Entries.size() - 1;
+	m_FramesSinceStep = 0;
+}
+
+// Undo, redo and jumps first make a step of what changed since the last one, so that it can be redone.
+bool RSE::EditorHistory::Undo()
+{
+	if (IsBusy() || m_Entries.empty())
+		return false;
+	Commit();
+	return m_Current > 0 && GoTo(m_Current - 1);
+}
+
+bool RSE::EditorHistory::Redo()
+{
+	if (IsBusy() || m_Entries.empty())
+		return false;
+	Commit();
+	return GoTo(m_Current + 1);
+}
+
+bool RSE::EditorHistory::JumpTo(size_t index)
+{
+	if (IsBusy() || m_Entries.empty())
+		return false;
+	Commit();
+	return GoTo(index);
+}
+
+bool RSE::EditorHistory::GoTo(size_t index)
+{
+	if (index >= m_Entries.size() || index == m_Current)
+		return false;
+
+	const State target = m_Entries[index].state;
+	Apply(target);
+	m_Current = index;
+	m_SeenSelectionVersion = ~0ull;
+	m_SeenLevelGeneration = RS::SceneManager::Get()->GetLevelGeneration();
+
+	// The step now describes the editor exactly as it is, so the next check finds nothing new.
+	m_Entries[m_Current].state = Capture(true);
+	m_FramesSinceStep = s_JoinFrames + 1;
+	m_LevelCheckTimer = s_LevelCheckInterval;
+	return true;
+}
+
+bool RSE::EditorHistory::IsBusy() const
+{
+	if (ImGui::IsAnyMouseDown() || m_TimeSinceWheel < s_WheelSettleTime)
+		return true;
+	if (Editor::Get()->m_PendingLevelChange)
+		return true;
+
+	// A widget being dragged or typed in. The console's input line keeps the keyboard whenever the console is open,
+	// so it does not count.
+	const ImGuiContext& g = *GImGui;
+	if (g.ActiveId != 0)
+	{
+		const ImGuiWindow* pWindow = g.ActiveIdWindow ? g.ActiveIdWindow->RootWindow : nullptr;
+		if (!pWindow || std::strcmp(pWindow->Name, "_RS_Console") != 0)
+			return true;
+	}
+	return false;
+}
+
+bool RSE::EditorHistory::DetectUserInput()
+{
+	const ImGuiIO& io = ImGui::GetIO();
+	if (io.MouseWheel != 0.f || io.MouseWheelH != 0.f)
+		return true;
+	for (int button = 0; button < ImGuiMouseButton_COUNT; ++button)
+		if (ImGui::IsMouseClicked(button) || ImGui::IsMouseReleased(button))
+			return true;
+	for (int key = ImGuiKey_NamedKey_BEGIN; key < ImGuiKey_NamedKey_END; ++key)
+		if (ImGui::IsKeyPressed((ImGuiKey)key, false) || ImGui::IsKeyReleased((ImGuiKey)key))
+			return true;
+	return false;
+}
+
+bool RSE::EditorHistory::IsSameState(const State& a, const State& b)
+{
+	const bool sameLevel = a.pLevel == b.pLevel || (a.pLevel && b.pLevel && *a.pLevel == *b.pLevel);
+	return sameLevel && a.selection == b.selection && a.windows == b.windows && a.consoleVariables == b.consoleVariables;
+}
+
+RSE::EditorHistory::State RSE::EditorHistory::Capture(bool withLevel)
+{
+	Editor* pEditor = Editor::Get();
+	RS::SceneManager* pScene = RS::SceneManager::Get();
+	RS::Level* pLevel = pEditor->GetLevel();
+	const State* pCurrent = m_Entries.empty() ? nullptr : &m_Entries[m_Current].state;
+	State state;
+
+	// The level, shared with the current step when it is the same.
+	if (withLevel || !pCurrent)
+	{
+		if (pLevel)
+		{
+			auto pLevelState = std::make_shared<LevelState>();
+			pLevelState->document = RS::LevelSerializer::ToJson(*pLevel).dump();
+			pLevelState->path = pScene->GetActiveLevelPath();
+			pLevelState->savedState = pScene->GetSavedState();
+			pEditor->m_HasUnsavedChanges = pLevelState->document != pLevelState->savedState;
+			if (pCurrent && pCurrent->pLevel && *pCurrent->pLevel == *pLevelState)
+				state.pLevel = pCurrent->pLevel;
+			else
+				state.pLevel = std::move(pLevelState);
+		}
+	}
+	else
+		state.pLevel = pCurrent->pLevel;
+
+	// The selection by position. Finding an entity's position walks the level, so only when it may have changed.
+	const EditorSelection& selection = pEditor->m_Selection;
+	if (withLevel || !pCurrent || selection.version != m_SeenSelectionVersion)
+	{
+		m_SeenSelectionVersion = selection.version;
+		state.selection.kind = (int32)selection.kind;
+		if (pLevel && selection.kind == EditorSelection::Kind::Entity && pLevel->IsValid(selection.entity))
+		{
+			int64 index = 0;
+			pLevel->ForEachInDrawOrder([&](RS::ECS::Entity entity, const RS::Layer&, uint32)
+				{
+					if (entity == selection.entity)
+						state.selection.entityIndex = index;
+					++index;
+				});
+		}
+		else if (pLevel && selection.kind == EditorSelection::Kind::Layer)
+			state.selection.layerIndex = pLevel->GetLayerIndex(selection.layer);
+	}
+	else
+		state.selection = pCurrent->selection;
+
+	// Windows: which are open, and their own state.
+	nlohmann::json open = nlohmann::json::object();
+	nlohmann::json windowStates = nlohmann::json::object();
+	for (EditorWindow* pWindow : pEditor->m_EditorWindows)
+	{
+		open[pWindow->GetName()] = pWindow->GetEnable();
+		nlohmann::json windowState = pWindow->GetHistoryState();
+		if (!windowState.is_null())
+			windowStates[pWindow->GetName()] = std::move(windowState);
+	}
+	RS::Console* pConsole = RS::Console::Get();
+	open["Console"] = pConsole && pConsole->IsEnabled();
+	open[Editor::m_sImGuiDemoWindowName] = pEditor->m_ShowImGuiDemoWindow;
+	open[Editor::m_sToastDemoWindowName] = pEditor->m_ShowToastDemoWindow;
+	state.windows = { {"open", std::move(open)}, {"state", std::move(windowStates)} };
+
+	// Console variables, with the level (they change rarely and reading them all takes a little while).
+	if ((withLevel || !pCurrent) && pConsole)
+	{
+		for (const RS::Console::Variable& variable : pConsole->GetVariables(RS::Console::s_VariableTypes))
+		{
+			if ((variable.flags & RS::Console::Flag::ReadOnly) || !variable.pVar)
+				continue;
+			state.consoleVariables[variable.name] = RS::Console::VarValueToString(variable.type, variable.pVar);
+		}
+	}
+	else if (pCurrent)
+		state.consoleVariables = pCurrent->consoleVariables;
+	return state;
+}
+
+void RSE::EditorHistory::Apply(const State& target)
+{
+	Editor* pEditor = Editor::Get();
+	RS::SceneManager* pScene = RS::SceneManager::Get();
+	const State& current = m_Entries[m_Current].state;
+
+	// The level first: the selection and the windows refer to it.
+	if (target.pLevel && !(current.pLevel && *current.pLevel == *target.pLevel))
+	{
+		const nlohmann::json document = nlohmann::json::parse(target.pLevel->document, nullptr, false);
+		if (document.is_discarded() || !pScene->RestoreLevel(document, target.pLevel->path, target.pLevel->savedState))
+			RS_LOG_ERROR("Undo: could not restore the level.");
+		// The level is the same one, restored: keep the selection (set below) and the windows' views of it.
+		pEditor->m_LevelGeneration = pScene->GetLevelGeneration();
+	}
+
+	// The selection.
+	RS::Level* pLevel = pEditor->GetLevel();
+	EditorSelection& selection = pEditor->m_Selection;
+	switch ((EditorSelection::Kind)target.selection.kind)
+	{
+	case EditorSelection::Kind::Entity:
+	{
+		RS::ECS::Entity found = RS::ECS::NullEntity;
+		if (pLevel && target.selection.entityIndex >= 0)
+		{
+			int64 index = 0;
+			pLevel->ForEachInDrawOrder([&](RS::ECS::Entity entity, const RS::Layer&, uint32)
+				{
+					if (index++ == target.selection.entityIndex)
+						found = entity;
+				});
+		}
+		if (found)
+			selection.SelectEntity(found);
+		else
+			selection.Clear();
+		break;
+	}
+	case EditorSelection::Kind::Layer:
+		if (pLevel && target.selection.layerIndex >= 0 && target.selection.layerIndex < (int32)pLevel->GetLayers().size())
+			selection.SelectLayer(pLevel->GetLayers()[target.selection.layerIndex].id);
+		else
+			selection.Clear();
+		break;
+	case EditorSelection::Kind::Level:
+		selection.SelectLevel();
+		break;
+	default:
+		selection.Clear();
+		break;
+	}
+
+	// Windows.
+	const nlohmann::json& open = Member(target.windows, "open");
+	const nlohmann::json& windowStates = Member(target.windows, "state");
+	for (EditorWindow* pWindow : pEditor->m_EditorWindows)
+	{
+		const nlohmann::json& enabled = Member(open, pWindow->GetName().c_str());
+		if (enabled.is_boolean())
+		{
+			pWindow->GetEnable() = enabled.get<bool>();
+			pEditor->m_PersistentData["Windows"][pWindow->GetName()]["Active"] = enabled.get<bool>();
+		}
+		const nlohmann::json& windowState = Member(windowStates, pWindow->GetName().c_str());
+		if (!windowState.is_null())
+			pWindow->SetHistoryState(windowState);
+	}
+	RS::Console* pConsole = RS::Console::Get();
+	if (const nlohmann::json& console = Member(open, "Console"); pConsole && console.is_boolean() && console.get<bool>() != pConsole->IsEnabled())
+	{
+		if (console.get<bool>())
+			pConsole->Enable();
+		else
+			pConsole->Disable();
+	}
+	if (const nlohmann::json& demo = Member(open, Editor::m_sImGuiDemoWindowName.c_str()); demo.is_boolean())
+		pEditor->m_ShowImGuiDemoWindow = demo.get<bool>();
+	if (const nlohmann::json& toast = Member(open, Editor::m_sToastDemoWindowName.c_str()); toast.is_boolean())
+		pEditor->m_ShowToastDemoWindow = toast.get<bool>();
+
+	// Console variables.
+	if (pConsole)
+	{
+		for (const auto& [name, value] : target.consoleVariables)
+		{
+			RS::Console::Variable* pVariable = pConsole->GetVariable(name);
+			if (pVariable && pVariable->pVar && RS::Console::VarValueToString(pVariable->type, pVariable->pVar) != value)
+				RS::Console::StringToVarValue(pVariable->type, value, pVariable->pVar);
+		}
+	}
+}
+
+std::string RSE::EditorHistory::Describe(const State& before, const State& after) const
+{
+	std::vector<std::string> parts;
+	if (before.pLevel && after.pLevel && !(*before.pLevel == *after.pLevel))
+		parts.push_back(DescribeLevel(*before.pLevel, *after.pLevel));
+	else if (!before.pLevel != !after.pLevel)
+		parts.push_back("Change level");
+
+	if (!(before.selection == after.selection))
+		parts.push_back(DescribeSelection());
+
+	const nlohmann::json& openBefore = Member(before.windows, "open");
+	const nlohmann::json& openAfter = Member(after.windows, "open");
+	if (openAfter.is_object())
+	{
+		for (const auto& [name, value] : openAfter.items())
+		{
+			if (Member(openBefore, name.c_str()) != value)
+				parts.push_back((value.is_boolean() && value.get<bool>() ? "Open " : "Close ") + name);
+		}
+	}
+
+	const nlohmann::json& statesBefore = Member(before.windows, "state");
+	const nlohmann::json& statesAfter = Member(after.windows, "state");
+	for (EditorWindow* pWindow : Editor::Get()->m_EditorWindows)
+	{
+		const nlohmann::json& stateBefore = Member(statesBefore, pWindow->GetName().c_str());
+		const nlohmann::json& stateAfter = Member(statesAfter, pWindow->GetName().c_str());
+		if (stateBefore != stateAfter)
+			parts.push_back(pWindow->DescribeHistoryChange(stateBefore, stateAfter));
+	}
+
+	for (const auto& [name, value] : after.consoleVariables)
+	{
+		const auto it = before.consoleVariables.find(name);
+		if (it == before.consoleVariables.end() || it->second != value)
+			parts.push_back("Set " + name + " to " + value);
+	}
+
+	if (parts.empty())
+		return "Change";
+	std::string label;
+	for (size_t i = 0; i < parts.size() && i < s_MaxLabelParts; ++i)
+		label += (i == 0 ? "" : ", ") + parts[i];
+	if (parts.size() > s_MaxLabelParts)
+		label += ", ...";
+	return label;
+}
+
+std::string RSE::EditorHistory::DescribeLevel(const LevelState& before, const LevelState& after)
+{
+	if (before.path != after.path)
+	{
+		if (after.path.empty())
+			return "New level";
+		return "Open level " + Quote(RS::LevelSerializer::GetLevelNameFromPath(after.path));
+	}
+
+	const nlohmann::json a = nlohmann::json::parse(before.document, nullptr, false);
+	const nlohmann::json b = nlohmann::json::parse(after.document, nullptr, false);
+	if (a.is_discarded() || b.is_discarded())
+		return "Edit level";
+
+	if (Member(a, "name") != Member(b, "name"))
+		return "Rename level to " + Quote(Member(b, "name").is_string() ? Member(b, "name").get<std::string>() : "");
+	if (Member(a, "settings") != Member(b, "settings"))
+		return "Change level settings";
+
+	// Layers.
+	const nlohmann::json& layersA = Member(a, "layers");
+	const nlohmann::json& layersB = Member(b, "layers");
+	if (layersA.is_array() && layersB.is_array())
+	{
+		const auto layerName = [](const nlohmann::json& layer) { return Quote(layer.value("name", std::string())); };
+		if (layersA.size() != layersB.size())
+		{
+			const bool added = layersB.size() > layersA.size();
+			const nlohmann::json& more = added ? layersB : layersA;
+			const nlohmann::json& fewer = added ? layersA : layersB;
+			size_t i = 0;
+			while (i < fewer.size() && Member(fewer[i], "name") == Member(more[i], "name"))
+				++i;
+			return (added ? "Add layer " : "Delete layer ") + layerName(more[std::min(i, more.size() - 1)]);
+		}
+		for (size_t i = 0; i < layersA.size(); ++i)
+		{
+			const nlohmann::json& la = layersA[i];
+			const nlohmann::json& lb = layersB[i];
+			if (Member(la, "name") != Member(lb, "name"))
+			{
+				// Same names in another order: the layers were reordered.
+				bool reordered = false;
+				for (const nlohmann::json& other : layersA)
+					reordered |= Member(other, "name") == Member(lb, "name");
+				return reordered ? "Move layer " + layerName(lb) : "Rename layer " + layerName(la) + " to " + layerName(lb);
+			}
+			if (Member(la, "visible") != Member(lb, "visible"))
+				return (lb.value("visible", true) ? "Show layer " : "Hide layer ") + layerName(lb);
+			if (Member(la, "locked") != Member(lb, "locked"))
+				return (lb.value("locked", false) ? "Lock layer " : "Unlock layer ") + layerName(lb);
+		}
+	}
+
+	// Entities.
+	const std::vector<FlatEntity> ea = FlattenLevel(a);
+	const std::vector<FlatEntity> eb = FlattenLevel(b);
+	if (ea.size() != eb.size())
+	{
+		const bool added = eb.size() > ea.size();
+		const std::vector<FlatEntity>& more = added ? eb : ea;
+		const std::vector<FlatEntity>& fewer = added ? ea : eb;
+		size_t i = 0;
+		while (i < fewer.size() && fewer[i].name == more[i].name && Member(*fewer[i].pEntity, "components") == Member(*more[i].pEntity, "components"))
+			++i;
+		const std::string name = Quote(more[std::min(i, more.size() - 1)].name);
+		const size_t count = more.size() - fewer.size();
+		const std::string what = count == 1 ? name : name + " (" + std::to_string(count) + " entities)";
+		return (added ? "Add " : "Delete ") + what;
+	}
+	for (size_t i = 0; i < ea.size(); ++i)
+	{
+		if (ea[i].name != eb[i].name)
+		{
+			// Same entity somewhere else: it moved in the hierarchy.
+			bool moved = false;
+			for (const FlatEntity& other : ea)
+				moved |= other.name == eb[i].name;
+			return moved ? "Move " + Quote(eb[i].name) + " in the hierarchy" : "Rename " + Quote(ea[i].name) + " to " + Quote(eb[i].name);
+		}
+		const nlohmann::json& componentsA = Member(*ea[i].pEntity, "components");
+		const nlohmann::json& componentsB = Member(*eb[i].pEntity, "components");
+		if (componentsA != componentsB)
+			return DescribeComponents(eb[i].name, componentsA, componentsB);
+		if (ea[i].layer != eb[i].layer || ea[i].depth != eb[i].depth)
+			return "Move " + Quote(eb[i].name) + " in the hierarchy";
+	}
+	return "Edit level";
+}
+
+std::string RSE::EditorHistory::DescribeSelection() const
+{
+	Editor* pEditor = Editor::Get();
+	const EditorSelection& selection = pEditor->m_Selection;
+	RS::Level* pLevel = pEditor->GetLevel();
+	switch (selection.kind)
+	{
+	case EditorSelection::Kind::Entity:
+		return pLevel && pLevel->IsValid(selection.entity) ? "Select " + Quote(pLevel->GetEntityName(selection.entity)) : "Select";
+	case EditorSelection::Kind::Layer:
+	{
+		const RS::Layer* pLayer = pLevel ? pLevel->GetLayer(selection.layer) : nullptr;
+		return pLayer ? "Select layer " + Quote(pLayer->name) : "Select layer";
+	}
+	case EditorSelection::Kind::Level:
+		return "Select level settings";
+	default:
+		return "Clear selection";
+	}
+}

@@ -21,6 +21,15 @@ namespace RSE
 
 		Hierarchy(const std::string& name, bool enabled) : EditorWindow(name, enabled) {}
 
+		// Undo history: the filter.
+		virtual nlohmann::json GetHistoryState() const override { return { {"filter", m_Filter} }; }
+		virtual void SetHistoryState(const nlohmann::json& state) override { m_Filter = state.value("filter", std::string()); }
+		virtual std::string DescribeHistoryChange(const nlohmann::json&, const nlohmann::json& after) const override
+		{
+			const std::string filter = after.value("filter", std::string());
+			return filter.empty() ? "Clear hierarchy filter" : "Filter hierarchy by '" + filter + "'";
+		}
+
 	protected:
 		virtual void Render() override;
 

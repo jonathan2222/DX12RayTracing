@@ -96,7 +96,8 @@ namespace RS
 
 		// ------------------------------------------------- Engine loop -------------------------------------------------
 		// Ends the frame on the game thread: builds the ImGui draw data and hands the frame to the render thread. Waits
-		// while the render thread is still busy with the previous frame.
+		// while the render thread is still busy with the previous frame. ImGui windows run before the frame is handed over,
+		// so passes they add to GetGraph() are part of this frame.
 		void SubmitFrame();
 		// Waits until every submitted frame was rendered, and the GPU is idle. Run Release-time code after this.
 		void Flush();

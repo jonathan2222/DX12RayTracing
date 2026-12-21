@@ -4,6 +4,7 @@
 #include "Render/ImGuiRenderer.h"
 #include "Graphics/RHI/RHI.h"
 
+#include "EditorHistory.h"
 #include "Windows/EditorWindow.h"
 #include "Scene/Level.h"
 
@@ -88,7 +89,17 @@ namespace RSE
 		bool SaveLevel();
 		bool SaveLevelAs();
 
+		// ----------------------------------------------- Undo history ----------------------------------------------
+		// Everything the user changes in the editor can be undone (EditorHistory.h). These run after the windows are
+		// drawn (Defer).
+		void Undo();
+		void Redo();
+		void JumpToHistoryStep(size_t index);
+		const EditorHistory& GetHistory() const { return m_History; }
+
 	private:
+		friend class EditorHistory; // Reads and restores the editor's state.
+
 		Editor() = default;
 
 		void RenderMenuBar();
@@ -139,8 +150,8 @@ namespace RSE
 		std::function<void()> m_PendingLevelChange;	// Waits for the answer of the unsaved changes popup.
 		bool m_OpenUnsavedChangesPopup = false;
 		bool m_CloseConfirmed = false;				// The user chose to close without saving.
-		bool m_HasUnsavedChanges = false;			// Checked now and then for the status in the menu bar.
-		float m_UnsavedChangesCheckTimer = 0.f;
+		bool m_HasUnsavedChanges = false;			// The history checks it when it looks at the level.
+		EditorHistory m_History;
 		std::vector<std::string> m_RecentLevels;	// Most recent first.
 		inline static const char* s_UnsavedChangesPopupName = "Unsaved Changes";
 		static constexpr size_t s_MaxRecentLevels = 8;

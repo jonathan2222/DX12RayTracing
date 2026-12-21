@@ -30,6 +30,7 @@ void RS::SceneManager::Release()
 	m_pActiveLevel.reset();
 	m_ActiveLevelPath.clear();
 	m_SavedState.clear();
+	m_SavedStatesByPath.clear();
 	m_Initialized = false;
 }
 
@@ -95,6 +96,7 @@ bool RS::SceneManager::SaveActiveLevel(const std::string& path, std::string* pEr
 
 	m_ActiveLevelPath = resolved;
 	m_SavedState = LevelSerializer::ToJson(*m_pActiveLevel).dump();
+	m_SavedStatesByPath[resolved] = m_SavedState;
 	RS_LOG_INFO("Saved the level '{}' to '{}'.", m_pActiveLevel->GetName(), resolved);
 	return true;
 }
@@ -111,7 +113,25 @@ void RS::SceneManager::SetActiveLevel(std::unique_ptr<Level> pLevel, const std::
 	m_pActiveLevel = std::move(pLevel);
 	m_ActiveLevelPath = path;
 	m_SavedState = LevelSerializer::ToJson(*m_pActiveLevel).dump();
+	if (!path.empty())
+		m_SavedStatesByPath[path] = m_SavedState;
 	++m_LevelGeneration;
+}
+
+bool RS::SceneManager::RestoreLevel(const nlohmann::json& document, const std::string& path, const std::string& savedState)
+{
+	LevelLoadResult result = LevelSerializer::FromJson(document);
+	if (!result)
+	{
+		RS_LOG_ERROR("Failed to restore the level: {}", result.error);
+		return false;
+	}
+	m_pActiveLevel = std::move(result.pLevel);
+	m_ActiveLevelPath = path;
+	const auto it = path.empty() ? m_SavedStatesByPath.end() : m_SavedStatesByPath.find(path);
+	m_SavedState = it != m_SavedStatesByPath.end() ? it->second : savedState;
+	++m_LevelGeneration;
+	return true;
 }
 
 void RS::SceneManager::Update(float deltaTime, bool isPlaying)

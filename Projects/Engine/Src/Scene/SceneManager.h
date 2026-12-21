@@ -4,6 +4,7 @@
 #include "Scene/LevelSerializer.h"
 
 #include <memory>
+#include <unordered_map>
 #include <string>
 
 namespace RS
@@ -42,6 +43,14 @@ namespace RS
 		// True when the active level differs from what was last loaded or saved (or from the new, empty level).
 		// Serializes the level to compare, so call it when needed rather than every frame.
 		bool HasUnsavedChanges();
+		// The active level as last loaded or saved (LevelSerializer::ToJson, dumped). HasUnsavedChanges compares to it.
+		const std::string& GetSavedState() const { return m_SavedState; }
+
+		// Undo: replaces the active level with 'document' (LevelSerializer::ToJson), as the file 'path' (empty: never
+		// saved). The saved state is the last one this session loaded or saved for 'path', else 'savedState'. It is not
+		// a level being opened: nothing is logged, but GetLevelGeneration() changes, since entity handles do. False,
+		// changing nothing, if the document cannot be loaded.
+		bool RestoreLevel(const nlohmann::json& document, const std::string& path, const std::string& savedState);
 		// Changes every time the active level is replaced (new or loaded). Entity handles from an older level are
 		// meaningless in the new one: compare this to drop them.
 		uint64 GetLevelGeneration() const { return m_LevelGeneration; }
@@ -57,6 +66,7 @@ namespace RS
 		std::unique_ptr<Level> m_pActiveLevel;
 		std::string m_ActiveLevelPath;
 		std::string m_SavedState;	// The active level as last loaded or saved (dumped JSON).
+		std::unordered_map<std::string, std::string> m_SavedStatesByPath;	// The same, for every file this session.
 		uint64 m_LevelGeneration = 0;
 		bool m_Initialized = false;
 	};

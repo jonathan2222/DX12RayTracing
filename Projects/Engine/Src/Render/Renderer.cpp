@@ -136,6 +136,15 @@ namespace RS
 		RS_ASSERT(m_IsInitialized, "Renderer::SubmitFrame: the renderer is not initialized.");
 		RS_PROFILE_SCOPE_G("Renderer", "SubmitFrame", 0);
 
+		// ImGui is built here, on the game thread: its windows read game state. Only the draw data goes to the render
+		// thread. Without a target to draw on, the ImGui frame is still ended so queued windows do not pile up.
+		// It is built before the frame's graph is taken, so passes its windows add (an editor viewport drawing the scene
+		// with the camera the window's input just moved) are in this frame, together with the ImGui that shows them.
+		ImGuiRenderer::FrameData imgui;
+		ImGuiRenderer* pImGui = ImGuiRenderer::Get();
+		if (pImGui->IsInitialized())
+			pImGui->BuildFrame(imgui);
+
 		std::unique_ptr<FrameData> pFrame;
 		{
 			std::lock_guard<std::mutex> lock(m_BuildMutex);
@@ -153,12 +162,7 @@ namespace RS
 #if RS_PROFILER_ENABLED
 		pFrame->profilerFrameIndex = Profiler::GetFrameIndex();
 #endif
-
-		// ImGui is built here, on the game thread: its windows read game state. Only the draw data goes to the render
-		// thread. Without a target to draw on, the ImGui frame is still ended so queued windows do not pile up.
-		ImGuiRenderer* pImGui = ImGuiRenderer::Get();
-		if (pImGui->IsInitialized())
-			pImGui->BuildFrame(pFrame->imgui);
+		pFrame->imgui = std::move(imgui);
 
 		Push(std::move(pFrame));
 	}

@@ -3,6 +3,8 @@
 // All editor windows are rendered using ImGui.
 #include "Render/ImGuiRenderer.h"
 
+#include <nlohmann/json.hpp>
+
 namespace RSE
 {
 	class EditorWindow
@@ -25,6 +27,15 @@ namespace RSE
 		std::string GetName() const { return m_Name; }
 		bool& GetEnable() { return m_Enabled; }
 		virtual bool GetEnableRequirements() const { return true; };
+
+		// ------------------------------------------- Undo history (EditorHistory) -------------------------------------------
+		// The state of the window that the user changes and can undo (a camera, a filter), as JSON. Compared every frame,
+		// so keep it small. Null: nothing to undo.
+		virtual nlohmann::json GetHistoryState() const { return nullptr; }
+		// Puts back a state GetHistoryState returned. Called after the level was restored.
+		virtual void SetHistoryState(const nlohmann::json& /*state*/) {}
+		// A few words for the History window on what changed between two states, such as "Move camera".
+		virtual std::string DescribeHistoryChange(const nlohmann::json& /*before*/, const nlohmann::json& /*after*/) const { return m_Name + " settings"; }
 
 		// These are the functions that are called by the editor.
 		void SuperUpdate() { if (!CanProcess()) return; Update(); }

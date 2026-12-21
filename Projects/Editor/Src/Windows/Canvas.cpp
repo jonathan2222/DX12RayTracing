@@ -186,14 +186,18 @@ void RSE::Canvas::Update()
 		(m_WantedWidth != m_pRenderTarget->GetWidth() || m_WantedHeight != m_pRenderTarget->GetHeight()))
 	{
 		CreateRenderTargets(m_WantedWidth, m_WantedHeight);
-		if (!m_pRenderTarget)
-			return;
 	}
+}
+
+void RSE::Canvas::RenderScene()
+{
+	if (!m_pRenderTarget || !GetEnable())
+		return;
 
 	RS_PROFILE_SCOPE_G("Editor", "Canvas", 0);
 	const uint32 width = m_pRenderTarget->GetWidth();
 	const uint32 height = m_pRenderTarget->GetHeight();
-	m_Camera.SetViewportSize((float)width, (float)height);
+	// The camera keeps the size on screen (Render), so the overlays match; the target catches up next frame.
 
 	const bool use3D = !m_Camera.Is2D() && m_pDepthTarget;
 
@@ -1072,6 +1076,93 @@ void RSE::Canvas::CreateRenderTargets(uint32 width, uint32 height)
 	m_pDepthTarget = RHI::GetDevice()->CreateTexture(RHI::TextureDesc::DepthStencil("Canvas Depth", width, height, s_DepthFormat, 0.f));
 	if (!m_pDepthTarget)
 		RS_LOG_ERROR("Canvas: failed to create the depth target ({}x{}). The 3D view draws without a depth test.", width, height);
+}
+
+nlohmann::json RSE::Canvas::GetHistoryState() const
+{
+	// Both views' values: switching back to the other view finds it as it was.
+	return {
+		{"camera", {
+			{"mode", m_Camera.Is2D() ? "2d" : "3d"},
+			{"center", { m_Camera.center.x, m_Camera.center.y }},
+			{"zoom", m_Camera.zoom},
+			{"target", { m_Camera.target.x, m_Camera.target.y, m_Camera.target.z }},
+			{"distance", m_Camera.distance},
+			{"yaw", m_Camera.yaw},
+			{"pitch", m_Camera.pitch},
+		}},
+		{"grid", m_ShowGrid},
+		{"gizmo", {
+			{"operation", ToString(m_GizmoOperation)},
+			{"local", m_GizmoLocal},
+			{"snap", m_GizmoSnap},
+		}},
+	};
+}
+
+void RSE::Canvas::SetHistoryState(const nlohmann::json& state)
+{
+	if (const auto camera = state.find("camera"); camera != state.end() && camera->is_object())
+	{
+		// The mode first: switching converts between the views' values, which are then set as they were.
+		SetCameraMode(camera->value("mode", std::string("3d")) == "2d" ? EditorCamera::Mode::View2D : EditorCamera::Mode::View3D);
+		const nlohmann::json& c = *camera;
+		if (c.contains("center")) m_Camera.center = glm::vec2(c["center"][0].get<float>(), c["center"][1].get<float>());
+		if (c.contains("zoom")) m_Camera.zoom = c["zoom"].get<float>();
+		if (c.contains("target")) m_Camera.target = glm::vec3(c["target"][0].get<float>(), c["target"][1].get<float>(), c["target"][2].get<float>());
+		if (c.contains("distance")) m_Camera.distance = c["distance"].get<float>();
+		if (c.contains("yaw")) m_Camera.yaw = c["yaw"].get<float>();
+		if (c.contains("pitch")) m_Camera.pitch = c["pitch"].get<float>();
+		m_Camera.Validate();
+	}
+	m_ShowGrid = state.value("grid", m_ShowGrid);
+	if (const auto gizmo = state.find("gizmo"); gizmo != state.end() && gizmo->is_object())
+	{
+		const std::string operation = gizmo->value("operation", std::string("translate"));
+		m_GizmoOperation = operation == "rotate" ? GizmoOperation::Rotate : operation == "scale" ? GizmoOperation::Scale : GizmoOperation::Translate;
+		m_GizmoLocal = gizmo->value("local", m_GizmoLocal);
+		m_GizmoSnap = gizmo->value("snap", m_GizmoSnap);
+	}
+	m_DraggedEntity = ECS::NullEntity;
+	m_Orbiting = false;
+
+	// The level may have been restored (a new generation): it is the same level, so it is not framed again.
+	if (Level* pLevel = Editor::Get()->GetLevel())
+	{
+		m_LevelGeneration = SceneManager::Get()->GetLevelGeneration();
+		m_LevelDimension = pLevel->GetSettings().dimension;
+	}
+}
+
+std::string RSE::Canvas::DescribeHistoryChange(const nlohmann::json& before, const nlohmann::json& after) const
+{
+	const auto member = [](const nlohmann::json& object, const char* pKey) -> nlohmann::json
+		{
+			return object.is_object() && object.contains(pKey) ? object[pKey] : nlohmann::json();
+		};
+	const nlohmann::json cameraBefore = member(before, "camera");
+	const nlohmann::json cameraAfter = member(after, "camera");
+	if (cameraBefore != cameraAfter)
+	{
+		if (member(cameraBefore, "mode") != member(cameraAfter, "mode"))
+			return member(cameraAfter, "mode") == "2d" ? "Switch to the 2D view" : "Switch to the 3D view";
+		if (member(cameraBefore, "zoom") != member(cameraAfter, "zoom") || member(cameraBefore, "distance") != member(cameraAfter, "distance"))
+			return "Zoom camera"; // Zooming around the cursor also moves the view.
+		if (member(cameraBefore, "yaw") != member(cameraAfter, "yaw") || member(cameraBefore, "pitch") != member(cameraAfter, "pitch"))
+			return "Orbit camera";
+		return "Pan camera";
+	}
+	if (member(before, "grid") != member(after, "grid"))
+		return member(after, "grid") == true ? "Show grid" : "Hide grid";
+	const nlohmann::json gizmoBefore = member(before, "gizmo");
+	const nlohmann::json gizmoAfter = member(after, "gizmo");
+	if (member(gizmoBefore, "operation") != member(gizmoAfter, "operation"))
+		return "Gizmo: " + member(gizmoAfter, "operation").get<std::string>();
+	if (member(gizmoBefore, "local") != member(gizmoAfter, "local"))
+		return member(gizmoAfter, "local") == true ? "Gizmo: local axes" : "Gizmo: world axes";
+	if (member(gizmoBefore, "snap") != member(gizmoAfter, "snap"))
+		return member(gizmoAfter, "snap") == true ? "Gizmo: snap on" : "Gizmo: snap off";
+	return "Canvas settings";
 }
 
 nlohmann::json RSE::Canvas::GetViewJson() const

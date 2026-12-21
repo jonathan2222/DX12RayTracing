@@ -35,8 +35,10 @@ namespace RSE
 		3D view: perspective, with the grid on the XZ plane (Y up). Sprites are sorted by depth and depth tested. Right drag or Alt + left drag orbits,
 		Shift + right drag pans, and W/A/S/D/Q/E move the camera while the right button is held.
 
-		The level is rendered in Update() into an offscreen texture that follows the window size; Render() shows it and
-		draws the grid, the selection outline and the gizmo on top with ImGui.
+		Render() shows an offscreen texture (it follows the window size, in Update()) and draws the grid, the selection
+		outline and the gizmo on top with ImGui. The level is drawn into the texture by RenderScene(), which the editor
+		calls after every window and deferred edit of the frame: the image then uses the same camera and transforms as the
+		overlays, so nothing lags behind the camera or the gizmo.
 	*/
 	class Canvas : public EditorWindow
 	{
@@ -53,6 +55,13 @@ namespace RSE
 		// Fits every entity of the visible layers in the view (all layers if those are empty). An empty level resets
 		// the view.
 		void FrameLevel();
+		// Draws the level into the canvas texture with the current camera (adds the passes to this frame's graph).
+		void RenderScene();
+
+		// Undo history: the camera, the grid and the gizmo settings.
+		virtual nlohmann::json GetHistoryState() const override;
+		virtual void SetHistoryState(const nlohmann::json& state) override;
+		virtual std::string DescribeHistoryChange(const nlohmann::json& before, const nlohmann::json& after) const override;
 
 	protected:
 		virtual void Update() override;
