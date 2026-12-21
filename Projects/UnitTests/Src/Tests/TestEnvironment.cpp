@@ -7,6 +7,9 @@ namespace
 {
 	std::atomic<uint32> s_ErrorLogCount = 0;
 	bool s_DeviceCreationFailed = false;
+	std::string s_CurrentTest;
+	std::string s_DeviceLostTest;
+	bool s_DeviceLostFailureTaken = false;
 
 	class TestRunListener : public Catch::EventListenerBase
 	{
@@ -22,6 +25,21 @@ namespace
 						s_ErrorLogCount++;
 				});
 			RS::Engine::SetInternalDataFilePath(RS_TEST_ENGINE_ASSETS_PATH);
+		}
+
+		void testCaseStarting(Catch::TestCaseInfo const& info) override
+		{
+			s_CurrentTest = info.name;
+		}
+
+		// After every run of a test's sections.
+		void testCasePartialEnded(Catch::TestCaseStats const& stats, uint64_t) override
+		{
+			if (s_DeviceLostTest.empty() && RS::RHI::Device::IsCreated() && RS::RHI::GetDevice()->IsLost())
+			{
+				s_DeviceLostTest = s_CurrentTest;
+				s_DeviceLostFailureTaken = stats.totals.assertions.failed > 0; // The run fails already.
+			}
 		}
 
 		void testRunEnded(Catch::TestRunStats const&) override
@@ -53,6 +71,16 @@ RS::RHI::Device* Test::GetTestDevice()
 		return nullptr;
 	}
 	return RS::RHI::GetDevice();
+}
+
+const std::string& Test::GetDeviceLostTest()
+{
+	return s_DeviceLostTest;
+}
+
+bool Test::TakeDeviceLostFailure()
+{
+	return !std::exchange(s_DeviceLostFailureTaken, true);
 }
 
 Test::ErrorLogCounter::ErrorLogCounter()

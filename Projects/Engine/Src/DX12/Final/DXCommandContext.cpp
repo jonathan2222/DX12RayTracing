@@ -153,13 +153,21 @@ DXComputeContext& DXComputeContext::Begin(const std::wstring& ID, bool Async)
     return NewContext;
 }
 
+void DXCommandContext::SetID(const std::wstring& ID)
+{
+    m_ID = ID;
+    // The report of a lost device names the command lists that did not finish.
+    if (m_CommandList && DXCore::GetDXDevice()->IsGPUCrashInfoEnabled())
+        m_CommandList->SetName(ID.empty() ? L"CommandList" : ID.c_str());
+}
+
 uint64_t DXCommandContext::Flush(bool WaitForCompletion)
 {
     FlushResourceBarriers();
 
     RS_ASSERT(m_CurrentAllocator != nullptr);
 
-    uint64_t FenceValue = DXCore::GetCommandListManager()->GetQueue(m_Type).ExecuteCommandList(m_CommandList, m_PendingWaits);
+    uint64_t FenceValue = DXCore::GetCommandListManager()->GetQueue(m_Type).ExecuteCommandList(m_CommandList, m_PendingWaits, m_ID);
     m_PendingWaits.clear();
     if (m_ExplicitStates)
         WriteBackExplicitStates();
@@ -204,7 +212,7 @@ uint64_t DXCommandContext::Finish(bool WaitForCompletion)
 
     DXCommandQueue& Queue = DXCore::GetCommandListManager()->GetQueue(m_Type);
 
-    uint64_t FenceValue = Queue.ExecuteCommandList(m_CommandList, m_PendingWaits);
+    uint64_t FenceValue = Queue.ExecuteCommandList(m_CommandList, m_PendingWaits, m_ID);
     m_PendingWaits.clear();
     if (m_ExplicitStates)
         WriteBackExplicitStates();

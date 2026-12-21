@@ -45,6 +45,7 @@ namespace RS::DX12
 		HRESULT hr = DXCore::GetDevice()->CreateCommittedResource(&heapProps, D3D12_HEAP_FLAG_NONE, &resourceDesc, initialState, nullptr, IID_PPV_ARGS(&m_pResource));
 		if (FAILED(hr))
 		{
+			DXCore::GetDXDevice()->CheckLost("creating a buffer");
 			RS_LOG_ERROR("[DX12] CreateCommittedResource failed for buffer '{}' ({} bytes, heap: {}, hr: 0x{:08X}).", desc.name, m_BufferSize, (uint32)m_HeapType, (uint32)hr);
 			return false;
 		}
@@ -170,6 +171,8 @@ namespace RS::DX12
 			{
 				D3D12_RANGE readRange = { 0, 0 }; // The CPU does not read upload memory.
 				HRESULT hr = m_Resource.GetResource()->Map(0, &readRange, &m_pMappedData);
+				if (FAILED(hr))
+					DXCore::GetDXDevice()->CheckLost("mapping an upload buffer");
 				RS_RHI_VERIFY(SUCCEEDED(hr), nullptr, "Buffer::Map: Map failed for '{}' (hr: 0x{:08X}).", m_Desc.name, (uint32)hr);
 			}
 			m_IsMapped = true;
@@ -179,6 +182,8 @@ namespace RS::DX12
 		// Readback: map the whole range for reading.
 		RS_RHI_VERIFY(!m_IsMapped, m_pMappedData, "Buffer::Map: '{}' is already mapped.", m_Desc.name);
 		HRESULT hr = m_Resource.GetResource()->Map(0, nullptr, &m_pMappedData);
+		if (FAILED(hr))
+			DXCore::GetDXDevice()->CheckLost("mapping a readback buffer");
 		RS_RHI_VERIFY(SUCCEEDED(hr), nullptr, "Buffer::Map: Map failed for '{}' (hr: 0x{:08X}).", m_Desc.name, (uint32)hr);
 		m_IsMapped = true;
 		return m_pMappedData;
@@ -272,6 +277,7 @@ namespace RS::DX12
 			D3D12_RESOURCE_STATE_COMMON, hasClearValue ? &clearValue : nullptr, IID_PPV_ARGS(&m_pResource));
 		if (FAILED(hr))
 		{
+			DXCore::GetDXDevice()->CheckLost("creating a texture");
 			RS_LOG_ERROR("[DX12] CreateCommittedResource failed for texture '{}' ({}x{}, {}, hr: 0x{:08X}).",
 				desc.name, desc.width, desc.height, RS::ToString(desc.format), (uint32)hr);
 			return false;

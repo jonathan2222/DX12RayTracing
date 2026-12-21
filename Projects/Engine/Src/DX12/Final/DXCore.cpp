@@ -40,6 +40,7 @@ bool RS::DX12::DXCore::Init(const InitDesc& desc)
     options.enableDebugLayer = desc.enableDebugLayer;
     options.enableGPUValidation = desc.enableGPUValidation;
     options.breakOnError = desc.breakOnError;
+    options.enableGPUCrashInfo = desc.enableGPUCrashInfo;
     if (!m_sDevice.Init(options))
     {
         RS_LOG_CRITICAL("[DX12] Failed to create the D3D12 device!");

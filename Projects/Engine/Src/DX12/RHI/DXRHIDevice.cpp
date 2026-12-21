@@ -105,6 +105,7 @@ namespace RS::DX12
 		coreDesc.enableDebugLayer = m_Desc.enableDebugLayer;
 		coreDesc.enableGPUValidation = m_Desc.enableGPUValidation;
 		coreDesc.breakOnError = m_Desc.breakOnError;
+		coreDesc.enableGPUCrashInfo = m_Desc.enableGPUCrashInfo;
 
 		if (coreDesc.hWnd && coreDesc.swapChainFormat == DXGI_FORMAT_UNKNOWN)
 		{
@@ -300,6 +301,11 @@ namespace RS::DX12
 		// Release resources the GPU is done with and report debug layer messages from the last frame.
 		DXCore::ProcessDeferredReleases();
 		DXCore::GetDXDevice()->FlushDebugMessages();
+	}
+
+	bool DXRHIDevice::IsLost()
+	{
+		return DXCore::GetDXDevice()->CheckLost("Device::IsLost");
 	}
 
 	void* DXRHIDevice::GetNativeDevice() const

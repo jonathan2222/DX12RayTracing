@@ -2,6 +2,8 @@
 
 #include "DX12/Final/DX12Defines.h"
 
+#include <atomic>
+
 namespace RS::DX12
 {
 	class DXDevice
@@ -19,6 +21,7 @@ namespace RS::DX12
 			bool enableDebugLayer = false;
 			bool enableGPUValidation = false;
 			bool breakOnError = false;
+			bool enableGPUCrashInfo = false; // Always on with the debug layer.
 		};
 
 		struct AdapterInfo
@@ -50,11 +53,18 @@ namespace RS::DX12
 		// Does nothing if the debug layer is disabled or if the messages are already forwarded through a callback.
 		void FlushDebugMessages();
 
+		// Returns true if the GPU device was lost (removed, hung or reset). The first time, logs one report: the reason,
+		// the submissions that were not finished and, with GPU crash info, the commands the GPU stopped at and page faults.
+		// Call it when a D3D12 call fails. 'pWhere' says what the engine was doing.
+		bool CheckLost(const char* pWhere);
+		bool IsGPUCrashInfoEnabled() const { return m_GPUCrashInfoEnabled; }
+
 		static const char* FeatureLevelToString(D3D_FEATURE_LEVEL level);
 
 		operator DX12_DEVICE_TYPE& () { RS_ASSERT(m_pDevice); return *m_pDevice; }
 
 	private:
+		void EnableGPUCrashInfo();
 		bool CreateFactory();
 		bool FetchDX12Adapter(IDXGIAdapter1** ppAdapter);
 		bool CreateDevice();
@@ -68,6 +78,8 @@ namespace RS::DX12
 		Options				m_Options;
 		AdapterInfo			m_AdapterInfo;
 		bool				m_DebugLayerEnabled = false;
+		bool				m_GPUCrashInfoEnabled = false;
+		std::atomic<bool>	m_IsLost = false; // Set when the loss was reported.
 
 		ID3D12InfoQueue*	m_pInfoQueue = nullptr;
 		DWORD				m_InfoQueueCallbackCookie = 0;

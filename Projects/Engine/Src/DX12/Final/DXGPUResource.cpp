@@ -29,7 +29,10 @@ bool RS::DX12::DXGPUResource::Map(uint32 subresource, const D3D12_RANGE* pReadRa
     RS_ASSERT(m_pResource != nullptr, "Cannot map a resource that has not been created!");
     const HRESULT hr = m_pResource->Map(subresource, pReadRange, ppData);
     if (FAILED(hr))
+    {
+        DXCore::GetDXDevice()->CheckLost("mapping a resource");
         RS_LOG_ERROR("[DX12] Failed to map resource (hr: 0x{:08X}).", (uint32)hr);
+    }
     return SUCCEEDED(hr);
 }
 

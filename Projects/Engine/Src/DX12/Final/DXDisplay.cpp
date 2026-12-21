@@ -164,9 +164,8 @@ uint RS::DX12::DXDisplay::Present(const PresentSource& source, DXGraphicsContext
     HRESULT hr = m_pSwapChain1->Present(syncInterval, presentFlags);
     if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
     {
-        const HRESULT reason = DXCore::GetDevice()->GetDeviceRemovedReason();
-        RS_LOG_CRITICAL("[DX12] The GPU device was removed while presenting (hr: 0x{:08X}, reason: 0x{:08X})!", (uint32)hr, (uint32)reason);
-        RS_ASSERT_ALWAYS("The GPU device was removed!");
+        DXCore::GetDXDevice()->CheckLost("Present");
+        RS_ASSERT_ALWAYS("The GPU device was lost! See the log for the report.");
     }
     else if (FAILED(hr))
     {

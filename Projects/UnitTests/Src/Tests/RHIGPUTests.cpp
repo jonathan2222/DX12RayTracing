@@ -3,6 +3,9 @@
 
 #include "Graphics/RenderCore.h"
 
+#include <d3d12.h>
+#include <wrl/client.h>
+
 // These tests run on the GPU with the debug layer on (Debug builds). Run only them with: UnitTests.exe [gpu]
 using namespace RS::RHI;
 
@@ -217,4 +220,35 @@ TEST_CASE("Invalid creation returns null and logs an error", "[gpu]")
 
 	CHECK(pDevice->CreateBuffer(BufferDesc::VertexBuffer("Empty", 0, 12)) == nullptr);
 	CHECK(errors.GetCount() > 0);
+}
+
+// Hidden, because no GPU test can run after it in the same process. Run it alone with: UnitTests.exe [devicelost]
+TEST_CASE("A lost device is reported once, with the unfinished work", "[.][gpu][devicelost]")
+{
+	REQUIRE_TEST_DEVICE(pDevice);
+	static std::vector<std::string> s_Reports;
+	RS::Logger::AddListener([](const std::string& message, spdlog::level::level_enum)
+		{
+			if (message.find("The GPU device was lost") != std::string::npos)
+				s_Reports.push_back(message);
+		});
+
+	Ref<Buffer> pSource = pDevice->CreateBuffer(BufferDesc::RawBuffer("Lost Source", 1024));
+	Ref<Buffer> pReadback = pDevice->CreateBuffer(BufferDesc::ReadbackBuffer("Lost Readback", 1024));
+	REQUIRE((pSource && pReadback));
+	CHECK_FALSE(pDevice->IsLost());
+	auto pContext = pDevice->BeginCommandContext("Lost Copy");
+	pContext->CopyBuffer(*pReadback, *pSource);
+	pContext->Finish(false);
+
+	Microsoft::WRL::ComPtr<ID3D12Device5> pNative;
+	REQUIRE(SUCCEEDED(((IUnknown*)pDevice->GetNativeDevice())->QueryInterface(IID_PPV_ARGS(&pNative))));
+	pNative->RemoveDevice();
+
+	pDevice->WaitForIdle(); // Must not hang.
+	CHECK(pDevice->IsLost());
+	CHECK_FALSE(pDevice->CreateBuffer(BufferDesc::RawBuffer("After Loss", 1024)));
+	REQUIRE(s_Reports.size() == 1);
+	CHECK(s_Reports[0].find("DEVICE_REMOVED") != std::string::npos);
+	CHECK(s_Reports[0].find("'Lost Copy'") != std::string::npos);
 }

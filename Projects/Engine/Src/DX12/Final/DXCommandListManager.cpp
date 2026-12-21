@@ -97,7 +97,14 @@ bool RS::DX12::DXCommandQueue::IsFenceComplete(uint64_t fenceValue)
     if (fenceValue <= m_LastCompletedFenceValue.load(std::memory_order_relaxed))
         return true;
 
-    UpdateLastCompleted(m_LastCompletedFenceValue, m_pFence->GetCompletedValue());
+    const uint64_t completed = m_pFence->GetCompletedValue();
+    if (completed == UINT64_MAX)
+    {
+        // The device was lost: every fence counts as complete, so nothing waits forever. The last real value is kept for the report.
+        DXCore::GetDXDevice()->CheckLost("checking a fence");
+        return true;
+    }
+    UpdateLastCompleted(m_LastCompletedFenceValue, completed);
     return fenceValue <= m_LastCompletedFenceValue.load(std::memory_order_relaxed);
 }
 
@@ -136,10 +143,15 @@ void RS::DX12::DXCommandQueue::WaitForFence(uint64_t fenceValue)
     // A null event makes the call block until the fence is reached. Unlike one shared event, this lets several
     // threads wait for different values at the same time.
     DXCall(m_pFence->SetEventOnCompletion(fenceValue, nullptr));
+    if (m_pFence->GetCompletedValue() == UINT64_MAX)
+    {
+        DXCore::GetDXDevice()->CheckLost("waiting for the GPU");
+        return;
+    }
     UpdateLastCompleted(m_LastCompletedFenceValue, fenceValue);
 }
 
-uint64_t RS::DX12::DXCommandQueue::ExecuteCommandList(ID3D12CommandList* pList, std::span<const uint64_t> waits)
+uint64_t RS::DX12::DXCommandQueue::ExecuteCommandList(ID3D12CommandList* pList, std::span<const uint64_t> waits, const std::wstring& name)
 {
     DXCall(((ID3D12GraphicsCommandList*)pList)->Close());
 
@@ -148,14 +160,41 @@ uint64_t RS::DX12::DXCommandQueue::ExecuteCommandList(ID3D12CommandList* pList, 
     for (uint64_t wait : waits)
         StallForFenceLocked(wait);
 
+    const uint64_t value = m_NextFenceValue.load(std::memory_order_relaxed);
+    {
+        std::lock_guard<std::mutex> submissionLock(m_SubmissionMutex);
+        Submission& submission = m_Submissions[value % m_Submissions.size()];
+        submission.FenceValue = value;
+        submission.Name = name;
+    }
+
     // Kickoff the command list
     m_CommandQueue->ExecuteCommandLists(1, &pList);
 
     // Signal the next fence value (with the GPU), and increment it.
-    const uint64_t value = m_NextFenceValue.load(std::memory_order_relaxed);
     m_CommandQueue->Signal(m_pFence, value);
     m_NextFenceValue.store(value + 1, std::memory_order_release);
     return value;
+}
+
+void RS::DX12::DXCommandQueue::AppendUnfinishedSubmissions(std::string& text)
+{
+    const uint64_t lastCompleted = m_LastCompletedFenceValue.load(std::memory_order_relaxed);
+    std::vector<Submission> unfinished;
+    {
+        std::lock_guard<std::mutex> lock(m_SubmissionMutex);
+        for (const Submission& submission : m_Submissions)
+            if (submission.FenceValue > lastCompleted)
+                unfinished.push_back(submission);
+    }
+    if (unfinished.empty())
+        return;
+
+    // Newest first: the last one is the most likely to be running.
+    std::sort(unfinished.begin(), unfinished.end(), [](const Submission& a, const Submission& b) { return a.FenceValue > b.FenceValue; });
+    text += std::format("\n  Submitted to the {} queue and not seen to finish (newest first):", RHI::ToString(ToRHIQueueType(m_Type)));
+    for (size_t i = 0; i < unfinished.size(); ++i)
+        text += std::format("{}'{}'", i == 0 ? " " : ", ", unfinished[i].Name.empty() ? "unnamed" : Utils::ToString(unfinished[i].Name));
 }
 
 ID3D12CommandAllocator* RS::DX12::DXCommandQueue::RequestAllocator()

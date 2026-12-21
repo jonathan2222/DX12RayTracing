@@ -14,6 +14,8 @@
 
 #pragma once
 
+#include <array>
+#include <string>
 #include <vector>
 #include <queue>
 #include <mutex>
@@ -75,11 +77,15 @@ namespace RS::DX12
         // The value the next submission signals. Values below it are submitted (but maybe not complete).
         uint64_t GetNextFenceValue() const { return m_NextFenceValue.load(std::memory_order_acquire); }
 
+        // Adds the names of the last submissions that were not seen to finish, for the report of a lost device.
+        void AppendUnfinishedSubmissions(std::string& Text);
+
     private:
 
         // Makes this queue wait for the fences in Waits (skipping its own, complete and unsubmitted ones), then
         // executes the list and signals. The waits and the execution are one atomic step for this queue.
-        uint64_t ExecuteCommandList(ID3D12CommandList* List, std::span<const uint64_t> Waits = {});
+        // Name (the context's) is for the report of a lost device.
+        uint64_t ExecuteCommandList(ID3D12CommandList* List, std::span<const uint64_t> Waits, const std::wstring& Name);
         // Called with m_FenceMutex held.
         void StallForFenceLocked(uint64_t FenceValue);
         ID3D12CommandAllocator* RequestAllocator(void);
@@ -96,6 +102,14 @@ namespace RS::DX12
         ID3D12Fence* m_pFence;
         std::atomic<uint64_t> m_NextFenceValue;          // Written under m_FenceMutex.
         std::atomic<uint64_t> m_LastCompletedFenceValue; // Only grows. A cache of m_pFence->GetCompletedValue().
+
+        struct Submission
+        {
+            uint64_t FenceValue = 0;
+            std::wstring Name;
+        };
+        std::mutex m_SubmissionMutex;
+        std::array<Submission, 16> m_Submissions; // The last ones, a ring indexed by fence value.
 
     };
 
@@ -151,6 +165,13 @@ namespace RS::DX12
 
         // The CPU will wait for a fence to reach a specified value
         void WaitForFence(uint64_t FenceValue);
+
+        void AppendUnfinishedSubmissions(std::string& Text)
+        {
+            m_GraphicsQueue.AppendUnfinishedSubmissions(Text);
+            m_ComputeQueue.AppendUnfinishedSubmissions(Text);
+            m_CopyQueue.AppendUnfinishedSubmissions(Text);
+        }
 
         // The CPU will wait for all command queues to empty (so that the GPU is idle)
         void IdleGPU(void)

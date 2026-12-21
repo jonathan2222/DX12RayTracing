@@ -53,6 +53,9 @@ namespace RS::DX12::_Internal
         }
     }
 
+    // DXDevice::CheckLost, for this header: logs the report if the call failed because the device was lost.
+    void CheckDeviceLost(const char* pWhere);
+
     inline void Crash(HRESULT hr)
     {
         RS_UNUSED(hr);
@@ -72,6 +75,7 @@ namespace RS::DX12::_Internal
             std::string msgExtension = !messageStr.empty() ? "\n->\t" + messageStr : "";
             std::string hrErrorString = ParseHRESULT(hr);
             LOG_DETAILED(file, line, func, spdlog::level::err, "Failed to call {}{}\n{}", callString, msgExtension.c_str(), hrErrorString.c_str());
+            CheckDeviceLost(callString);
             LOG_FLUSH();
             Crash(hr);
         }

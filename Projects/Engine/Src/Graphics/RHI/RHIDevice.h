@@ -44,6 +44,9 @@ namespace RS::RHI
 		bool enableDebugLayer = false;		// API validation. Slower, but reports misuse in the log.
 		bool enableGPUValidation = false;	// Validation on the GPU. Much slower, catches errors the debug layer cannot.
 		bool breakOnError = false;			// Break in the debugger when the debug layer reports an error.
+		// Record what the GPU executes, so the report of a lost device (a GPU crash or hang) says which commands it stopped at.
+		// Costs some GPU time. Always on with the debug layer.
+		bool enableGPUCrashInfo = false;
 		// Lock the GPU clocks for repeatable timings. D3D12 needs Windows Developer Mode for this, otherwise the device
 		// is removed. Only use it for profiling.
 		bool stablePowerState = false;
@@ -150,6 +153,10 @@ namespace RS::RHI
 
 		// Call once per frame. Releases GPU memory of resources the GPU is done with.
 		virtual void BeginFrame() = 0;
+
+		// True if the GPU crashed, hung or was removed. The first time that is noticed (here or by a failing call), a report is
+		// logged. The device cannot be used after that.
+		virtual bool IsLost() = 0;
 
 		// nullptr if the device was created without a window.
 		virtual SwapChain* GetSwapChain() = 0;

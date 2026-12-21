@@ -250,7 +250,7 @@ namespace RS::DX12
         DXLinearAllocator m_GpuLinearAllocator;
 
         std::wstring m_ID;
-        void SetID(const std::wstring& ID) { m_ID = ID; }
+        void SetID(const std::wstring& ID);
 
         D3D12_COMMAND_LIST_TYPE m_Type;
 

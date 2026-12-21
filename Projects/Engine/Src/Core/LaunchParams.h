@@ -12,6 +12,7 @@ DEF_LAUNCH_PARAM(singleThreadedJobs, 0, "Run the JobSystem's jobs on the thread 
 DEF_LAUNCH_PARAM(quitAfterFrames, 1, "Close the application after N frames. Useful for automated tests and captures.")
 DEF_LAUNCH_PARAM(gpuValidation, 0, "Enable GPU based validation in the graphics debug layer. Slow.")
 DEF_LAUNCH_PARAM(noDebugLayer, 0, "Disable the graphics API debug layer in debug builds.")
+DEF_LAUNCH_PARAM(gpuCrashInfo, 0, "Record what the GPU executes (DRED), so the report of a GPU crash says where it stopped. Always on with the debug layer.")
 DEF_LAUNCH_PARAM(shaderDebug, 0, "Embed debug info and reflection in compiled shaders, so RenderDoc and PIX can show HLSL source and variable names.")
 DEF_LAUNCH_PARAM(noRaytracing, 0, "Act as a GPU without ray tracing (DXR): no acceleration structures and no ray traced shadows.")
 DEF_LAUNCH_PARAM(stablePowerState, 0, "Lock the GPU clocks for repeatable GPU timings (needs Windows Developer Mode).")

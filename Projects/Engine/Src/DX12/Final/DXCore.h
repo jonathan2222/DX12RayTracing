@@ -26,6 +26,7 @@ namespace RS::DX12
 			bool enableDebugLayer = false;
 			bool enableGPUValidation = false;
 			bool breakOnError = false;
+			bool enableGPUCrashInfo = false;
 		};
 
 	public:

@@ -15,6 +15,11 @@ namespace Test
 	// Returns the shared device without a window (no swap chain). Returns nullptr if no device could be created.
 	RS::RHI::Device* GetTestDevice();
 
+	// The test that was running when the GPU device was lost. Empty if it was not lost.
+	const std::string& GetDeviceLostTest();
+	// True once, if the test that lost the device did not fail: the next GPU test fails instead of being skipped, so the loss is noticed.
+	bool TakeDeviceLostFailure();
+
 	// Counts error and critical log messages written while it is alive.
 	class ErrorLogCounter
 	{
@@ -26,7 +31,13 @@ namespace Test
 	};
 }
 
-// Skips the test (with a message) when there is no GPU device, for example on a machine without DX12 support.
+// Skips the test (with a message) when there is no GPU device, for example on a machine without DX12 support, or when
+// an earlier test lost it (a GPU crash).
 #define REQUIRE_TEST_DEVICE(pDevice) \
 	RS::RHI::Device* pDevice = Test::GetTestDevice(); \
-	if (!pDevice) { SKIP("No graphics device could be created."); }
+	if (!pDevice) { SKIP("No graphics device could be created."); } \
+	if (pDevice->IsLost()) \
+	{ \
+		if (Test::TakeDeviceLostFailure()) { FAIL("The GPU device was lost in the test '" << Test::GetDeviceLostTest() << "'. See the report in the log."); } \
+		SKIP("The GPU device was lost in the test '" << Test::GetDeviceLostTest() << "'."); \
+	}

@@ -70,6 +70,7 @@ void EngineLoop::Init()
 #endif
     deviceDesc.enableGPUValidation = deviceDesc.enableDebugLayer && LaunchArguments::Contains(LaunchParams::gpuValidation);
     deviceDesc.breakOnError = deviceDesc.enableDebugLayer && IsDebuggerPresent();
+    deviceDesc.enableGPUCrashInfo = LaunchArguments::Contains(LaunchParams::gpuCrashInfo);
     deviceDesc.stablePowerState = LaunchArguments::Contains(LaunchParams::stablePowerState);
     deviceDesc.disableRaytracing = LaunchArguments::Contains(LaunchParams::noRaytracing);
     if (!RHI::Device::Create(deviceDesc))
