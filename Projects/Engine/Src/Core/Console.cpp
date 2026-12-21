@@ -829,8 +829,12 @@ bool RS::Console::ExecuteCommand(const std::string& cmdLine)
 	if (tokens.empty())
 	{
 		RS_NOTIFY_ERROR("Trying to execute an empty command line!");
+		RS_LOG_ERROR("[Console] Trying to execute an empty command line!");
 		return false;
 	}
+
+	// Every command is logged, typed or remote.
+	RS_LOG_INFO("[Console] > {}", cmdLine);
 
 	const uint32 numArguments = (uint32)tokens.size() - 1;
 
@@ -839,6 +843,7 @@ bool RS::Console::ExecuteCommand(const std::string& cmdLine)
 	if (it == m_VariablesMap.end())
 	{
 		RS_NOTIFY_WARNING("Command '{}' not found!", tokens[0]);
+		RS_LOG_WARNING("[Console] Command '{}' not found!", tokens[0]);
 		Print(ImVec4(1.0f, 1.0f, 0.0f, 1.0f), "Command '{}' not found!", tokens[0]);
 		m_CommandHistory.push_back(cmdLine);
 		return false;
@@ -914,7 +919,10 @@ bool RS::Console::ExecuteCommand(const std::string& cmdLine)
 		}
 		bool result = var.func(args);
 		if (!result)
+		{
+			RS_LOG_ERROR("[Console] Command '{}' failed.", cmd);
 			Print(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), var.documentation);
+		}
 		m_CommandHistory.push_back(cmdLine);
 		return result;
 	}
@@ -934,6 +942,7 @@ bool RS::Console::ExecuteCommand(const std::string& cmdLine)
 			{
 				Print(ImVec4(1.0f, 1.0f, 1.0f, 1.0f), cmdLine.c_str());
 				RS_NOTIFY_ERROR("Trying to write to a variable that is read only!");
+				RS_LOG_ERROR("[Console] Trying to write to a variable that is read only!");
 				Print(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), "Trying to write to a variable that is read only!");
 				m_CommandHistory.push_back(cmdLine);
 				return false;
@@ -955,6 +964,7 @@ bool RS::Console::ExecuteCommand(const std::string& cmdLine)
 					std::string wantType = VarTypeToString(var.type);
 					std::string gotType = VarTypeToString(type);
 					RS_NOTIFY_ERROR("The given type is too large for the stored type. Wants {} but got {}", wantType, gotType);
+					RS_LOG_ERROR("[Console] The given type is too large for the stored type. Wants {} but got {}", wantType, gotType);
 					Print(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), "The given type is too large for the stored type. Wants {} but got {}", wantType, gotType);
 					m_CommandHistory.push_back(cmdLine);
 					return false;
@@ -1018,6 +1028,7 @@ bool RS::Console::ExecuteCommand(const std::string& cmdLine)
 				std::string wantType = VarTypeToString(var.type);
 				std::string gotType = VarTypeToString(type);
 				RS_NOTIFY_ERROR("Type does not match! Variable wants {} but got {}", wantType, gotType);
+				RS_LOG_ERROR("[Console] Type does not match! Variable wants {} but got {}", wantType, gotType);
 				Print(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), "Type does not match! Variable wants {} but got {}", wantType, gotType);
 				m_CommandHistory.push_back(cmdLine);
 				return false;
@@ -1027,6 +1038,7 @@ bool RS::Console::ExecuteCommand(const std::string& cmdLine)
 		{
 			Print(ImVec4(1.0f, 1.0f, 1.0f, 1.0f), cmdLine.c_str());
 			RS_NOTIFY_ERROR("Writing {} arguments to a variable is not supported!", numArguments);
+			RS_LOG_ERROR("[Console] Writing {} arguments to a variable is not supported!", numArguments);
 			Print(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), "Writing {} arguments to a variable is not supported!", numArguments);
 			m_CommandHistory.push_back(cmdLine);
 			return false;
