@@ -251,6 +251,16 @@ TEST_CASE("Rays hit the instances of a top level acceleration structure", "[gpu]
 		trace(pEmptyTlas.get(), StateTracking::Automatic);
 		expectHits(false);
 	}
+	SECTION("Only instances no ray can hit, as in a level where no mesh casts shadows")
+	{
+		RaytracingInstance hidden[] = { instances[0], instances[1] };
+		hidden[0].mask = hidden[1].mask = 0;
+		Ref<Buffer> pHidden = pDevice->CreateBuffer(BufferDesc::UploadBuffer("Test Hidden Instances", sizeof(hidden)), hidden);
+		REQUIRE(pHidden);
+		tlasInputs.pInstances = pHidden.get();
+		trace(pTlas.get(), StateTracking::Automatic);
+		expectHits(false);
+	}
 	SECTION("No structure bound: an empty scene, without an error")
 	{
 		trace(nullptr, StateTracking::Automatic);

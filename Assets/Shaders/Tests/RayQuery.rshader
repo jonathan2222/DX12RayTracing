@@ -27,6 +27,15 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
     query.Proceed();
 
     const bool hit = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
-    hits[id.x] = hit ? 1 + query.CommittedInstanceID() : 0;
-    distances[id.x] = asuint(hit ? query.CommittedRayT() : -1.0);
+    // Read the hit only inside a branch. Before HLSL 2021 (the default of newer DXC versions) "hit ? a : b" evaluates
+    // both sides, and CommittedInstanceID() without a committed hit is undefined: in an empty scene it hung an AMD GPU.
+    uint hitId = 0;
+    float hitDistance = -1.0;
+    if (hit)
+    {
+        hitId = 1 + query.CommittedInstanceID();
+        hitDistance = query.CommittedRayT();
+    }
+    hits[id.x] = hitId;
+    distances[id.x] = asuint(hitDistance);
 }
