@@ -286,7 +286,7 @@ namespace RS::Profiler
 					return found;
 				}, Console::Flag::NONE, "Reset the profiler stats.\nprofiler.reset             All timers.\nprofiler.reset <group>     All timers of a group.\nprofiler.reset <timer>     One timer (Name or Group/Name).");
 
-			pConsole->AddFunction("profiler.overlay", [](FuncArgs args) -> bool
+			pConsole->AddFunction("profiler.ui", [](FuncArgs args) -> bool
 				{
 					if (!ImGuiRenderer::Get()->IsInitialized())
 					{
@@ -304,15 +304,15 @@ namespace RS::Profiler
 						overlay.SetVisibility(Overlay::Visibility::Full);
 					else if (visibility == "hud")
 						overlay.SetVisibility(Overlay::Visibility::Hud);
-					else if (visibility == "closed")
+					else if (visibility == "close")
 						overlay.SetVisibility(Overlay::Visibility::Closed);
 					else
 					{
-						PrintLine("Profiler: the overlay can be full, hud or closed.");
+						PrintLine("Profiler: profiler.ui takes full, hud or close.");
 						return false;
 					}
 					return true;
-				}, Console::Flag::NONE, "Open or close the profiler overlay.\nprofiler.overlay           Toggle the fullscreen overlay (same as PAUSE).\nprofiler.overlay full      Open it fullscreen. It takes all input; close it with PAUSE or ESC.\nprofiler.overlay hud       Show the compact HUD.\nprofiler.overlay closed    Close it.");
+				}, Console::Flag::NONE, "Open or close the profiler overlay.\nprofiler.ui           Toggle the fullscreen overlay (same as PAUSE).\nprofiler.ui full      Open it fullscreen. The game gets no input while it is open.\nprofiler.ui hud       Show the compact HUD.\nprofiler.ui close     Close it.");
 
 			pConsole->AddFunction("profiler.window", [](FuncArgs args) -> bool
 				{

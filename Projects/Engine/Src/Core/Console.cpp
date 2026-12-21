@@ -172,8 +172,13 @@ namespace
 
 void RS::Console::Render()
 {
-	if (!m_Enabled)
+	if (!m_Enabled || m_LastRenderedFrame == ImGui::GetFrameCount())
 		return;
+	m_LastRenderedFrame = ImGui::GetFrameCount();
+
+	// Drawn inside a modal popup: clicking the modal puts it in front of the console, so move the console back on top.
+	// Not while a menu or popup is open above the modal, it would end up behind the console.
+	const bool keepInFront = GImGui->BeginPopupStack.Size > 0 && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
 
 	const ImGuiViewport* pViewport = ImGui::GetMainViewport();
 	const ImVec2& vp_size = pViewport->Size;
@@ -191,6 +196,8 @@ void RS::Console::Render()
 	const ImGuiWindowFlags flags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse
 		| ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
 	ImGui::Begin("_RS_Console", NULL, flags);
+	if (keepInFront)
+		ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
 
 	// Log: a scrolling region filling everything above the input line. Sticks to the bottom unless the user scrolled up.
 	const float footerHeight = ImGui::GetStyle().ItemSpacing.y + ImGui::GetFrameHeight();
@@ -212,6 +219,9 @@ void RS::Console::Render()
 		ImGui::SetNextWindowPos(popupWinPos, ImGuiCond_Always, winPivot);
 		if (ImGui::Begin("_SearchPopup", NULL, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing))
 		{
+			if (keepInFront)
+				ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+
 			// Seems to not do what I want. This will resize it depending on the contents of the window.
 			ImGui::SetWindowSize(ImVec2(vp_size.x, 0.0f), ImGuiCond_Always);
 
@@ -424,22 +434,22 @@ void RS::Console::RenderInput()
 
 	// Enter pressed on CMD. Enter also takes the keyboard from the input line, so the buffer can be changed here.
 	bool isEnterPressed = ImGui::IsKeyPressed(ImGuiKey_Enter, true) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, true);
-	if (ImGui::IsItemFocused() && isEnterPressed)
+	// Enter deactivates the input line. Not only IsItemFocused: a popup that just opened (the profiler overlay) has the
+	// navigation focus, also when the input line has the keyboard.
+	const bool hadKeyboard = ImGui::IsItemFocused() || ImGui::IsItemActive() || ImGui::IsItemDeactivated();
+	if (hadKeyboard && isEnterPressed)
 	{
-		// If search popup was used
-		if (m_MatchedSearchList.empty() == false)
+		// Apply the search match picked with the arrow keys. If none is picked the matches are only suggestions, and the
+		// line runs as it was typed: an argument can look like the name of a command.
+		if (m_CurrentMatchedVarIndex < m_MatchedSearchList.size())
 		{
-			// Apply matched var to the text input, if the user have used the history.
-			if (m_CurrentMatchedVarIndex < m_MatchedSearchList.size())
-			{
-				MatchedSearchItem& item = m_MatchedSearchList[m_CurrentMatchedVarIndex];
-				const std::string text = std::string(m_InputBuf, std::min<size_t>(m_CurrentSearchableItemStartPos, strlen(m_InputBuf))) + item.fullLine;
-				strncpy_s(m_InputBuf, text.c_str(), _TRUNCATE);
-				m_MatchedSearchList.clear();
-				m_CurrentMatchedVarIndex = UINT32_MAX;
+			MatchedSearchItem& item = m_MatchedSearchList[m_CurrentMatchedVarIndex];
+			const std::string text = std::string(m_InputBuf, std::min<size_t>(m_CurrentSearchableItemStartPos, strlen(m_InputBuf))) + item.fullLine;
+			strncpy_s(m_InputBuf, text.c_str(), _TRUNCATE);
+			m_MatchedSearchList.clear();
+			m_CurrentMatchedVarIndex = UINT32_MAX;
 
-				ComputeCurrentSearchableItem(m_InputBuf);
-			}
+			ComputeCurrentSearchableItem(m_InputBuf);
 			m_CurrentCmdHistoryIndexOffset = -1;
 		}
 		else
@@ -449,6 +459,8 @@ void RS::Console::RenderInput()
 				ExecuteCommand(cmd);
 			m_ScrollToBottom = true;
 			m_InputBuf[0] = '\0';
+			m_MatchedSearchList.clear();
+			m_CurrentMatchedVarIndex = UINT32_MAX;
 			m_CurrentSearchableItemStartPos = 0;
 			m_DisplaySearchResultsForEmptySearchWord = false;
 			m_CurrentSearchableItem.clear();
@@ -458,9 +470,9 @@ void RS::Console::RenderInput()
 	}
 
 	// Give the keyboard back to the input line unless something else uses it: the log selection, another widget,
-	// a popup or menu, or a mouse drag.
+	// a popup or menu (not the modal the console is drawn inside), or a mouse drag.
 	const bool keepFocusElsewhere = m_LogFocused || ImGui::IsAnyItemActive() || ImGui::IsMouseDown(ImGuiMouseButton_Left)
-		|| ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+		|| ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
 	if (!keepFocusElsewhere)
 	{
 		ImGui::SetKeyboardFocusHere(-1);

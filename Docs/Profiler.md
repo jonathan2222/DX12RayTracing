@@ -21,6 +21,7 @@ it for free. The overlay is drawn with ImGui, so the application must call `ImGu
 | Ctrl+R | Reset all statistics. |
 | Ctrl+F | Search timers (switches to the Timers view). |
 | F | Frame the selected frames in the timeline (or the newest frame). |
+| § | Open or close the console over the overlay. While it is open it has the keyboard: only PAUSE and Shift+PAUSE still control the overlay. |
 
 ## Instrumenting code
 
@@ -123,7 +124,7 @@ capture at startup. `-stablePowerState` asks the driver for stable GPU clocks (n
 
 | Command | Effect |
 | --- | --- |
-| `profiler.overlay [full\|hud\|closed]` | Open or close the overlay. Without an argument it toggles the fullscreen overlay, like PAUSE. |
+| `profiler.ui [full\|hud\|close]` | Open or close the overlay. Without an argument it toggles the fullscreen overlay, like PAUSE. |
 | `profiler.reset [group or timer]` | Reset all statistics, one group, or one timer (`Name` or `Group/Name`). |
 | `profiler.window <frames>` | Set the statistics window. |
 | `profiler.freeze` | Toggle the frozen view. |

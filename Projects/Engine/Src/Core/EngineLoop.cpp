@@ -51,6 +51,7 @@ void EngineLoop::Init()
     }
 #endif
     RS::Input::Get()->AlwaysListenToKey(RS::Key::MICRO); // For console.
+    RS::Input::Get()->AllowDuringCapture(RS::Key::MICRO); // The console can be used over the profiler overlay.
 
     // RenderDoc must be loaded before the graphics device is created.
     m_RenderDoc.Init();

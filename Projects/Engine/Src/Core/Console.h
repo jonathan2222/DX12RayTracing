@@ -170,6 +170,8 @@ namespace RS
 		// was not found or failed (its error is printed to the console).
 		bool ExecuteCommand(const std::string& cmd);
 
+		// Does nothing if the console was already drawn this ImGui frame. The profiler overlay draws it inside its modal
+		// popup (the only way it gets input there), before the application's own call.
 		void Render();
 
 		template<typename... Args>
@@ -292,6 +294,7 @@ namespace RS
 
 		bool	m_Initialized = false;
 		bool	m_Enabled = false;
+		int32	m_LastRenderedFrame = -1; // ImGui frame.
 		bool	m_ScrollToBottom = false; // Set when a command runs: the history view jumps to the newest line.
 		char	m_InputBuf[512];
 

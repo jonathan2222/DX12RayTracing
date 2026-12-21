@@ -1,5 +1,6 @@
 #include "PreCompiled.h"
 #include "Profiler/ProfilerOverlay.h"
+#include "Core/Console.h"
 
 #if RS_PROFILER_ENABLED
 
@@ -460,6 +461,12 @@ namespace RS::Profiler
 			m_PopupOpen = false;
 			SetVisibility(Visibility::Closed);
 		}
+		else
+		{
+			// Windows outside the modal get no input, so the console is drawn inside it. Last, because a console command
+			// can replace the data source (profiler.load).
+			Console::Get()->Render();
+		}
 		ImGui::EndPopup();
 	}
 
@@ -473,15 +480,16 @@ namespace RS::Profiler
 		m_PopupsAboveLastFrame = popupsAbove;
 
 		const bool typing = io.WantTextInput || ImGui::IsAnyItemActive();
+		const bool consoleOpen = Console::Get()->IsEnabled(); // It has the keyboard, also while its log is focused.
 		if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !typing)
 		{
 			// ESC closes an open menu or popup first. It never reaches the application (the input is captured).
 			if (popupsAbove > 0)
 				ImGui::ClosePopupToLevel(ourLevel, true);
-			else if (!popupsAboveLastFrame)
+			else if (!popupsAboveLastFrame && !consoleOpen)
 				m_RequestClose = true;
 		}
-		if (typing)
+		if (typing || consoleOpen)
 			return;
 
 		if (ImGui::IsKeyPressed(ImGuiKey_Space, false) && !Core::IsViewingFile())
