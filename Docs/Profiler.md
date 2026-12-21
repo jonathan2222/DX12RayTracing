@@ -122,6 +122,9 @@ capture at startup. `-stablePowerState` asks the driver for stable GPU clocks (n
 
 ### Console commands
 
+The console suggests the arguments (views, groups, timers, captures) while a command is typed. Pick one with the arrow keys
+and Enter, or complete it with Tab. Other commands can add theirs with `Console::SetArgSuggestions`.
+
 | Command | Effect |
 | --- | --- |
 | `profiler.ui [full\|hud\|close]` | Open or close the overlay. Without an argument it toggles the fullscreen overlay, like PAUSE. |

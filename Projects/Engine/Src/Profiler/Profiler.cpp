@@ -378,6 +378,60 @@ namespace RS::Profiler
 					PrintStats(args.empty() ? std::string() : args[0].name);
 					return true;
 				}, Console::Flag::NONE, "profiler.stats [filter]: print the per timer stats (ms) to the console and the log.");
+
+			// ---- Argument suggestions ----
+			using Args = std::vector<std::string>;
+			auto groupNames = []()
+				{
+					std::vector<std::string> names;
+					for (const GroupInfo& group : GetState().meta.groups)
+						names.push_back(group.name);
+					return names;
+				};
+			// Groups first, then "Group/Name" of every timer.
+			auto groupsAndTimers = [groupNames](const Args& args)
+				{
+					std::vector<std::string> names;
+					if (!args.empty())
+						return names;
+					names = groupNames();
+					for (const TimerInfo& timer : GetState().meta.timers)
+					{
+						std::string name = timer.group + "/" + timer.name;
+						if (std::find(names.begin(), names.end(), name) == names.end()) // CPU and GPU timers can share a name.
+							names.push_back(std::move(name));
+					}
+					return names;
+				};
+			pConsole->SetArgSuggestions("profiler.ui", { "full", "hud", "close" });
+			pConsole->SetArgSuggestions("profiler.reset", groupsAndTimers);
+			pConsole->SetArgSuggestions("profiler.stats", groupsAndTimers);
+			pConsole->SetArgSuggestions("profiler.group", [groupNames](const Args& args)
+				{
+					if (args.empty())
+						return groupNames();
+					return args.size() == 1 ? std::vector<std::string>{ "on", "off" } : std::vector<std::string>();
+				});
+			pConsole->SetArgSuggestions("profiler.load", [](const Args& args)
+				{
+					// The captures in the profile folder, newest first.
+					std::vector<std::string> paths;
+					if (!args.empty())
+						return paths;
+					std::error_code error;
+					std::vector<std::filesystem::directory_entry> files;
+					for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(Capture::GetCaptureDirectory(), error))
+						if (entry.path().extension() == ".rsprof")
+							files.push_back(entry);
+					std::sort(files.begin(), files.end(), [](const auto& a, const auto& b)
+						{
+							std::error_code e;
+							return a.last_write_time(e) > b.last_write_time(e);
+						});
+					for (const std::filesystem::directory_entry& file : files)
+						paths.push_back(std::filesystem::absolute(file.path()).lexically_normal().generic_string()); // An argument cannot start with a dot.
+					return paths;
+				});
 		}
 
 		void OnFrameCompleted(const FrameRef& pFrame)

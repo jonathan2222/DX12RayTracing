@@ -66,6 +66,7 @@ void RSE::Editor::Init()
         },
         RS::Console::Flag::NONE, "Closes all windows except the Canvas window.\nUse '-a' to also close the canvas window."
     );
+    pConsole->SetArgSuggestions("Editor.CloseAllWindows", { "-a" });
 
     // The level being edited: the one open when the editor last closed, or a new one.
     RS::SceneManager* pScene = RS::SceneManager::Get();

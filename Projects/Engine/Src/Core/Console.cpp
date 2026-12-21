@@ -66,6 +66,7 @@ void RS::Console::Init()
 		},
 		Flag::NONE, "List all commands.\nUse '-d' to display the variable type."
 	);
+	SetArgSuggestions("Console.ListCommands", { "-d" });
 
 	AddFunction("Console.Clear", [this](FuncArgs args)->bool
 		{
@@ -83,6 +84,7 @@ void RS::Console::Init()
 		},
 		Flag::NONE, "Clear the console.\nUse '-c' to also clear the executed command history."
 	);
+	SetArgSuggestions("Console.Clear", { "-c" });
 
 	AddFunction("Console.Help", [this](FuncArgs args)->bool
 		{
@@ -422,13 +424,13 @@ void RS::Console::RenderInput()
 		const bool usedHistory = ImGui::IsKeyDown(ImGuiKey_DownArrow) || ImGui::IsKeyDown(ImGuiKey_UpArrow);
 		if (!usedHistory)
 		{
-			ComputeCurrentSearchableItem(m_InputBuf);
+			Suggestions suggestions = FindSuggestions(m_InputBuf);
+			m_CurrentWordStartPos = suggestions.wordStart;
+			m_MatchedSearchList = std::move(suggestions.matches);
 
 			m_CurrentMatchedVarIndex = UINT32_MAX;
 			m_CurrentCmdHistoryIndexOffset = -1;
 		}
-
-		Search(m_CurrentSearchableItem);
 	}
 	ImGui::PopItemWidth();
 
@@ -444,12 +446,10 @@ void RS::Console::RenderInput()
 		if (m_CurrentMatchedVarIndex < m_MatchedSearchList.size())
 		{
 			MatchedSearchItem& item = m_MatchedSearchList[m_CurrentMatchedVarIndex];
-			const std::string text = std::string(m_InputBuf, std::min<size_t>(m_CurrentSearchableItemStartPos, strlen(m_InputBuf))) + item.fullLine;
+			const std::string text = std::string(m_InputBuf, std::min<size_t>(m_CurrentWordStartPos, strlen(m_InputBuf))) + item.fullLine;
 			strncpy_s(m_InputBuf, text.c_str(), _TRUNCATE);
 			m_MatchedSearchList.clear();
 			m_CurrentMatchedVarIndex = UINT32_MAX;
-
-			ComputeCurrentSearchableItem(m_InputBuf);
 			m_CurrentCmdHistoryIndexOffset = -1;
 		}
 		else
@@ -461,9 +461,7 @@ void RS::Console::RenderInput()
 			m_InputBuf[0] = '\0';
 			m_MatchedSearchList.clear();
 			m_CurrentMatchedVarIndex = UINT32_MAX;
-			m_CurrentSearchableItemStartPos = 0;
-			m_DisplaySearchResultsForEmptySearchWord = false;
-			m_CurrentSearchableItem.clear();
+			m_CurrentWordStartPos = 0;
 			m_CurrentCmdHistoryIndexOffset = -1;
 		}
 		m_InputCursor = m_InputSelStart = m_InputSelEnd = (int32)strlen(m_InputBuf);
@@ -769,9 +767,8 @@ int RS::Console::HandleInputText(ImGuiInputTextCallbackData* data)
 			std::string str = PerformSearchCompletion();
 			if (str.empty() == false)
 			{
-				data->DeleteChars(m_CurrentSearchableItemStartPos, data->BufTextLen - m_CurrentSearchableItemStartPos);
-				data->InsertChars(m_CurrentSearchableItemStartPos, str.c_str());
-				ComputeCurrentSearchableItem(data->Buf);
+				data->DeleteChars(m_CurrentWordStartPos, data->BufTextLen - m_CurrentWordStartPos);
+				data->InsertChars(m_CurrentWordStartPos, str.c_str());
 			}
 			m_CurrentCmdHistoryIndexOffset = -1;
 		}
@@ -789,8 +786,8 @@ int RS::Console::HandleInputText(ImGuiInputTextCallbackData* data)
 				if (m_CurrentCmdHistoryIndexOffset >= 0 && m_CurrentCmdHistoryIndexOffset < (int32)m_CommandHistory.size())
 				{
 					std::string& cmd = m_CommandHistory[m_CommandHistory.size() - m_CurrentCmdHistoryIndexOffset - 1];
-					data->DeleteChars(m_CurrentSearchableItemStartPos, data->BufTextLen - m_CurrentSearchableItemStartPos);
-					data->InsertChars(m_CurrentSearchableItemStartPos, cmd.c_str());
+					data->DeleteChars(m_CurrentWordStartPos, data->BufTextLen - m_CurrentWordStartPos);
+					data->InsertChars(m_CurrentWordStartPos, cmd.c_str());
 				}
 			}
 			else
@@ -808,8 +805,8 @@ int RS::Console::HandleInputText(ImGuiInputTextCallbackData* data)
 				// Note: This does not change the searchable item!
 				RS_ASSERT(m_CurrentMatchedVarIndex < m_MatchedSearchList.size());
 				MatchedSearchItem& item = m_MatchedSearchList[m_CurrentMatchedVarIndex];
-				data->DeleteChars(m_CurrentSearchableItemStartPos, data->BufTextLen - m_CurrentSearchableItemStartPos);
-				data->InsertChars(m_CurrentSearchableItemStartPos, item.fullLine.c_str());
+				data->DeleteChars(m_CurrentWordStartPos, data->BufTextLen - m_CurrentWordStartPos);
+				data->InsertChars(m_CurrentWordStartPos, item.fullLine.c_str());
 			}
 		}
 		break;
@@ -1046,68 +1043,131 @@ bool RS::Console::ExecuteCommand(const std::string& cmdLine)
 	}
 }
 
-void RS::Console::Search(const std::string& searchLine)
+RS::Console::Suggestions RS::Console::FindSuggestions(const std::string& line)
 {
-	m_MatchedSearchList.clear();
-	if (searchLine.empty() && !m_DisplaySearchResultsForEmptySearchWord) return;
+	Suggestions result;
+	const size_t lastSpace = line.find_last_of(" \t");
+	result.wordStart = lastSpace == std::string::npos ? 0 : (uint32)(lastSpace + 1);
+	const std::string word = line.substr(result.wordStart);
 
-	// Each part is searched by matching sequential chars and then combined.
-	std::vector<std::string> searchStrings = Utils::Split(searchLine, '.');
-	if (searchStrings.empty() && !m_DisplaySearchResultsForEmptySearchWord) return;
-	if (!searchLine.empty() && searchLine.back() == '.') searchStrings.push_back("");
+	// The command and the arguments before the word.
+	std::vector<std::string> tokens;
+	for (std::string& token : Utils::Split(Utils::ReplaceAll(line.substr(0, result.wordStart), "\t", " "), ' '))
+		if (!token.empty())
+			tokens.push_back(std::move(token));
 
-	std::vector<MatchedSearchItem> intermediateMatchedList;
-
-	for (std::string item : m_SearchableItems)
+	std::vector<std::string> candidates;
+	bool candidatesAreCommands = true;
+	if (tokens.empty())
 	{
-		// If it is the exact same as in the sarchable list, then we do need to search.
-		if (Utils::ToLower(item) == Utils::ToLower(searchLine))
-			return;
-
-		Search(item, searchStrings, intermediateMatchedList);
+		if (word.empty())
+			return result;
+		candidates = m_SearchableItems;
+	}
+	else
+	{
+		auto it = FindVar(tokens[0]);
+		if (it == m_VariablesMap.end())
+			return result;
+		const std::vector<std::string> args(tokens.begin() + 1, tokens.end());
+		candidates = GetArgCandidates(it->second, args, candidatesAreCommands);
 	}
 
-	// Sort intermediate list
-	std::stable_sort(intermediateMatchedList.begin(), intermediateMatchedList.end(),
+	// Each part of a command name is searched by matching sequential chars and then combined. Arguments have no parts.
+	std::vector<std::string> searchStrings;
+	if (candidatesAreCommands)
+	{
+		searchStrings = Utils::Split(word, '.');
+		if (!word.empty() && word.back() == '.') searchStrings.push_back("");
+	}
+	else if (!word.empty())
+		searchStrings.push_back(word);
+
+	for (const std::string& item : candidates)
+	{
+		// Nothing to suggest when the word is complete.
+		if (Utils::ToLower(item) == Utils::ToLower(word))
+		{
+			result.matches.clear();
+			return result;
+		}
+
+		Search(item, searchStrings, result.matches);
+	}
+
+	// Longest match first, then the earliest one. Otherwise the order of the candidates is kept.
+	std::stable_sort(result.matches.begin(), result.matches.end(),
 		[](const MatchedSearchItem& a, const MatchedSearchItem& b) -> bool
 		{
+			if (a.matchedCount != b.matchedCount)
+				return a.matchedCount > b.matchedCount;
 			return a.startIndex < b.startIndex;
 		}
 	);
-	std::sort(intermediateMatchedList.begin(), intermediateMatchedList.end(),
-		[](const MatchedSearchItem& a, const MatchedSearchItem& b) -> bool
-		{
-			return a.matchedCount > b.matchedCount;
-		}
-	);
+	return result;
+}
 
-	// Filter searchable types
-	if (m_ValidSearchableArgTypes.empty() == false)
+std::vector<std::string> RS::Console::GetArgCandidates(const Variable& var, const std::vector<std::string>& args, bool& outAreCommands)
+{
+	std::vector<std::string> candidates;
+	outAreCommands = false;
+	if (var.argSuggestions)
 	{
-		auto interIt = std::remove_if(intermediateMatchedList.begin(), intermediateMatchedList.end(),
-			[&](const MatchedSearchItem& e)->bool
-			{
-				auto it = FindVar(e.fullLine);
-				if (it != m_VariablesMap.end())
-				{
-					bool valid = false;
-					for (FuncArg::TypeFlags type : m_ValidSearchableArgTypes)
-					{
-						FuncArg::TypeFlags varType = TypeToFuncArgType(it->second.type);
-						if (type & varType)
-							valid = true;
-					}
-					return valid == false;
-				}
-				return false;
-			}
-		);
-		if (interIt != intermediateMatchedList.end())
-			intermediateMatchedList.erase(interIt, intermediateMatchedList.end());
+		candidates = var.argSuggestions(args);
+		// Arguments are separated by spaces, so a suggestion with a space could not be used.
+		std::erase_if(candidates, [](const std::string& s) { return s.empty() || s.find_first_of(" \t") != std::string::npos; });
 	}
+	else if (!var.searchableTypes.empty())
+	{
+		outAreCommands = true;
+		if (!args.empty())
+			return candidates;
+		for (const std::string& name : m_SearchableItems)
+		{
+			auto it = FindVar(name);
+			if (it == m_VariablesMap.end())
+				continue;
+			const FuncArg::TypeFlags varType = TypeToFuncArgType(it->second.type);
+			if (std::any_of(var.searchableTypes.begin(), var.searchableTypes.end(), [&](FuncArg::TypeFlags type) { return (type & varType) != 0; }))
+				candidates.push_back(name);
+		}
+	}
+	else if (IsTypeBool(var.type) && !(var.flags & Flag::ReadOnly))
+	{
+		// "name value" or "name = value"
+		if (args.empty() || (args.size() == 1 && args[0] == "="))
+			candidates = { "true", "false" };
+	}
+	return candidates;
+}
 
-	// Copy to the matched list.
-	m_MatchedSearchList = intermediateMatchedList;
+std::vector<std::string> RS::Console::GetSuggestions(const std::string& line)
+{
+	std::vector<std::string> result;
+	for (MatchedSearchItem& item : FindSuggestions(line).matches)
+		result.push_back(std::move(item.fullLine));
+	return result;
+}
+
+bool RS::Console::SetArgSuggestions(const std::string& name, ArgSuggestions suggestions)
+{
+	std::lock_guard<std::mutex> lock(m_VariablesMutex);
+	auto it = FindVar(name);
+	if (it == m_VariablesMap.end())
+	{
+		RS_LOG_ERROR("[Console] Cannot set argument suggestions, '{}' is not a command!", name);
+		return false;
+	}
+	it->second.argSuggestions = std::move(suggestions);
+	return true;
+}
+
+bool RS::Console::SetArgSuggestions(const std::string& name, const std::vector<std::string>& firstArgument)
+{
+	return SetArgSuggestions(name, [firstArgument](const std::vector<std::string>& args)
+		{
+			return args.empty() ? firstArgument : std::vector<std::string>();
+		});
 }
 
 int RS::Console::GetByteCountFromType(Type type)
@@ -1178,8 +1238,8 @@ std::string RS::Console::PerformSearchCompletion()
 
 		if (foundCompleteTarget)
 		{
+			// The matches are searched again when the completed text is in the input line.
 			m_CurrentMatchedVarIndex = UINT32_MAX;
-			m_MatchedSearchList.clear();
 			return str;
 		}
 	}
@@ -1296,43 +1356,6 @@ RS::Console::Type RS::Console::StringToVarType(const std::string& str)
 		initialType = Type::Bool;
 	uint64 temp = 0;
 	return StringToVarValue(initialType, str, (void*)&temp);
-}
-
-void RS::Console::ComputeCurrentSearchableItem(const char* searchableLine)
-{
-	std::string buff(searchableLine);
-	m_CurrentSearchableItem = searchableLine;
-	size_t pos = m_CurrentSearchableItem.rfind(' ');
-	if (pos == std::string::npos)
-	{
-		m_CurrentSearchableItemStartPos = 0;
-		m_DisplaySearchResultsForEmptySearchWord = false;
-	}
-	else
-	{
-		m_CurrentSearchableItemStartPos = (uint32)(pos + 1);
-	}
-
-	m_CurrentSearchableItem = m_CurrentSearchableItem.substr(m_CurrentSearchableItemStartPos, m_CurrentSearchableItem.size() - m_CurrentSearchableItemStartPos);
-
-	if (pos > 1)
-	{
-		size_t pos2 = m_CurrentSearchableItem.rfind(' ', pos == std::string::npos ? pos : pos - 2);
-		if (pos2 == std::string::npos) pos2 = 0;
-		SetValidSearchableArgTypesFromCMD(buff.substr(pos2, pos - pos2));
-	}
-	else
-		m_ValidSearchableArgTypes.clear();
-}
-
-void RS::Console::SetValidSearchableArgTypesFromCMD(const std::string& cmd)
-{
-	auto it = FindVar(cmd);
-	if (it != m_VariablesMap.end())
-	{
-		m_ValidSearchableArgTypes = it->second.searchableTypes;
-		m_DisplaySearchResultsForEmptySearchWord = m_ValidSearchableArgTypes.empty() == false;
-	}
 }
 
 void RS::Console::UpdateStateHash(const Variable& var)
@@ -1515,7 +1538,7 @@ void RS::Console::Search(const std::string& item, const std::vector<std::string>
 	}
 
 	// Add all items when no search string is present.
-	if (searchStrings.empty() && m_DisplaySearchResultsForEmptySearchWord)
+	if (searchStrings.empty())
 	{
 		Line line;
 		line.str = item;
@@ -1525,7 +1548,7 @@ void RS::Console::Search(const std::string& item, const std::vector<std::string>
 		combinedStartIndex = 0;
 	}
 
-	if (combinedMatchedCount.has_value() && (combinedMatchedCount.value() > 0 || m_DisplaySearchResultsForEmptySearchWord))
+	if (combinedMatchedCount.has_value() && (combinedMatchedCount.value() > 0 || searchStrings.empty()))
 	{
 		matchedLine.fullLine = item;
 		matchedLine.matchedCount = combinedMatchedCount.value();

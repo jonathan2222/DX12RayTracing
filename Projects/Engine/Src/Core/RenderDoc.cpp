@@ -236,6 +236,7 @@ void RenderDoc::RegisterCommands()
         },
         Console::Flag::NONE, "Take a render doc capture.\nUse -n <num frames> to capture n frames."
     );
+    Console::Get()->SetArgSuggestions("RenderDoc.Capture", { "-n" });
 
     Console::Get()->AddFunction("RenderDoc.GetAPIVersion", [this](Console::FuncArgs)->bool
         {
@@ -309,4 +310,5 @@ void RenderDoc::RegisterCommands()
         },
         Console::Flag::NONE, "Get file path for a RenderDoc capture.\nUse -i <index> to get a specific capture, else takes index 0."
     );
+    Console::Get()->SetArgSuggestions("RenderDoc.GetCapture", { "-i" });
 }

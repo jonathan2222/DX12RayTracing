@@ -69,6 +69,73 @@ TEST_CASE("Console command lines", "[console]")
 	CHECK_FALSE(pConsole->ExecuteCommand("Test.Console.Func"));
 }
 
+TEST_CASE("Console suggestions", "[console]")
+{
+	using Names = std::vector<std::string>;
+	ConsoleFixture fixture;
+	Console* pConsole = Console::Get();
+	bool flag = false;
+	bool readOnlyFlag = false;
+	pConsole->AddVar("Test.Console.Flag", flag);
+	pConsole->AddVar("Test.Console.ReadOnlyFlag", readOnlyFlag, Console::Flag::ReadOnly);
+
+	SECTION("Command names")
+	{
+		CHECK(pConsole->GetSuggestions("").empty());
+		CHECK(pConsole->GetSuggestions("test.console.fu") == Names{ "Test.Console.Func" });
+		CHECK(pConsole->GetSuggestions("  test.console.fu") == Names{ "Test.Console.Func" });
+		CHECK(pConsole->GetSuggestions("Test.Console.Func").empty()); // Complete.
+	}
+	SECTION("No suggestions for arguments of other commands")
+	{
+		CHECK(pConsole->GetSuggestions("Test.Console.Func ").empty());
+		CHECK(pConsole->GetSuggestions("Test.Console.Func test").empty()); // Not the names of commands.
+		CHECK(pConsole->GetSuggestions("Test.Console.Missing test").empty());
+		CHECK(pConsole->GetSuggestions("Test.Console.Value ").empty());
+	}
+	SECTION("Fixed suggestions for the first argument")
+	{
+		CHECK_FALSE(pConsole->SetArgSuggestions("Test.Console.Missing", { "a" }));
+		CHECK(pConsole->SetArgSuggestions("test.console.func", { "full", "hud", "close" }));
+		CHECK(pConsole->GetSuggestions("Test.Console.Func").empty());
+		CHECK(pConsole->GetSuggestions("Test.Console.Func ") == Names{ "full", "hud", "close" }); // The order is kept.
+		CHECK(pConsole->GetSuggestions("TEST.CONSOLE.FUNC   CL") == Names{ "close" });
+		CHECK(pConsole->GetSuggestions("Test.Console.Func close").empty());
+		CHECK(pConsole->GetSuggestions("Test.Console.Func nope").empty());
+		CHECK(pConsole->GetSuggestions("Test.Console.Func full ").empty());
+	}
+	SECTION("Suggestions that depend on the arguments before")
+	{
+		pConsole->SetArgSuggestions("Test.Console.Func", [](const Names& args)
+			{
+				if (args.empty())
+					return Names{ "Engine", "with space", "Dir/File.ext" };
+				return args == Names{ "Engine" } ? Names{ "on", "off" } : Names();
+			});
+		CHECK(pConsole->GetSuggestions("Test.Console.Func ") == Names{ "Engine", "Dir/File.ext" });
+		CHECK(pConsole->GetSuggestions("Test.Console.Func dir/file.e") == Names{ "Dir/File.ext" }); // Dots do not split.
+		CHECK(pConsole->GetSuggestions("Test.Console.Func Engine ") == Names{ "on", "off" });
+		CHECK(pConsole->GetSuggestions("Test.Console.Func Engine of") == Names{ "off" });
+		CHECK(pConsole->GetSuggestions("Test.Console.Func Render ").empty());
+	}
+	SECTION("Bool variables")
+	{
+		CHECK(pConsole->GetSuggestions("Test.Console.Flag ") == Names{ "true", "false" });
+		CHECK(pConsole->GetSuggestions("Test.Console.Flag = f") == Names{ "false" });
+		CHECK(pConsole->GetSuggestions("Test.Console.Flag true ").empty());
+		CHECK(pConsole->GetSuggestions("Test.Console.ReadOnlyFlag ").empty());
+	}
+	SECTION("Console.Help suggests commands")
+	{
+		CHECK(pConsole->GetSuggestions("Console.Help test.console.fu") == Names{ "Test.Console.Func" });
+		CHECK(pConsole->GetSuggestions("Console.Help ").size() > 4);
+		CHECK(pConsole->GetSuggestions("Console.Help Test.Console.Func ").empty()); // It takes one argument.
+	}
+
+	pConsole->RemoveVar("Test.Console.Flag");
+	pConsole->RemoveVar("Test.Console.ReadOnlyFlag");
+}
+
 #if RS_REMOTE_CONTROL_ENABLED
 
 using json = nlohmann::json;

@@ -92,6 +92,8 @@ namespace RS
 
 		using FuncArgs = const FuncArgsInternal&;
 		using Func = std::function<bool(FuncArgs)>;
+		// Returns what can be written as the next argument. 'args' are the complete arguments before it.
+		using ArgSuggestions = std::function<std::vector<std::string>(const std::vector<std::string>& args)>;
 
 		enum class Type : uint32
 		{
@@ -124,6 +126,7 @@ namespace RS
 			{}
 
 			std::vector<FuncArg::TypeFlags> searchableTypes;
+			ArgSuggestions argSuggestions = nullptr;
 			std::string documentation;
 		};
 	public:
@@ -154,10 +157,21 @@ namespace RS
 		*/
 		bool AddFunction(const std::string& name, Func func, Flags flags = Flag::NONE, const std::string& docs = "");
 		/*
-		* searchableTypes specifies which variables will show up as potensial matches after this function.
+		* searchableTypes: the first argument is the name of a command of one of these types, and those names are suggested.
 		*/
 		bool AddFunction(const std::string& name, Func func, const std::vector<FuncArg::TypeFlags>& searchableTypes, Flags flags = Flag::NONE, const std::string& docs = "");
 		static bool ValidateFuncArgs(FuncArgs args, FuncArgs validArgs, ValidateFuncArgsFlags flags = ValidateFuncArgsFlag::NONE);
+
+		/*
+		* Sets what the console suggests for the arguments of a command that is already added. Called while the user types,
+		* so it can return what exists right now. Suggestions with spaces are left out. Bool variables suggest true and
+		* false without this. Other commands have no argument suggestions.
+		*/
+		bool SetArgSuggestions(const std::string& name, ArgSuggestions suggestions);
+		// The same suggestions every time, only for the first argument.
+		bool SetArgSuggestions(const std::string& name, const std::vector<std::string>& firstArgument);
+		// What the console suggests for the last word of the line, best match first.
+		std::vector<std::string> GetSuggestions(const std::string& line);
 
 		bool RemoveVar(const std::string& name);
 
@@ -262,7 +276,6 @@ namespace RS
 
 		int HandleInputText(ImGuiInputTextCallbackData* data);
 
-		void Search(const std::string& searchable);
 		struct MatchedSearchItem
 		{
 			int32 matchedCount = -1;
@@ -270,12 +283,17 @@ namespace RS
 			std::string fullLine;
 			std::vector<Line> parts;
 		};
+		struct Suggestions
+		{
+			uint32 wordStart = 0; // Where the word that is typed starts in the line.
+			std::vector<MatchedSearchItem> matches;
+		};
+		Suggestions FindSuggestions(const std::string& line);
+		std::vector<std::string> GetArgCandidates(const Variable& var, const std::vector<std::string>& args, bool& outAreCommands);
 		void Search(const std::string& searchableLine, const std::vector<std::string>& searchStrings, std::vector<MatchedSearchItem>& refIntermediateMatchedList);
 		bool SearchSinglePart(const std::string& searchWord, const std::string& searchableLine, int& outMatchedCount, int& outStartIndex);
 
 		std::string PerformSearchCompletion();
-		void ComputeCurrentSearchableItem(const char* searchableLine);
-		void SetValidSearchableArgTypesFromCMD(const std::string& cmd);
 
 		void UpdateStateHash(const Variable& var);
 
@@ -286,11 +304,9 @@ namespace RS
 		std::vector<Line> m_History; // All history of prints to the console.
 		std::vector<std::string> m_CommandHistory; // All history of command executions to the console.
 
-		uint32		m_CurrentSearchableItemStartPos = 0;
-		std::string m_CurrentSearchableItem;
+		uint32		m_CurrentWordStartPos = 0; // The word the matches replace.
 		std::vector<std::string> m_SearchableItems; // All searchable commands are here.
 		std::vector<MatchedSearchItem> m_MatchedSearchList; // Items that were matched with when searched.
-		std::vector<FuncArg::TypeFlags> m_ValidSearchableArgTypes;
 
 		bool	m_Initialized = false;
 		bool	m_Enabled = false;
@@ -318,8 +334,6 @@ namespace RS
 		float	m_Opacity = 0.75f;
 		uint32	m_SearchPopupMaxDisplayCount = 5;
 		uint32	m_CurrentMatchedVarIndex = UINT32_MAX;
-
-		bool	m_DisplaySearchResultsForEmptySearchWord = false;
 
 		uint64	m_StateHash = 0xdeadbeef;
 	};
