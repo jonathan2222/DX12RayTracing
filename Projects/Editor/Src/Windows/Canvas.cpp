@@ -7,6 +7,8 @@
 #include "GUI/IconsFontAwesome6.h"
 #include "Profiler/Profiler.h"
 #include "Render/Renderer.h"
+#include "Scene/SceneManager.h"
+#include "Scene/SceneRemote.h"
 #include "Scene/Systems.h"
 
 #include <ImGuizmo.h>
@@ -165,6 +167,7 @@ void RSE::Canvas::Release()
 #if RS_REMOTE_CONTROL_ENABLED
 	RemoteControl::UnregisterCommand("editor.canvas_view");
 	RemoteControl::UnregisterCommand("editor.gizmo");
+	RemoteControl::UnregisterCommand("editor.frame");
 #endif
 	// The device keeps the GPU objects alive until the GPU is done with them.
 	m_pRenderTarget.reset();
@@ -279,6 +282,7 @@ void RSE::Canvas::Render()
 	m_ImageSize = imageSize;
 	// The render target follows the window a frame late; the camera uses the size that is on screen.
 	m_Camera.SetViewportSize(imageSize.x, imageSize.y);
+	FollowLevel();
 
 	// One button over the whole image takes the mouse, so dragging does not move the window. It is left out while the
 	// mouse is over the gizmo (unless a drag that started on it is going on): the gizmo only takes a click when no
@@ -360,11 +364,12 @@ void RSE::Canvas::DrawToolbar()
 	}
 	ImGui::SetItemTooltip("Add a cube (a MeshComponent with the built-in mesh @Cube) in the middle of the view, to the selected layer.\n"
 		"Its Mesh field takes @Cube, @Sphere, @Plane or an FBX file in the Models folder.");
-	if (ImGui::Button(ICON_FA_EXPAND " Reset View"))
-		m_Camera.Reset();
-	if (ImGui::Button(ICON_FA_CROSSHAIRS " Frame"))
+	if (ImGui::Button(ICON_FA_EXPAND " Frame Level"))
+		FrameLevel();
+	ImGui::SetItemTooltip("Fit every entity of the visible layers in the view.");
+	if (ImGui::Button(ICON_FA_CROSSHAIRS " Focus"))
 		FrameSelection();
-	ImGui::SetItemTooltip("Center the view on the selected entity (F).");
+	ImGui::SetItemTooltip("Fit the selected entity and its children in the view (F, in any editor window).");
 	ImGui::Checkbox("Grid", &m_ShowGrid);
 	ImGui::Separator();
 
@@ -520,8 +525,7 @@ void RSE::Canvas::HandleShortcuts()
 	// W/E/R fly the 3D camera while the right button is held.
 	if (io.WantTextInput || ImGui::IsMouseDown(ImGuiMouseButton_Right) || io.KeyCtrl)
 		return;
-	if (ImGui::IsKeyPressed(ImGuiKey_F, false))
-		FrameSelection();
+	// F (focus) is one of the editor's selection shortcuts, handled above.
 	if (ImGui::IsKeyPressed(ImGuiKey_W, false))
 		m_GizmoOperation = GizmoOperation::Translate;
 	if (ImGui::IsKeyPressed(ImGuiKey_E, false))
@@ -950,19 +954,111 @@ void RSE::Canvas::FrameSelection()
 	if (!pLevel || selection.kind != EditorSelection::Kind::Entity || !pLevel->IsValid(selection.entity))
 		return;
 
-	const WorldTransformComponent* pWorld = pLevel->GetRegistry().TryGet<WorldTransformComponent>(selection.entity);
-	if (!pWorld)
+	Bounds bounds;
+	AddEntityBounds(*pLevel, selection.entity, bounds, true);
+	FitBounds(bounds);
+}
+
+void RSE::Canvas::FrameLevel()
+{
+	Level* pLevel = Editor::Get()->GetLevel();
+	if (!pLevel)
 		return;
-	const glm::vec3 center = glm::vec3(pWorld->matrix[3]);
-	float radius = 50.f;
-	glm::vec3 corners[4];
-	if (GetSpriteCorners(selection.entity, corners))
+
+	Bounds bounds;
+	for (bool visibleOnly : { true, false })
 	{
-		radius = 0.f;
-		for (const glm::vec3& corner : corners)
-			radius = std::max(radius, glm::length(corner - center));
+		for (const Layer& layer : pLevel->GetLayers())
+		{
+			if (visibleOnly && !layer.visible)
+				continue;
+			for (ECS::Entity root : layer.roots)
+				AddEntityBounds(*pLevel, root, bounds, true);
+		}
+		if (bounds.IsValid())
+			break;
 	}
-	m_Camera.Frame(center, radius);
+
+	if (bounds.IsValid())
+		FitBounds(bounds);
+	else
+	{
+		m_Camera.Reset();
+		if (!m_Camera.Is2D())
+		{
+			m_Camera.SetDefaultAngle();
+			m_Camera.FitBox(glm::vec3(-200.f), glm::vec3(200.f));
+		}
+	}
+}
+
+void RSE::Canvas::AddEntityBounds(const Level& level, ECS::Entity entity, Bounds& bounds, bool withChildren) const
+{
+	const ECS::Registry& registry = level.GetRegistry();
+	if (const WorldTransformComponent* pWorld = registry.TryGet<WorldTransformComponent>(entity))
+	{
+		bool hasVisual = false;
+		glm::vec3 corners[4];
+		if (GetSpriteCorners(entity, corners))
+		{
+			for (const glm::vec3& corner : corners)
+				bounds.Add(corner);
+			hasVisual = true;
+		}
+
+		if (const MeshComponent* pMesh = registry.TryGet<MeshComponent>(entity))
+		{
+			if (const MeshAsset* pAsset = GetPickMesh(pMesh->mesh))
+			{
+				for (int i = 0; i < 8; ++i)
+				{
+					const glm::vec3 local((i & 1) ? pAsset->boundsMax.x : pAsset->boundsMin.x, (i & 2) ? pAsset->boundsMax.y : pAsset->boundsMin.y,
+						(i & 4) ? pAsset->boundsMax.z : pAsset->boundsMin.z);
+					bounds.Add(glm::vec3(pWorld->matrix * glm::vec4(local, 1.f)));
+				}
+				hasVisual = true;
+			}
+		}
+
+		if (!hasVisual)
+			bounds.Add(glm::vec3(pWorld->matrix[3]));
+	}
+
+	if (withChildren)
+	{
+		for (ECS::Entity child : level.GetChildren(entity))
+			AddEntityBounds(level, child, bounds, true);
+	}
+}
+
+void RSE::Canvas::FitBounds(const Bounds& bounds)
+{
+	if (!bounds.IsValid())
+		return;
+	// Something without a size (an empty entity) is shown about as big as a new sprite.
+	m_Camera.FitBox(bounds.min, bounds.max, 0.85f, 100.f);
+	m_DraggedEntity = ECS::NullEntity;
+}
+
+void RSE::Canvas::FollowLevel()
+{
+	Level* pLevel = Editor::Get()->GetLevel();
+	if (!pLevel || m_ImageSize.x < 1.f || m_ImageSize.y < 1.f)
+		return;
+
+	const uint64 generation = SceneManager::Get()->GetLevelGeneration();
+	const LevelDimension dimension = pLevel->GetSettings().dimension;
+	const bool newLevel = generation != m_LevelGeneration;
+	if (!newLevel && dimension == m_LevelDimension)
+		return;
+	m_LevelGeneration = generation;
+	m_LevelDimension = dimension;
+
+	// A new level gets a fresh view; a changed setting keeps the view's angle but shows the level the other way.
+	SetCameraMode(dimension == LevelDimension::TwoD ? EditorCamera::Mode::View2D : EditorCamera::Mode::View3D);
+	if (newLevel)
+		m_Camera.SetDefaultAngle();
+	FrameLevel();
 }
 
 void RSE::Canvas::CreateRenderTargets(uint32 width, uint32 height)
@@ -976,6 +1072,29 @@ void RSE::Canvas::CreateRenderTargets(uint32 width, uint32 height)
 	m_pDepthTarget = RHI::GetDevice()->CreateTexture(RHI::TextureDesc::DepthStencil("Canvas Depth", width, height, s_DepthFormat, 0.f));
 	if (!m_pDepthTarget)
 		RS_LOG_ERROR("Canvas: failed to create the depth target ({}x{}). The 3D view draws without a depth test.", width, height);
+}
+
+nlohmann::json RSE::Canvas::GetViewJson() const
+{
+	const glm::vec3 position = m_Camera.GetPosition();
+	nlohmann::json result = {
+		{"mode", m_Camera.Is2D() ? "2d" : "3d"},
+		{"center", { m_Camera.center.x, m_Camera.center.y }},
+		{"zoom", m_Camera.zoom},
+		{"target", { m_Camera.target.x, m_Camera.target.y, m_Camera.target.z }},
+		{"distance", m_Camera.distance},
+		{"yaw", m_Camera.yaw},
+		{"pitch", m_Camera.pitch},
+		{"cameraPosition", { position.x, position.y, position.z }},
+		{"viewPixels", { m_ImageSize.x, m_ImageSize.y }},
+	};
+	if (m_Camera.Is2D())
+	{
+		const glm::vec2 halfExtent = glm::vec2(m_ImageSize.x, m_ImageSize.y) * 0.5f / m_Camera.zoom;
+		result["visibleMin"] = { m_Camera.center.x - halfExtent.x, m_Camera.center.y - halfExtent.y };
+		result["visibleMax"] = { m_Camera.center.x + halfExtent.x, m_Camera.center.y + halfExtent.y };
+	}
+	return result;
 }
 
 void RSE::Canvas::RegisterRemoteCommands()
@@ -1016,26 +1135,31 @@ void RSE::Canvas::RegisterRemoteCommands()
 			if (params.contains("pitch"))
 				m_Camera.pitch = params["pitch"].get<float>();
 			m_Camera.Validate();
+			reply.Ok(GetViewJson());
+		});
 
-			const glm::vec3 position = m_Camera.GetPosition();
-			nlohmann::json result = {
-				{"mode", m_Camera.Is2D() ? "2d" : "3d"},
-				{"center", { m_Camera.center.x, m_Camera.center.y }},
-				{"zoom", m_Camera.zoom},
-				{"target", { m_Camera.target.x, m_Camera.target.y, m_Camera.target.z }},
-				{"distance", m_Camera.distance},
-				{"yaw", m_Camera.yaw},
-				{"pitch", m_Camera.pitch},
-				{"cameraPosition", { position.x, position.y, position.z }},
-				{"viewPixels", { m_ImageSize.x, m_ImageSize.y }},
-			};
-			if (m_Camera.Is2D())
+	RemoteControl::RegisterCommand({ "editor.frame",
+		"Fits something in the editor canvas, as the F key and the Frame Level button do: 'entity' (with its children), "
+		"or the whole level (its visible layers) without it. The answer is the view afterwards, as editor_canvas_view gives it.",
+		R"({"type":"object","properties":{"entity":{"type":"integer"}}})" },
+		[this](const nlohmann::json& params, RemoteControl::Reply reply)
+		{
+			Level* pLevel = Editor::Get()->GetLevel();
+			if (!pLevel)
 			{
-				const glm::vec2 halfExtent = glm::vec2(m_ImageSize.x, m_ImageSize.y) * 0.5f / m_Camera.zoom;
-				result["visibleMin"] = { m_Camera.center.x - halfExtent.x, m_Camera.center.y - halfExtent.y };
-				result["visibleMax"] = { m_Camera.center.x + halfExtent.x, m_Camera.center.y + halfExtent.y };
+				reply.Error("No level is open.");
+				return;
 			}
-			reply.Ok(result);
+			if (params.contains("entity") && !params["entity"].is_null())
+			{
+				const ECS::Entity entity = SceneRemote::ReadEntity(*pLevel, params["entity"]);
+				Bounds bounds;
+				AddEntityBounds(*pLevel, entity, bounds, true);
+				FitBounds(bounds);
+			}
+			else
+				FrameLevel();
+			reply.Ok(GetViewJson());
 		});
 
 	RemoteControl::RegisterCommand({ "editor.gizmo",

@@ -18,6 +18,22 @@ namespace RS
 		}
 	}
 
+	const char* LevelDimensionToString(LevelDimension dimension)
+	{
+		return dimension == LevelDimension::TwoD ? "2D" : "3D";
+	}
+
+	bool LevelDimensionFromString(const std::string& text, LevelDimension& outDimension)
+	{
+		if (text == "2D" || text == "2d")
+			outDimension = LevelDimension::TwoD;
+		else if (text == "3D" || text == "3d")
+			outDimension = LevelDimension::ThreeD;
+		else
+			return false;
+		return true;
+	}
+
 	Level::Level(const std::string& name)
 		: m_Name(name)
 	{

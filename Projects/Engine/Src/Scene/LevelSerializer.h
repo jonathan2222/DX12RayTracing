@@ -3,13 +3,15 @@
 /*
 	Saves levels to JSON files and loads them back.
 
-	A level file (".level.json", in the Levels asset folder by default) holds the level's name and its layers in draw
-	order. Each layer holds its root entities as trees: an entity has a name, its components and its children, in order.
+	A level file (".level.json", in the Levels asset folder by default) holds the level's name, its settings
+	(LevelSettings) and its layers in draw order. Each layer holds its root entities as trees: an entity has a name,
+	its components and its children, in order.
 
 		{
 			"format": "RSLevel",
 			"version": 1,
 			"name": "Main",
+			"settings": { "dimension": "3D" },
 			"layers": [
 				{
 					"name": "Default", "visible": true, "locked": false,
@@ -31,8 +33,8 @@
 	here. Components that are not reflected (the world transform, the hierarchy) are derived and not saved.
 
 	Loading is lenient where it can be: an unknown component, an unknown field or a value that does not fit is skipped
-	with a warning (the field keeps its default), so a level still opens after a component changes. A file that is not
-	a level, or whose structure is broken, fails to load and changes nothing.
+	with a warning (the field keeps its default), so a level still opens after a component changes. Missing settings
+	keep their defaults. A file that is not a level, or whose structure is broken, fails to load and changes nothing.
 */
 
 #include <nlohmann/json_fwd.hpp>

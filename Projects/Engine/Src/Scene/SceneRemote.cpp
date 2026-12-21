@@ -18,7 +18,7 @@ namespace RS::SceneRemote
 		using json = nlohmann::json;
 
 		const char* s_CommandNames[] = {
-			"scene.get_tree", "scene.component_types", "scene.new_level",
+			"scene.get_tree", "scene.component_types", "scene.new_level", "scene.update_level",
 			"scene.save_level", "scene.load_level", "scene.list_levels",
 			"scene.create_layer", "scene.update_layer", "scene.destroy_layer",
 			"scene.create_entity", "scene.get_entity", "scene.find_entity", "scene.set_components",
@@ -31,6 +31,19 @@ namespace RS::SceneRemote
 			if (!pLevel)
 				throw std::runtime_error("No level is open.");
 			return *pLevel;
+		}
+
+		json SettingsToJson(const LevelSettings& settings)
+		{
+			return json{ {"dimension", LevelDimensionToString(settings.dimension)} };
+		}
+
+		LevelDimension ReadDimension(const json& value)
+		{
+			LevelDimension dimension = LevelDimension::ThreeD;
+			if (!value.is_string() || !LevelDimensionFromString(value.get<std::string>(), dimension))
+				throw std::runtime_error("'dimension' must be \"2D\" or \"3D\".");
+			return dimension;
 		}
 
 		json LayerToJson(const Layer& layer)
@@ -152,7 +165,8 @@ namespace RS::SceneRemote
 					layers.push_back(std::move(layerJson));
 				}
 				SceneManager* pScene = SceneManager::Get();
-				return json{ {"level", level.GetName()}, {"path", pScene->GetActiveLevelPath()}, {"unsavedChanges", pScene->HasUnsavedChanges()},
+				return json{ {"level", level.GetName()}, {"settings", SettingsToJson(level.GetSettings())},
+					{"path", pScene->GetActiveLevelPath()}, {"unsavedChanges", pScene->HasUnsavedChanges()},
 					{"entityCount", level.GetEntityCount()}, {"layers", std::move(layers)} };
 			});
 
@@ -174,12 +188,34 @@ namespace RS::SceneRemote
 			});
 
 		Register("scene.new_level",
-			"Replaces the open level with an empty one that has a single layer, \"Default\". Unsaved changes are lost.",
-			R"({"type":"object","properties":{"name":{"type":"string"}}})",
+			"Replaces the open level with an empty one that has a single layer, \"Default\". Unsaved changes are lost. "
+			"'dimension' (\"2D\" or \"3D\", default 3D) is the kind of game: the editor shows a 2D level in its 2D view.",
+			R"({"type":"object","properties":{"name":{"type":"string"},"dimension":{"type":"string","enum":["2D","3D"]}}})",
 			[](const json& params) -> json
 			{
+				const LevelDimension dimension = params.contains("dimension") ? ReadDimension(params["dimension"]) : LevelDimension::ThreeD;
 				Level& level = SceneManager::Get()->NewLevel(params.value("name", std::string("Untitled")));
-				return json{ {"level", level.GetName()}, {"layer", level.GetLayers().front().id} };
+				level.GetSettings().dimension = dimension;
+				return json{ {"level", level.GetName()}, {"settings", SettingsToJson(level.GetSettings())}, {"layer", level.GetLayers().front().id} };
+			});
+
+		Register("scene.update_level",
+			"Changes the open level's name or settings. 'dimension' (\"2D\" or \"3D\") is the kind of game; the editor "
+			"switches its canvas to the matching view.",
+			R"({"type":"object","properties":{"name":{"type":"string"},"dimension":{"type":"string","enum":["2D","3D"]}}})",
+			[](const json& params) -> json
+			{
+				Level& level = RequireLevel();
+				// Check everything before changing anything.
+				const bool hasDimension = params.contains("dimension");
+				const LevelDimension dimension = hasDimension ? ReadDimension(params["dimension"]) : level.GetSettings().dimension;
+				if (params.contains("name") && (!params["name"].is_string() || params["name"].get<std::string>().empty()))
+					throw std::runtime_error("'name' must be a non-empty string.");
+
+				if (params.contains("name"))
+					level.SetName(params["name"].get<std::string>());
+				level.GetSettings().dimension = dimension;
+				return json{ {"level", level.GetName()}, {"settings", SettingsToJson(level.GetSettings())} };
 			});
 
 		Register("scene.save_level",

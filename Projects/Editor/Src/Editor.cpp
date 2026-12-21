@@ -11,6 +11,7 @@
 #include "Windows/Canvas.h"
 #include "Windows/Hierarchy.h"
 #include "Windows/Properties.h"
+#include "Windows/EditorWidgets.h"
 #include "Profiler/Profiler.h"
 #include "Render/Renderer.h"
 #include "Core/Remote/RemoteControl.h"
@@ -126,7 +127,7 @@ void RSE::Editor::Update()
     if (m_UnsavedChangesCheckTimer <= 0.f)
     {
         m_HasUnsavedChanges = pScene->HasUnsavedChanges();
-        m_UnsavedChangesCheckTimer = 0.5f;
+        m_UnsavedChangesCheckTimer = 0.25f;
     }
 
     // Drop a selection whose entity or layer is gone (deleted from a window, the console or a remote command).
@@ -188,7 +189,7 @@ void RSE::Editor::Render()
 
     ImGui::End();
 
-    HandleFileShortcuts();
+    HandleGlobalShortcuts();
     RenderUnsavedChangesPopup();
 
     for (EditorWindow* pWindow : m_EditorWindows)
@@ -262,6 +263,16 @@ void RSE::Editor::RenderMenuBar()
         {
             if (ImGui::MenuItem("New Level", "Ctrl+N"))
                 NewLevel();
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("An empty level of the same kind (2D or 3D) as the open one.");
+            if (ImGui::BeginMenu("New Level Of Kind"))
+            {
+                if (ImGui::MenuItem("2D Level"))
+                    NewLevel(RS::LevelDimension::TwoD);
+                if (ImGui::MenuItem("3D Level"))
+                    NewLevel(RS::LevelDimension::ThreeD);
+                ImGui::EndMenu();
+            }
             if (ImGui::MenuItem("Open Level...", "Ctrl+O"))
                 OpenLevel();
             if (ImGui::BeginMenu("Open Recent", !m_RecentLevels.empty()))
@@ -356,28 +367,43 @@ void RSE::Editor::RenderMenuBar()
 
 void RSE::Editor::RenderLevelStatus()
 {
-    // "Main* - Levels/Main.level.json" at the right end of the menu bar; '*' marks unsaved changes.
+    // "Main *   Main.level.json" at the right end of the menu bar: the level's name in bold, with '*' and in another
+    // color while it has unsaved changes, then its file.
     RS::Level* pLevel = GetLevel();
     if (!pLevel)
         return;
 
     const std::string& path = RS::SceneManager::Get()->GetActiveLevelPath();
-    std::string text = pLevel->GetName() + (m_HasUnsavedChanges ? "*" : "");
-    text += path.empty() ? "  (not saved)" : "  " + std::filesystem::path(path).filename().string();
+    const std::string name = pLevel->GetName() + (m_HasUnsavedChanges ? " *" : "");
+    const std::string file = path.empty() ? "(not saved)" : std::filesystem::path(path).filename().string();
 
-    const float width = ImGui::CalcTextSize(text.c_str()).x;
-    const float x = ImGui::GetWindowContentRegionMax().x - width - ImGui::GetStyle().ItemSpacing.x;
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float width = ImGui::CalcTextSize(name.c_str()).x + 1.f + style.ItemSpacing.x * 2.f + ImGui::CalcTextSize(file.c_str()).x;
+    const float x = ImGui::GetWindowContentRegionMax().x - width - style.ItemSpacing.x;
     if (x > ImGui::GetCursorPosX())
         ImGui::SetCursorPosX(x);
-    ImGui::TextDisabled("%s", text.c_str());
+
+    Widgets::TextBold(name, m_HasUnsavedChanges ? Widgets::UnsavedChangesColor() : style.Colors[ImGuiCol_Text]);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", m_HasUnsavedChanges ? "Unsaved changes (Ctrl+S to save)." : "No unsaved changes.");
+    ImGui::SameLine(0.f, style.ItemSpacing.x * 2.f);
+    ImGui::TextDisabled("%s", file.c_str());
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", path.empty() ? "The level has not been saved yet (Ctrl+S)." : path.c_str());
 }
 
-void RSE::Editor::HandleFileShortcuts()
+void RSE::Editor::HandleGlobalShortcuts()
 {
     const ImGuiIO& io = ImGui::GetIO();
-    if (!io.KeyCtrl || m_PendingLevelChange)
+    if (m_PendingLevelChange)
+        return;
+
+    // F focuses the selected entity from any window, but not while typing or while the right button flies the 3D camera
+    // (W/A/S/D/Q/E).
+    if (!io.WantTextInput && !io.KeyCtrl && !io.KeyAlt && !ImGui::IsMouseDown(ImGuiMouseButton_Right) && ImGui::IsKeyPressed(ImGuiKey_F, false))
+        FocusSelection();
+
+    if (!io.KeyCtrl)
         return;
 
     if (ImGui::IsKeyPressed(ImGuiKey_N, false))
@@ -393,9 +419,11 @@ void RSE::Editor::HandleFileShortcuts()
     }
 }
 
-void RSE::Editor::NewLevel()
+void RSE::Editor::NewLevel(std::optional<RS::LevelDimension> dimension)
 {
-    RequestLevelChange([]() { RS::SceneManager::Get()->NewLevel("Untitled"); });
+    RS::Level* pLevel = GetLevel();
+    const RS::LevelDimension kind = dimension.value_or(pLevel ? pLevel->GetSettings().dimension : RS::LevelDimension::ThreeD);
+    RequestLevelChange([kind]() { RS::SceneManager::Get()->NewLevel("Untitled").GetSettings().dimension = kind; });
 }
 
 void RSE::Editor::OpenLevel()
@@ -819,6 +847,15 @@ void RSE::Editor::HandleSelectionShortcuts()
         Defer([this]() { DuplicateSelection(); });
 }
 
+void RSE::Editor::FocusSelection()
+{
+    for (EditorWindow* pWindow : m_EditorWindows)
+    {
+        if (Canvas* pCanvas = dynamic_cast<Canvas*>(pWindow))
+            Defer([pCanvas]() { pCanvas->FrameSelection(); });
+    }
+}
+
 namespace
 {
     const char* s_EditorCommandNames[] = { "editor.select", "editor.get_selection" };
@@ -830,8 +867,8 @@ void RSE::Editor::RegisterRemoteCommands()
     using json = nlohmann::json;
     RS::RemoteControl::RegisterCommand({ "editor.select",
         "Selects an entity or a layer in the editor, as clicking it would: the Properties panel shows it. "
-        "Give 'entity' or 'layer'; neither clears the selection.",
-        R"({"type":"object","properties":{"entity":{"type":"integer"},"layer":{"type":"integer"}}})" },
+        "Give 'entity', 'layer' or 'level': true (the level's settings); none clears the selection.",
+        R"({"type":"object","properties":{"entity":{"type":"integer"},"layer":{"type":"integer"},"level":{"type":"boolean"}}})" },
         [this](const json& params, RS::RemoteControl::Reply reply)
         {
             RS::Level* pLevel = GetLevel();
@@ -841,13 +878,15 @@ void RSE::Editor::RegisterRemoteCommands()
                 m_Selection.SelectEntity(RS::SceneRemote::ReadEntity(*pLevel, params["entity"]));
             else if (params.contains("layer") && !params["layer"].is_null())
                 m_Selection.SelectLayer(RS::SceneRemote::ReadLayer(*pLevel, params["layer"]));
+            else if (params.value("level", false))
+                m_Selection.SelectLevel();
             else
                 m_Selection.Clear();
             reply.Ok({ {"selected", true} });
         });
 
     RS::RemoteControl::RegisterCommand({ "editor.get_selection",
-        "What is selected in the editor: an entity (with its components), a layer, or nothing.",
+        "What is selected in the editor: an entity (with its components), a layer, the level (its settings), or nothing.",
         R"({"type":"object","properties":{}})" },
         [this](const json&, RS::RemoteControl::Reply reply)
         {
@@ -856,6 +895,9 @@ void RSE::Editor::RegisterRemoteCommands()
                 reply.Ok({ {"kind", "entity"}, {"entity", RS::SceneRemote::EntityToJson(*pLevel, m_Selection.entity, true)} });
             else if (pLevel && m_Selection.kind == EditorSelection::Kind::Layer && pLevel->GetLayer(m_Selection.layer))
                 reply.Ok({ {"kind", "layer"}, {"layer", m_Selection.layer}, {"name", pLevel->GetLayer(m_Selection.layer)->name} });
+            else if (pLevel && m_Selection.kind == EditorSelection::Kind::Level)
+                reply.Ok({ {"kind", "level"}, {"name", pLevel->GetName()},
+                    {"dimension", RS::LevelDimensionToString(pLevel->GetSettings().dimension)} });
             else
                 reply.Ok({ {"kind", "none"} });
         });

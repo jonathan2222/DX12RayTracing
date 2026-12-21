@@ -357,6 +357,39 @@ TEST_CASE("Level save and load", "[Scene]")
 	CHECK(LevelSerializer::GetLevelNameFromPath("Other.json") == "Other");
 }
 
+TEST_CASE("Level settings", "[Scene]")
+{
+	Level level("Flat");
+	CHECK(level.GetSettings().dimension == LevelDimension::ThreeD); // The default.
+	level.GetSettings().dimension = LevelDimension::TwoD;
+
+	const nlohmann::json document = LevelSerializer::ToJson(level);
+	CHECK(document["settings"]["dimension"] == "2D");
+	LevelLoadResult loaded = LevelSerializer::FromJson(document);
+	REQUIRE(loaded);
+	CHECK(loaded.pLevel->GetSettings().Is2D());
+
+	// Files from before the settings existed open as 3D; a bad value is a warning, not a failure.
+	nlohmann::json old = document;
+	old.erase("settings");
+	LevelLoadResult fromOld = LevelSerializer::FromJson(old);
+	REQUIRE(fromOld);
+	CHECK(fromOld.warnings.empty());
+	CHECK(fromOld.pLevel->GetSettings().dimension == LevelDimension::ThreeD);
+
+	nlohmann::json bad = document;
+	bad["settings"]["dimension"] = "4D";
+	LevelLoadResult fromBad = LevelSerializer::FromJson(bad);
+	REQUIRE(fromBad);
+	CHECK(fromBad.warnings.size() == 1);
+
+	LevelDimension dimension = LevelDimension::ThreeD;
+	CHECK(LevelDimensionFromString("2d", dimension));
+	CHECK(dimension == LevelDimension::TwoD);
+	CHECK_FALSE(LevelDimensionFromString("flat", dimension));
+	CHECK(dimension == LevelDimension::TwoD);
+}
+
 TEST_CASE("SceneManager level files", "[Scene]")
 {
 	SceneManager* pScenes = SceneManager::Get();
@@ -429,6 +462,16 @@ TEST_CASE("Scene remote commands", "[Scene][RemoteControl]")
 	response = RemoteControl::ExecuteForTest("scene.move_entity", json{ {"entity", sword}, {"layer", ui} });
 	CHECK(response["result"]["layer"] == ui);
 	CHECK(response["result"]["parent"].is_null());
+
+	response = RemoteControl::ExecuteForTest("scene.update_level", json{ {"name", "Renamed"}, {"dimension", "2D"} });
+	REQUIRE(response.contains("result"));
+	CHECK(pScenes->GetActiveLevel()->GetName() == "Renamed");
+	CHECK(pScenes->GetActiveLevel()->GetSettings().Is2D());
+	response = RemoteControl::ExecuteForTest("scene.update_level", json{ {"name", "Bad"}, {"dimension", "4D"} });
+	CHECK(response.contains("error"));
+	CHECK(pScenes->GetActiveLevel()->GetName() == "Renamed"); // Nothing changed.
+	response = RemoteControl::ExecuteForTest("scene.get_tree");
+	CHECK(response["result"]["settings"]["dimension"] == "2D");
 
 	response = RemoteControl::ExecuteForTest("scene.destroy_entity", json{ {"entity", player} });
 	CHECK(response.contains("result"));

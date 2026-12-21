@@ -5,6 +5,7 @@
 #include "EditorWidgets.h"
 #include "GUI/IconsFontAwesome6.h"
 #include "Scene/ComponentReflection.h"
+#include "Scene/SceneManager.h"
 #include "Scene/Systems.h"
 #include "Render/MeshAsset.h"
 
@@ -19,7 +20,7 @@ namespace
 	float GetLabelColumnWidth()
 	{
 		float width = 0.f;
-		for (const char* label : { "Name", "Layer", "Parent", "Id", "Visible", "Locked", "Draw order", "Roots" })
+		for (const char* label : { "Name", "Layer", "Parent", "Id", "Visible", "Locked", "Draw order", "Roots", "Kind", "File", "Entities", "Layers" })
 			width = std::max(width, ImGui::CalcTextSize(label).x);
 		for (const ComponentInfo& info : ComponentReflection::GetAll())
 			for (const FieldInfo& field : info.fields)
@@ -86,8 +87,10 @@ void RSE::Properties::Render()
 		DrawEntity(*pLevel, selection.entity);
 	else if (pLevel && selection.kind == EditorSelection::Kind::Layer && pLevel->GetLayer(selection.layer))
 		DrawLayer(*pLevel, selection.layer);
+	else if (pLevel && selection.kind == EditorSelection::Kind::Level)
+		DrawLevel(*pLevel);
 	else
-		ImGui::TextDisabled("Select an entity or a layer in the Hierarchy or the Canvas.");
+		ImGui::TextDisabled("Select an entity or a layer in the Hierarchy or the Canvas,\nor the level's name in the Hierarchy for its settings.");
 
 	ImGui::End();
 }
@@ -192,6 +195,40 @@ void RSE::Properties::DrawEntity(Level& level, ECS::Entity entity)
 		if (!any)
 			ImGui::TextDisabled("The entity has every component.");
 		ImGui::EndPopup();
+	}
+	ImGui::PopID();
+}
+
+void RSE::Properties::DrawLevel(Level& level)
+{
+	ImGui::PushID("Level");
+	ImGui::TextDisabled(ICON_FA_MAP " Level");
+	if (BeginPropertyTable("Level"))
+	{
+		PropertyLabel("Name");
+		std::string name = level.GetName();
+		if (Widgets::InputString("##Name", name) && !name.empty())
+			level.SetName(name);
+
+		PropertyLabel("Kind");
+		LevelSettings& settings = level.GetSettings();
+		int kind = settings.Is2D() ? 0 : 1;
+		if (ImGui::Combo("##Kind", &kind, "2D game\0" "3D game\0"))
+			settings.dimension = kind == 0 ? LevelDimension::TwoD : LevelDimension::ThreeD;
+		ImGui::SetItemTooltip("How the level is shown: the Canvas opens a 2D level in its 2D view (the XY plane) and a 3D level in its\n"
+			"3D view. The level itself is 3D either way.");
+
+		PropertyLabel("File");
+		const std::string& path = SceneManager::Get()->GetActiveLevelPath();
+		ImGui::TextUnformatted(path.empty() ? "(not saved)" : std::filesystem::path(path).filename().string().c_str());
+		if (!path.empty())
+			ImGui::SetItemTooltip("%s", path.c_str());
+
+		PropertyLabel("Entities");
+		ImGui::Text("%d", (int)level.GetEntityCount());
+		PropertyLabel("Layers");
+		ImGui::Text("%d", (int)level.GetLayers().size());
+		ImGui::EndTable();
 	}
 	ImGui::PopID();
 }

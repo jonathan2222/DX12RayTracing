@@ -57,7 +57,17 @@ void RSE::Hierarchy::Render()
 
 	if (ImGui::BeginChild("Trees"))
 	{
-		ImGui::TextDisabled("%s", pLevel->GetName().c_str());
+		// The level's name, with '*' while it has unsaved changes. Click it for the level's settings.
+		const bool unsaved = pEditor->HasUnsavedChanges();
+		const ImVec2 namePos = ImGui::GetCursorScreenPos();
+		if (ImGui::Selectable("##Level", selection.IsLevel(), ImGuiSelectableFlags_AllowItemOverlap))
+			selection.SelectLevel();
+		const bool nameHovered = ImGui::IsItemHovered();
+		ImGui::SetCursorScreenPos(namePos);
+		Widgets::TextBold(std::string(pLevel->GetSettings().Is2D() ? "2D  " : "3D  ") + pLevel->GetName() + (unsaved ? " *" : ""),
+			unsaved ? Widgets::UnsavedChangesColor() : ImGui::GetStyleColorVec4(ImGuiCol_Text));
+		if (nameHovered)
+			ImGui::SetTooltip("%s\nClick for the level's settings.", unsaved ? "Unsaved changes (Ctrl+S to save)." : "No unsaved changes.");
 
 		const std::vector<Layer>& layers = pLevel->GetLayers();
 		for (int32 i = 0; i < (int32)layers.size(); ++i)
@@ -206,6 +216,8 @@ void RSE::Hierarchy::DrawEntity(Level& level, ECS::Entity entity)
 
 	if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen())
 		selection.SelectEntity(entity);
+	if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen())
+		Editor::Get()->FocusSelection();
 
 	if (ImGui::BeginDragDropSource())
 	{

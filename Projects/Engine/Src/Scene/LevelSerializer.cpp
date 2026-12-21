@@ -205,6 +205,9 @@ namespace RS
 			{"format", FormatName},
 			{"version", FormatVersion},
 			{"name", level.GetName()},
+			{"settings", {
+				{"dimension", LevelDimensionToString(level.GetSettings().dimension)},
+			}},
 			{"layers", std::move(layers)},
 		};
 	}
@@ -230,6 +233,19 @@ namespace RS
 				name = document["name"].get<std::string>();
 
 			auto pLevel = std::make_unique<Level>(name);
+			if (document.contains("settings"))
+			{
+				const json& settings = document["settings"];
+				if (!settings.is_object())
+					result.warnings.push_back("\"settings\" is not an object; using the default settings.");
+				else if (settings.contains("dimension"))
+				{
+					const json& dimension = settings["dimension"];
+					if (!dimension.is_string() || !LevelDimensionFromString(dimension.get<std::string>(), pLevel->GetSettings().dimension))
+						result.warnings.push_back("settings.dimension must be \"2D\" or \"3D\"; using " +
+							std::string(LevelDimensionToString(pLevel->GetSettings().dimension)) + ".");
+				}
+			}
 			if (document.contains("layers"))
 			{
 				Reader reader(result.warnings);

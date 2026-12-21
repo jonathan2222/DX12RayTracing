@@ -28,4 +28,20 @@ namespace RSE::Widgets
 			return ImGui::InputTextWithHint(label, hint, value.data(), value.capacity() + 1, flags, Detail::ResizeStringCallback, &value);
 		return ImGui::InputText(label, value.data(), value.capacity() + 1, flags, Detail::ResizeStringCallback, &value);
 	}
+
+	// Text in bold: the editor has no bold font, so the text is drawn twice, one pixel apart. It is one item (for
+	// IsItemHovered and tooltips).
+	inline void TextBold(const std::string& text, const ImVec4& color)
+	{
+		const ImVec2 pos = ImGui::GetCursorScreenPos();
+		const ImVec2 size = ImGui::CalcTextSize(text.c_str());
+		ImDrawList* pDrawList = ImGui::GetWindowDrawList();
+		const ImU32 packed = ImGui::GetColorU32(color);
+		pDrawList->AddText(pos, packed, text.c_str());
+		pDrawList->AddText(ImVec2(pos.x + 1.f, pos.y), packed, text.c_str());
+		ImGui::Dummy(ImVec2(size.x + 1.f, size.y));
+	}
+
+	// The color of a level name with unsaved changes.
+	inline ImVec4 UnsavedChangesColor() { return ImVec4(1.f, 0.72f, 0.25f, 1.f); }
 }

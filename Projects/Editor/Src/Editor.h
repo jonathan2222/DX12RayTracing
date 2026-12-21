@@ -12,10 +12,10 @@
 
 namespace RSE
 {
-	// What the user has selected in the editor: one entity, one layer or nothing.
+	// What the user has selected in the editor: one entity, one layer, the level itself (its settings) or nothing.
 	struct EditorSelection
 	{
-		enum class Kind { None, Entity, Layer };
+		enum class Kind { None, Entity, Layer, Level };
 
 		Kind				kind = Kind::None;
 		RS::ECS::Entity		entity;
@@ -24,10 +24,12 @@ namespace RSE
 
 		void SelectEntity(RS::ECS::Entity e) { kind = Kind::Entity; entity = e; layer = RS::InvalidLayerId; ++version; }
 		void SelectLayer(RS::LayerId id) { kind = Kind::Layer; entity = RS::ECS::NullEntity; layer = id; ++version; }
+		void SelectLevel() { kind = Kind::Level; entity = RS::ECS::NullEntity; layer = RS::InvalidLayerId; ++version; }
 		void Clear() { if (kind != Kind::None) ++version; kind = Kind::None; entity = RS::ECS::NullEntity; layer = RS::InvalidLayerId; }
 
 		bool IsEntity(RS::ECS::Entity e) const { return kind == Kind::Entity && entity == e; }
 		bool IsLayer(RS::LayerId id) const { return kind == Kind::Layer && layer == id; }
+		bool IsLevel() const { return kind == Kind::Level; }
 	};
 
 	class Editor
@@ -51,6 +53,8 @@ namespace RSE
 		// ---------------------------------------------- Level editing ----------------------------------------------
 		RS::Level* GetLevel();
 		EditorSelection& GetSelection() { return m_Selection; }
+		// Whether the level differs from its file (or from a new, empty level). Checked a few times a second.
+		bool HasUnsavedChanges() const { return m_HasUnsavedChanges; }
 
 		// Runs 'action' after every window has been drawn this frame. Windows use it to change the level while they
 		// iterate over it.
@@ -71,10 +75,13 @@ namespace RSE
 		void DuplicateSelection();
 		// Delete, Ctrl+D. Call from a window that has focus.
 		void HandleSelectionShortcuts();
+		// Fits the selected entity and its children in the Canvas view (F, from any window).
+		void FocusSelection();
 
 		// ----------------------------------------------- Level files -----------------------------------------------
 		// These ask to save unsaved changes first, and run after the windows are drawn (Defer).
-		void NewLevel();
+		// A new, empty level. Without a dimension it is the same kind (2D or 3D) as the open level.
+		void NewLevel(std::optional<RS::LevelDimension> dimension = std::nullopt);
 		void OpenLevel();							// Asks for a file.
 		void OpenLevel(const std::string& path);
 		// Saves to the level's file, or asks for one (SaveLevelAs) if it has none. Returns false if not saved.
@@ -87,7 +94,8 @@ namespace RSE
 		void RenderMenuBar();
 		void RenderLevelStatus();
 		void RenderUnsavedChangesPopup();
-		void HandleFileShortcuts();
+		// Ctrl+N/O/S, Ctrl+Shift+S and F, whichever window has focus.
+		void HandleGlobalShortcuts();
 		// Runs 'action' now if the level has no unsaved changes, otherwise after the user chose to save or discard them.
 		void RequestLevelChange(std::function<void()> action);
 		// Keeps the editor open if the window is closing with unsaved changes, and asks the user instead.

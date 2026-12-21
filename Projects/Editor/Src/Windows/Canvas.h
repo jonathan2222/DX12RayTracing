@@ -7,6 +7,9 @@
 
 #include "EditorCamera.h"
 #include "EditorWindow.h"
+#include "Scene/Level.h"
+
+#include <nlohmann/json_fwd.hpp>
 
 namespace RSE
 {
@@ -20,7 +23,11 @@ namespace RSE
 		  of an entity without a sprite. Drag to move it, parallel to the view.
 		- The selected entity shows a gizmo: W move, E rotate, R scale. Hold Ctrl to snap.
 		- Right click: add a sprite or an entity at the cursor, duplicate or delete.
-		- F: frame the selected entity. Delete and Ctrl+D as in the Hierarchy.
+		- F (in any editor window): focus the selected entity, fitting it and its children in the view. Delete and
+		  Ctrl+D as in the Hierarchy.
+
+		When a level opens, the view switches to the level's kind (LevelSettings: 2D or 3D) and frames all of it. It
+		switches again when that setting changes.
 
 		2D view (EditorCamera::Mode::View2D): orthographic, looking down -Z. Sprites are drawn in the level's draw order.
 		Right drag pans. The gizmo works in the XY plane.
@@ -41,11 +48,27 @@ namespace RSE
 		virtual void Init() override;
 		virtual void Release() override;
 
+		// Fits the selected entity, with its children, in the view. Does nothing without a selected entity.
+		void FrameSelection();
+		// Fits every entity of the visible layers in the view (all layers if those are empty). An empty level resets
+		// the view.
+		void FrameLevel();
+
 	protected:
 		virtual void Update() override;
 		virtual void Render() override;
 
 	private:
+		// A world space box that grows to hold points.
+		struct Bounds
+		{
+			glm::vec3 min = glm::vec3(FLT_MAX);
+			glm::vec3 max = glm::vec3(-FLT_MAX);
+
+			bool IsValid() const { return min.x <= max.x; }
+			void Add(const glm::vec3& point) { min = glm::min(min, point); max = glm::max(max, point); }
+		};
+
 		struct PickResult
 		{
 			RS::ECS::Entity	entity;
@@ -76,11 +99,18 @@ namespace RSE
 		// The CPU copy of a mesh for picking, loaded the first time it is asked for. Null if it cannot be loaded.
 		const RS::MeshAsset* GetPickMesh(const std::string& name) const;
 		bool IsEntityEditable(RS::ECS::Entity entity) const;
-		void FrameSelection();
+		// Adds what the entity shows to 'bounds': its sprite, its mesh's bounding box, or just its position if it has
+		// neither. With 'withChildren', its descendants too.
+		void AddEntityBounds(const RS::Level& level, RS::ECS::Entity entity, Bounds& bounds, bool withChildren) const;
+		void FitBounds(const Bounds& bounds);
+		// Follows the level: a new or loaded level, or a changed 2D/3D setting, switches the view and frames it.
+		void FollowLevel();
 		// Writes a new world matrix of an entity back to its TransformComponent.
 		void SetWorldMatrix(RS::ECS::Entity entity, const glm::mat4& world, GizmoOperation operation);
 
 		void RegisterRemoteCommands();
+		// The view as the editor.canvas_view and editor.frame commands answer it.
+		nlohmann::json GetViewJson() const;
 
 	private:
 		RS::SpriteRenderer						m_SpriteRenderer;
@@ -94,6 +124,8 @@ namespace RSE
 
 		EditorCamera							m_Camera;
 		bool									m_ShowGrid = true;
+		uint64									m_LevelGeneration = 0;		// SceneManager's, of the level the view was set up for.
+		RS::LevelDimension						m_LevelDimension = RS::LevelDimension::ThreeD;
 
 		// Where the image was drawn last frame, for converting between screen and viewport pixels.
 		ImVec2									m_ImageMin = ImVec2(0, 0);

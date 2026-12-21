@@ -23,6 +23,26 @@ namespace RS
 		std::vector<ECS::Entity> roots;			// In order; later roots are drawn on top.
 	};
 
+	// Whether the game the level belongs to is 2D or 3D. The level itself is always 3D; this tells tools how to show it:
+	// the editor opens a 2D level in its orthographic view of the XY plane and a 3D level in its perspective view.
+	enum class LevelDimension : uint8
+	{
+		TwoD,
+		ThreeD,
+	};
+
+	const char* LevelDimensionToString(LevelDimension dimension);	// "2D" or "3D".
+	// "2D" or "3D" (case does not matter). False, changing nothing, for anything else.
+	bool LevelDimensionFromString(const std::string& text, LevelDimension& outDimension);
+
+	// Settings of a level as a whole, saved with it (Scene/LevelSerializer.h).
+	struct LevelSettings
+	{
+		LevelDimension dimension = LevelDimension::ThreeD;
+
+		bool Is2D() const { return dimension == LevelDimension::TwoD; }
+	};
+
 	/*
 		A level: the entities (in an ECS registry), the layers that order them, and the systems that update them.
 
@@ -43,6 +63,9 @@ namespace RS
 
 		const std::string& GetName() const { return m_Name; }
 		void SetName(const std::string& name) { m_Name = name; }
+
+		LevelSettings& GetSettings() { return m_Settings; }
+		const LevelSettings& GetSettings() const { return m_Settings; }
 
 		ECS::Registry& GetRegistry() { return m_Registry; }
 		const ECS::Registry& GetRegistry() const { return m_Registry; }
@@ -108,6 +131,7 @@ namespace RS
 
 	private:
 		std::string				m_Name;
+		LevelSettings			m_Settings;
 		ECS::Registry			m_Registry;
 		ECS::SystemScheduler	m_Systems;
 		std::vector<Layer>		m_Layers;

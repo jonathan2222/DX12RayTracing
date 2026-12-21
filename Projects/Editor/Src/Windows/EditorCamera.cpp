@@ -14,6 +14,7 @@ namespace
 	const float s_MaxPitch = 89.f;
 	const float s_OrbitDegreesPerPixel = 0.3f;
 	const float s_ZoomPerStep = 1.15f;
+	const float s_PointExtent = 1e-4f;	// FitBox: a box no bigger than this is a point.
 }
 
 void RSE::EditorCamera::SetViewportSize(float width, float height)
@@ -202,6 +203,71 @@ void RSE::EditorCamera::Frame(const glm::vec3& frameCenter, float radius)
 	zoom = 0.5f * std::min(m_ViewportSize.x, m_ViewportSize.y) / (2.f * radius);
 	distance = ZoomToDistance(zoom);
 	Validate();
+}
+
+void RSE::EditorCamera::FitBox(const glm::vec3& boxMin, const glm::vec3& boxMax, float fill, float pointSize)
+{
+	glm::vec3 lo = glm::min(boxMin, boxMax);
+	glm::vec3 hi = glm::max(boxMin, boxMax);
+	const glm::vec3 boxCenter = (lo + hi) * 0.5f;
+	fill = std::clamp(fill, 0.1f, 1.f);
+
+	if (Is2D())
+	{
+		// Only the XY rectangle matters to the orthographic view. A line fits by its length; a point gets 'pointSize'.
+		glm::vec2 size = glm::vec2(hi - lo);
+		if (std::max(size.x, size.y) <= s_PointExtent)
+			size = glm::vec2(pointSize);
+		size = glm::max(size, glm::vec2(1e-3f));
+		center = glm::vec2(boxCenter);
+		zoom = std::min(m_ViewportSize.x * fill / size.x, m_ViewportSize.y * fill / size.y);
+		target = glm::vec3(center, 0.f);
+		distance = ZoomToDistance(zoom);
+		Validate();
+		return;
+	}
+
+	// A point (an entity with nothing to show) gets 'pointSize', so it is not zoomed into infinitely. A flat box (a
+	// sprite, a ground plane) keeps its real shape: its other axes give it a size.
+	const glm::vec3 extent = hi - lo;
+	if (std::max({ extent.x, extent.y, extent.z }) <= s_PointExtent)
+	{
+		lo = boxCenter - glm::vec3(pointSize * 0.5f);
+		hi = boxCenter + glm::vec3(pointSize * 0.5f);
+	}
+
+	// The camera sits at target - forward * distance. A corner at r = corner - target is at depth distance + dot(r, F)
+	// and must satisfy |dot(r, R)| <= depth * tanX and |dot(r, U)| <= depth * tanY. The smallest distance that holds
+	// for all eight corners fits the box.
+	const glm::vec3 forward = GetForward();
+	const glm::vec3 right = GetRight();
+	const glm::vec3 up = GetUp();
+	const float tanY = std::tan(glm::radians(fovY) * 0.5f) * fill;
+	const float tanX = tanY * GetAspect();
+	float needed = MinDistance;
+	for (int i = 0; i < 8; ++i)
+	{
+		const glm::vec3 corner((i & 1) ? hi.x : lo.x, (i & 2) ? hi.y : lo.y, (i & 4) ? hi.z : lo.z);
+		const glm::vec3 r = corner - boxCenter;
+		const float x = std::abs(glm::dot(r, right));
+		const float y = std::abs(glm::dot(r, up));
+		const float z = glm::dot(r, forward);
+		needed = std::max(needed, x / tanX - z);
+		needed = std::max(needed, y / tanY - z);
+		needed = std::max(needed, 1.f - z);	// The whole box in front of the camera.
+	}
+
+	target = boxCenter;
+	distance = needed;
+	center = glm::vec2(boxCenter);
+	zoom = DistanceToZoom(distance);
+	Validate();
+}
+
+void RSE::EditorCamera::SetDefaultAngle()
+{
+	yaw = 30.f;
+	pitch = 25.f;	// Positive pitch looks down.
 }
 
 void RSE::EditorCamera::Reset()

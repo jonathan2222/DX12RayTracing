@@ -67,6 +67,13 @@ namespace RSE
 		void Move(const glm::vec3& localDelta);
 		// Centers the view on a sphere and zooms so it fills about half of the view.
 		void Frame(const glm::vec3& center, float radius);
+		// Centers the view on a world space box and zooms so it just fits, with a margin: 'fill' is the part of the
+		// view's width or height the box may take (the tighter of the two). The 3D view keeps its angle and moves back
+		// until all eight corners are inside the view; the 2D view fits the box's XY rectangle. A point (a box with no
+		// size) is shown as a box 'pointSize' across.
+		void FitBox(const glm::vec3& boxMin, const glm::vec3& boxMax, float fill = 0.85f, float pointSize = 100.f);
+		// The angle the 3D view starts with when a level opens: from the front, a little above and to the side.
+		void SetDefaultAngle();
 		void Reset();
 
 		// ---- State, for saving and the remote commands. ----
