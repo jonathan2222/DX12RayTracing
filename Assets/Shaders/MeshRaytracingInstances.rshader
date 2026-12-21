@@ -12,7 +12,8 @@ struct MeshInstance
     float4 world2;
     float4 color;
     uint batch;
-    uint3 padding;
+    uint flags;             // 1: casts shadows.
+    uint2 padding;
 };
 
 struct MeshBatch
@@ -64,7 +65,9 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
     result.transform0 = instance.world0;
     result.transform1 = instance.world1;
     result.transform2 = instance.world2;
-    result.instanceIdAndMask = (id.x & 0xFFFFFF) | (0xFF << 24); // The ID is the mesh instance.
+    // The ID is the mesh instance. A mesh that casts no shadow gets mask 0, so no ray ever hits it.
+    const uint mask = (instance.flags & 1) ? 0xFF : 0;
+    result.instanceIdAndMask = (id.x & 0xFFFFFF) | (mask << 24);
     result.hitGroupAndFlags = 0;
     result.structure = batch.structure;
     raytracingInstances[batch.firstRaytracingInstance + id.x - batches[instance.batch].firstInstance] = result;

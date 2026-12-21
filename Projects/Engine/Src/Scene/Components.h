@@ -72,7 +72,7 @@ namespace RS
 		std::string	texture;						// File in the Textures folder, or an application texture ("@Name").
 													// Empty: plain color.
 		glm::vec4	color = glm::vec4(1.f);			// Multiplied with the texture.
-		bool		castShadows = true;				// For the shadow passes to come.
+		bool		castShadows = true;				// Ray traced shadows (MeshRenderer).
 		bool		visible = true;
 	};
 }

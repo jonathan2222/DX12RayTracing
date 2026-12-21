@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Graphics/RHI/RHI.h"
+#include "Render/MeshAsset.h"
 #include "Scene/MeshRenderer.h"
 #include "Scene/SpriteRenderer.h"
 
@@ -15,8 +16,8 @@ namespace RSE
 
 		Both views:
 		- Mouse wheel: zoom around the cursor. Middle mouse drag: pan.
-		- Left click: select the sprite under the cursor (hidden and locked layers are skipped), or the marker of an
-		  entity without a sprite. Drag to move it, parallel to the view.
+		- Left click: select the sprite or mesh under the cursor (hidden and locked layers are skipped), or the marker
+		  of an entity without a sprite. Drag to move it, parallel to the view.
 		- The selected entity shows a gizmo: W move, E rotate, R scale. Hold Ctrl to snap.
 		- Right click: add a sprite or an entity at the cursor, duplicate or delete.
 		- F: frame the selected entity. Delete and Ctrl+D as in the Hierarchy.
@@ -24,7 +25,7 @@ namespace RSE
 		2D view (EditorCamera::Mode::View2D): orthographic, looking down -Z. Sprites are drawn in the level's draw order.
 		Right drag pans. The gizmo works in the XY plane.
 
-		3D view: perspective. Sprites are sorted by depth and depth tested. Right drag or Alt + left drag orbits,
+		3D view: perspective, with the grid on the XZ plane (Y up). Sprites are sorted by depth and depth tested. Right drag or Alt + left drag orbits,
 		Shift + right drag pans, and W/A/S/D/Q/E move the camera while the right button is held.
 
 		The level is rendered in Update() into an offscreen texture that follows the window size; Render() shows it and
@@ -66,11 +67,14 @@ namespace RSE
 		void DrawWorldLine(ImDrawList* pDrawList, const glm::mat4& viewProjection, const glm::vec3& a, const glm::vec3& b, ImU32 color, float thickness = 1.f) const;
 		glm::vec2 ScreenToViewport(const ImVec2& screen) const;
 		ImVec2 ViewportToScreen(const glm::vec2& viewport) const;
-		// The point under the cursor on the plane Z = 0, or the camera's focus if the ray misses it.
+		// The point under the cursor on the ground plane (Z = 0 in 2D, Y = 0 in 3D), or the camera's focus if the ray
+		// misses it.
 		glm::vec3 GetPointOnGround(const glm::vec2& viewportPixel) const;
 		PickResult PickEntity(const glm::vec2& viewportPixel) const;
 		// The four corners of the entity's sprite in world space. False if it has no sprite.
 		bool GetSpriteCorners(RS::ECS::Entity entity, glm::vec3 outCorners[4]) const;
+		// The CPU copy of a mesh for picking, loaded the first time it is asked for. Null if it cannot be loaded.
+		const RS::MeshAsset* GetPickMesh(const std::string& name) const;
 		bool IsEntityEditable(RS::ECS::Entity entity) const;
 		void FrameSelection();
 		// Writes a new world matrix of an entity back to its TransformComponent.
@@ -102,6 +106,10 @@ namespace RSE
 		bool									m_Orbiting = false;	// Alt + left drag.
 
 		glm::vec3								m_ContextMenuWorld = glm::vec3(0.f);
+
+		// Meshes by MeshComponent name, on the CPU, for picking (the MeshRegistry keeps only the GPU copy). Null
+		// entries are meshes that could not be loaded, so they are not tried again.
+		mutable std::unordered_map<std::string, std::shared_ptr<const RS::MeshAsset>> m_PickMeshes;
 
 		// Gizmo of the selected entity.
 		GizmoOperation							m_GizmoOperation = GizmoOperation::Translate;

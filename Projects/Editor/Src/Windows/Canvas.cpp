@@ -34,6 +34,75 @@ namespace
 		return outT >= 0.f;
 	}
 
+	// Where a ray enters an axis aligned box, as a distance along the ray (0 if it starts inside). False if it misses.
+	bool IntersectBox(const glm::vec3& origin, const glm::vec3& direction, const glm::vec3& boxMin, const glm::vec3& boxMax, float& outT)
+	{
+		float tMin = 0.f;
+		float tMax = std::numeric_limits<float>::max();
+		for (int axis = 0; axis < 3; ++axis)
+		{
+			if (std::abs(direction[axis]) < 1e-12f)
+			{
+				if (origin[axis] < boxMin[axis] || origin[axis] > boxMax[axis])
+					return false;
+				continue;
+			}
+			const float inverse = 1.f / direction[axis];
+			float t0 = (boxMin[axis] - origin[axis]) * inverse;
+			float t1 = (boxMax[axis] - origin[axis]) * inverse;
+			if (t0 > t1)
+				std::swap(t0, t1);
+			tMin = std::max(tMin, t0);
+			tMax = std::min(tMax, t1);
+			if (tMin > tMax)
+				return false;
+		}
+		outT = tMin;
+		return true;
+	}
+
+	// Where a ray hits a triangle from either side, as a distance along the ray (Moller-Trumbore).
+	bool IntersectTriangle(const glm::vec3& origin, const glm::vec3& direction, const glm::vec3& a, const glm::vec3& b, const glm::vec3& c, float& outT)
+	{
+		const glm::vec3 edge1 = b - a;
+		const glm::vec3 edge2 = c - a;
+		const glm::vec3 p = glm::cross(direction, edge2);
+		const float determinant = glm::dot(edge1, p);
+		if (std::abs(determinant) < 1e-12f)
+			return false;
+		const float inverse = 1.f / determinant;
+		const glm::vec3 s = origin - a;
+		const float u = glm::dot(s, p) * inverse;
+		if (u < 0.f || u > 1.f)
+			return false;
+		const glm::vec3 q = glm::cross(s, edge1);
+		const float v = glm::dot(direction, q) * inverse;
+		if (v < 0.f || u + v > 1.f)
+			return false;
+		outT = glm::dot(edge2, q) * inverse;
+		return outT >= 0.f;
+	}
+
+	// The nearest hit of a ray (in the mesh's space) on a mesh. Bounds first, so most misses cost one box test.
+	bool IntersectMesh(const glm::vec3& origin, const glm::vec3& direction, const RS::MeshAsset& mesh, float& outT)
+	{
+		float t = 0.f;
+		if (!IntersectBox(origin, direction, mesh.boundsMin, mesh.boundsMax, t))
+			return false;
+		bool hit = false;
+		outT = std::numeric_limits<float>::max();
+		for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3)
+		{
+			if (IntersectTriangle(origin, direction, mesh.positions[mesh.indices[i]], mesh.positions[mesh.indices[i + 1]],
+				mesh.positions[mesh.indices[i + 2]], t) && t < outT)
+			{
+				outT = t;
+				hit = true;
+			}
+		}
+		return hit;
+	}
+
 	// Brings an angle to within 180 degrees of 'reference'.
 	float NearestAngle(float angle, float reference)
 	{
@@ -328,7 +397,7 @@ void RSE::Canvas::DrawToolbar()
 		if (mouse.x >= m_ImageMin.x && mouse.y >= m_ImageMin.y && mouse.x < m_ImageMin.x + m_ImageSize.x && mouse.y < m_ImageMin.y + m_ImageSize.y)
 		{
 			const glm::vec3 world = GetPointOnGround(ScreenToViewport(mouse));
-			ImGui::TextDisabled("|  %.1f, %.1f", world.x, world.y);
+			ImGui::TextDisabled("|  %.1f, %.1f", world.x, m_Camera.Is2D() ? world.y : world.z);
 		}
 	}
 	ImGui::EndMenuBar();
@@ -512,23 +581,30 @@ void RSE::Canvas::DrawWorldLine(ImDrawList* pDrawList, const glm::mat4& viewProj
 
 void RSE::Canvas::DrawGrid(ImDrawList* pDrawList) const
 {
-	// Lines on the XY plane at a power of ten of world units, at least ~40 pixels apart at the focus. Every tenth line
-	// is brighter.
+	// Lines on the ground plane (XY in 2D, XZ in 3D) at a power of ten of world units, at least ~40 pixels apart at the
+	// focus. Every tenth line is brighter.
 	const float step = std::pow(10.f, std::ceil(std::log10(40.f / m_Camera.GetPixelsPerUnit())));
 	const glm::mat4 viewProjection = m_Camera.GetViewProjection();
 	const ImU32 minorColor = IM_COL32(255, 255, 255, 14);
 	const ImU32 majorColor = IM_COL32(255, 255, 255, 34);
+	const bool is2D = m_Camera.Is2D();
+
+	// The plane's two axes in world space: (u, v) maps to u * axisU + v * axisV.
+	const glm::vec3 axisU(1.f, 0.f, 0.f);
+	const glm::vec3 axisV = is2D ? glm::vec3(0.f, 1.f, 0.f) : glm::vec3(0.f, 0.f, 1.f);
+	const auto toPlane = [&](const glm::vec3& p) { return glm::vec2(glm::dot(p, axisU), glm::dot(p, axisV)); };
+	const auto toWorld = [&](float u, float v) { return axisU * u + axisV * v; };
 
 	glm::vec2 gridMin, gridMax;
-	if (m_Camera.Is2D())
+	if (is2D)
 	{
-		gridMin = glm::vec2(m_Camera.GetRay(glm::vec2(0.f, m_ImageSize.y)).origin);
-		gridMax = glm::vec2(m_Camera.GetRay(glm::vec2(m_ImageSize.x, 0.f)).origin);
+		gridMin = toPlane(m_Camera.GetRay(glm::vec2(0.f, m_ImageSize.y)).origin);
+		gridMax = toPlane(m_Camera.GetRay(glm::vec2(m_ImageSize.x, 0.f)).origin);
 	}
 	else
 	{
 		// A square around where the view meets the plane, wide enough to reach far past the target.
-		const glm::vec2 gridCenter = glm::vec2(GetPointOnGround(glm::vec2(m_ImageSize.x, m_ImageSize.y) * 0.5f));
+		const glm::vec2 gridCenter = toPlane(GetPointOnGround(glm::vec2(m_ImageSize.x, m_ImageSize.y) * 0.5f));
 		const float halfExtent = std::min(std::max(m_Camera.distance * 4.f, step * 20.f), step * 150.f);
 		gridMin = gridCenter - glm::vec2(halfExtent);
 		gridMax = gridCenter + glm::vec2(halfExtent);
@@ -536,26 +612,29 @@ void RSE::Canvas::DrawGrid(ImDrawList* pDrawList) const
 	gridMin = glm::floor(gridMin / step) * step;
 	gridMax = glm::ceil(gridMax / step) * step;
 
-	for (float x = gridMin.x; x <= gridMax.x; x += step)
+	for (float u = gridMin.x; u <= gridMax.x; u += step)
 	{
-		const bool major = std::fmod(std::abs(std::round(x / step)), 10.f) == 0.f;
-		DrawWorldLine(pDrawList, viewProjection, glm::vec3(x, gridMin.y, 0.f), glm::vec3(x, gridMax.y, 0.f), major ? majorColor : minorColor);
+		const bool major = std::fmod(std::abs(std::round(u / step)), 10.f) == 0.f;
+		DrawWorldLine(pDrawList, viewProjection, toWorld(u, gridMin.y), toWorld(u, gridMax.y), major ? majorColor : minorColor);
 	}
-	for (float y = gridMin.y; y <= gridMax.y; y += step)
+	for (float v = gridMin.y; v <= gridMax.y; v += step)
 	{
-		const bool major = std::fmod(std::abs(std::round(y / step)), 10.f) == 0.f;
-		DrawWorldLine(pDrawList, viewProjection, glm::vec3(gridMin.x, y, 0.f), glm::vec3(gridMax.x, y, 0.f), major ? majorColor : minorColor);
+		const bool major = std::fmod(std::abs(std::round(v / step)), 10.f) == 0.f;
+		DrawWorldLine(pDrawList, viewProjection, toWorld(gridMin.x, v), toWorld(gridMax.x, v), major ? majorColor : minorColor);
 	}
 
-	// World axes: X red, Y green, Z blue (3D only, it points at the 2D camera).
+	// World axes: X red, Y green, Z blue. The axis the camera looks along in 2D (Z) is not drawn.
+	const ImU32 colorX = IM_COL32(220, 80, 80, 110);
+	const ImU32 colorY = IM_COL32(80, 220, 80, 110);
+	const ImU32 colorZ = IM_COL32(80, 120, 240, 110);
 	if (gridMin.y <= 0.f && gridMax.y >= 0.f)
-		DrawWorldLine(pDrawList, viewProjection, glm::vec3(gridMin.x, 0.f, 0.f), glm::vec3(gridMax.x, 0.f, 0.f), IM_COL32(220, 80, 80, 110));
+		DrawWorldLine(pDrawList, viewProjection, toWorld(gridMin.x, 0.f), toWorld(gridMax.x, 0.f), colorX);
 	if (gridMin.x <= 0.f && gridMax.x >= 0.f)
-		DrawWorldLine(pDrawList, viewProjection, glm::vec3(0.f, gridMin.y, 0.f), glm::vec3(0.f, gridMax.y, 0.f), IM_COL32(80, 220, 80, 110));
-	if (!m_Camera.Is2D())
+		DrawWorldLine(pDrawList, viewProjection, toWorld(0.f, gridMin.y), toWorld(0.f, gridMax.y), is2D ? colorY : colorZ);
+	if (!is2D)
 	{
-		const float zExtent = (gridMax.x - gridMin.x) * 0.25f;
-		DrawWorldLine(pDrawList, viewProjection, glm::vec3(0.f, 0.f, -zExtent), glm::vec3(0.f, 0.f, zExtent), IM_COL32(80, 120, 240, 110));
+		const float yExtent = (gridMax.x - gridMin.x) * 0.25f;
+		DrawWorldLine(pDrawList, viewProjection, glm::vec3(0.f, -yExtent, 0.f), glm::vec3(0.f, yExtent, 0.f), colorY);
 	}
 }
 
@@ -594,6 +673,29 @@ void RSE::Canvas::DrawSelection(ImDrawList* pDrawList) const
 		const glm::mat4 viewProjection = m_Camera.GetViewProjection();
 		for (int i = 0; i < 4; ++i)
 			DrawWorldLine(pDrawList, viewProjection, corners[i], corners[(i + 1) % 4], s_SelectionColor, 2.f);
+	}
+
+	// A mesh: its bounding box.
+	const ECS::Registry& registry = pLevel->GetRegistry();
+	const MeshComponent* pMesh = registry.TryGet<MeshComponent>(selection.entity);
+	const WorldTransformComponent* pMeshWorld = registry.TryGet<WorldTransformComponent>(selection.entity);
+	if (pMesh && pMesh->visible && pMeshWorld)
+	{
+		if (const MeshAsset* pAsset = GetPickMesh(pMesh->mesh))
+		{
+			const glm::mat4 viewProjection = m_Camera.GetViewProjection();
+			glm::vec3 boxCorners[8];
+			for (int i = 0; i < 8; ++i)
+			{
+				const glm::vec3 local((i & 1) ? pAsset->boundsMax.x : pAsset->boundsMin.x, (i & 2) ? pAsset->boundsMax.y : pAsset->boundsMin.y,
+					(i & 4) ? pAsset->boundsMax.z : pAsset->boundsMin.z);
+				boxCorners[i] = glm::vec3(pMeshWorld->matrix * glm::vec4(local, 1.f));
+			}
+			for (int i = 0; i < 8; ++i)
+				for (int bit : { 1, 2, 4 })
+					if (!(i & bit))
+						DrawWorldLine(pDrawList, viewProjection, boxCorners[i], boxCorners[i | bit], s_SelectionColor, 1.5f);
+		}
 	}
 
 	// The entity's origin, also for entities without a sprite.
@@ -707,7 +809,8 @@ glm::vec3 RSE::Canvas::GetPointOnGround(const glm::vec2& viewportPixel) const
 	const Ray ray = m_Camera.GetRay(viewportPixel);
 	float t = 0.f;
 	// Too far away (looking almost along the plane) is no use for placing things.
-	if (IntersectPlane(ray, glm::vec3(0.f), glm::vec3(0.f, 0.f, 1.f), t) && (m_Camera.Is2D() || t < m_Camera.distance * 50.f))
+	const glm::vec3 normal = m_Camera.Is2D() ? glm::vec3(0.f, 0.f, 1.f) : glm::vec3(0.f, 1.f, 0.f);
+	if (IntersectPlane(ray, glm::vec3(0.f), normal, t) && (m_Camera.Is2D() || t < m_Camera.distance * 50.f))
 		return ray.origin + ray.direction * t;
 	return m_Camera.GetFocus();
 }
@@ -725,6 +828,16 @@ bool RSE::Canvas::GetSpriteCorners(ECS::Entity entity, glm::vec3 outCorners[4]) 
 	for (int i = 0; i < 4; ++i)
 		outCorners[i] = glm::vec3(pWorld->matrix * glm::vec4(s_Corners[i] * pSprite->size, 0.f, 1.f));
 	return true;
+}
+
+const MeshAsset* RSE::Canvas::GetPickMesh(const std::string& name) const
+{
+	if (name.empty())
+		return nullptr;
+	auto it = m_PickMeshes.find(name);
+	if (it == m_PickMeshes.end())
+		it = m_PickMeshes.emplace(name, MeshAsset::Load(name)).first;
+	return it->second.get();
 }
 
 bool RSE::Canvas::IsEntityEditable(ECS::Entity entity) const
@@ -760,9 +873,32 @@ RSE::Canvas::PickResult RSE::Canvas::PickEntity(const glm::vec2& viewportPixel) 
 			if (!pWorld)
 				return;
 
+			// Meshes: the ray against the triangles, in the mesh's own space.
+			const MeshComponent* pMesh = registry.TryGet<MeshComponent>(entity);
+			bool hasMesh = false;
+			if (pMesh && pMesh->visible && std::abs(glm::determinant(pWorld->matrix)) >= 1e-12f)
+			{
+				if (const MeshAsset* pAsset = GetPickMesh(pMesh->mesh))
+				{
+					hasMesh = true;
+					const glm::mat4 toLocal = glm::inverse(pWorld->matrix);
+					const glm::vec3 localOrigin = glm::vec3(toLocal * glm::vec4(ray.origin, 1.f));
+					const glm::vec3 localDirection = glm::vec3(toLocal * glm::vec4(ray.direction, 0.f));
+					float t = 0.f; // Same scale as the world ray: comparable with the sprites.
+					if (IntersectMesh(localOrigin, localDirection, *pAsset, t) && (is2D || t <= pickedT * 1.0001f))
+					{
+						picked.entity = entity;
+						picked.point = ray.origin + ray.direction * t;
+						pickedT = std::min(t, pickedT);
+					}
+				}
+			}
+
 			const SpriteComponent* pSprite = registry.TryGet<SpriteComponent>(entity);
 			if (!pSprite)
 			{
+				if (hasMesh)
+					return; // Picked by its triangles, not its marker.
 				glm::vec2 pixel;
 				if (m_Camera.WorldToViewport(glm::vec3(pWorld->matrix[3]), pixel))
 				{

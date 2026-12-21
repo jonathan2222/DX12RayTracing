@@ -14,12 +14,25 @@ using namespace RS;
 
 namespace
 {
+	// Width of the label column: the widest label any table of the panel shows, so no label is cut off and the
+	// widgets of every table line up.
+	float GetLabelColumnWidth()
+	{
+		float width = 0.f;
+		for (const char* label : { "Name", "Layer", "Parent", "Id", "Visible", "Locked", "Draw order", "Roots" })
+			width = std::max(width, ImGui::CalcTextSize(label).x);
+		for (const ComponentInfo& info : ComponentReflection::GetAll())
+			for (const FieldInfo& field : info.fields)
+				width = std::max(width, ImGui::CalcTextSize(field.name.c_str()).x);
+		return width + ImGui::GetStyle().ItemSpacing.x;
+	}
+
 	// A two column table: labels on the left, widgets filling the right.
 	bool BeginPropertyTable(const char* id)
 	{
 		if (!ImGui::BeginTable(id, 2, ImGuiTableFlags_SizingStretchProp))
 			return false;
-		ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 80.f);
+		ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, GetLabelColumnWidth());
 		ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
 		return true;
 	}

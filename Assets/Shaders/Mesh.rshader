@@ -16,7 +16,8 @@ struct MeshInstance
     float4 world2;
     float4 color;
     uint batch;
-    uint3 padding;
+    uint flags;             // 1: casts shadows.
+    uint2 padding;
 };
 
 struct MeshBatch

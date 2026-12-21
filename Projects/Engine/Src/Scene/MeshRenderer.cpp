@@ -26,9 +26,11 @@ namespace RS
 			glm::vec4 world[3];		// The top three rows of the world matrix.
 			glm::vec4 color;
 			uint32 batch;
-			uint32 padding[3];
+			uint32 flags;			// GpuMeshInstanceFlag_*.
+			uint32 padding[2];
 		};
 		static_assert(sizeof(GpuMeshInstance) == 80);
+		constexpr uint32 GpuMeshInstanceFlag_CastShadows = 1;	// Kept in the ray tracing structure's mask.
 
 		struct GpuMeshBatch
 		{
@@ -299,6 +301,7 @@ namespace RS
 			const glm::mat4* pWorld;
 			glm::vec4 color;
 			uint32 group;
+			bool castShadows;
 		};
 		constexpr uint32 NoGroup = ~0u;
 		static const glm::mat4 s_Identity(1.f);
@@ -379,7 +382,7 @@ namespace RS
 						if (group == NoGroup)
 							continue;
 						const WorldTransformComponent* pWorld = registry.TryGet<WorldTransformComponent>(entity);
-						entries.push_back(Entry{ pWorld ? &pWorld->matrix : &s_Identity, mesh.color, group });
+						entries.push_back(Entry{ pWorld ? &pWorld->matrix : &s_Identity, mesh.color, group, mesh.castShadows });
 					}
 				}
 			});
@@ -449,7 +452,8 @@ namespace RS
 						instance.world[1] = glm::vec4(m[0][1], m[1][1], m[2][1], m[3][1]);
 						instance.world[2] = glm::vec4(m[0][2], m[1][2], m[2][2], m[3][2]);
 						instance.color = entry.color;
-						instance.padding[0] = instance.padding[1] = instance.padding[2] = 0;
+						instance.flags = entry.castShadows ? GpuMeshInstanceFlag_CastShadows : 0;
+						instance.padding[0] = instance.padding[1] = 0;
 						const uint32 index = cursor[entry.group]++;
 						const uint32 submeshes = (uint32)group.pMesh->submeshes.size();
 						for (uint32 submesh = 0; submesh < submeshes; ++submesh)
