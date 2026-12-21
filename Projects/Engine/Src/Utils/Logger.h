@@ -45,6 +45,8 @@ namespace RS
 
 		// Opens a new log file for this run, Debug/Logs/<Project>_<Computer>_<Config>_<yyyy-mm-dd_HH-MM-SS>.txt (the
 		// start time), and keeps the newest RECENT_LINE_CAPACITY messages in memory.
+		// Critical messages (so also failed asserts) are followed by the callstack that logged them, the first
+		// time each callstack occurs. The callstack is a message of its own, which listeners do not get.
 		static void Init();
 
 		static std::shared_ptr<spdlog::logger> GetMultiLogger()

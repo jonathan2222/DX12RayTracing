@@ -26,6 +26,7 @@ function EngineLinks()
 			"imgui",
 			"d3d12.lib",
 			"dxgi.lib",
+			"dbghelp.lib", -- Callstacks in the log.
 			"dxguid.lib",
 			"%{libDir.dxc}dxcompiler.lib",
 			"%{libDir.freetype2}windows/x64/DebugStatic/freetype.lib",
@@ -39,6 +40,7 @@ function EngineLinks()
 			"imgui",
 			"d3d12.lib",
 			"dxgi.lib",
+			"dbghelp.lib", -- Callstacks in the log.
 			"dxguid.lib", -- IIDs and DXGI_DEBUG_ALL are used in every configuration.
 			"%{libDir.dxc}dxcompiler.lib",
 			"%{libDir.freetype2}windows/x64/ReleaseStatic/freetype.lib",
@@ -51,6 +53,7 @@ function EngineLinks()
 			"imgui",
 			"d3d12.lib",
 			"dxgi.lib",
+			"dbghelp.lib", -- Callstacks in the log.
 			"dxguid.lib", -- IIDs and DXGI_DEBUG_ALL are used in every configuration.
 			"%{libDir.dxc}dxcompiler.lib",
 			"%{libDir.freetype2}windows/x64/ReleaseStatic/freetype.lib",

@@ -10,6 +10,7 @@
 #include <spdlog/pattern_formatter.h>
 #endif
 
+#include "Core/Callstack.h"
 #include "Core/Config.h"
 #include "Core/CorePlatform.h"
 #include "Core/LaunchArguments.h"
@@ -20,6 +21,7 @@
 #include <cctype>
 #include <ctime>
 #include <filesystem>
+#include <unordered_set>
 
 using namespace RS;
 
@@ -44,6 +46,52 @@ public:
 #endif
 
 
+namespace
+{
+    // The logger name of the messages that hold a callstack.
+    constexpr const char* CALLSTACK_LOGGER_NAME = "Callstack";
+
+    std::string GetCallstackText(const Callstack& callstack)
+    {
+        // Start at the code that logged, not inside the logger.
+        return "Callstack:\n" + callstack.ToString({ "RS::Callstack::", "RS::Logger::", "RS::CallstackLogger::", "RS_ASSERT_INTERNAL_", "spdlog::" });
+    }
+}
+
+namespace RS
+{
+    // Logs the callstack after critical messages, once per unique callstack: a message logged every frame would
+    // otherwise fill the log. The sinks run on the thread that logs, so the callstack is the one of the LOG_* call.
+    class CallstackLogger : public spdlog::logger
+    {
+    public:
+        using spdlog::logger::logger;
+
+    protected:
+        void sink_it_(const spdlog::details::log_msg& msg) override
+        {
+            spdlog::logger::sink_it_(msg);
+            if (msg.level != spdlog::level::critical)
+                return;
+
+            const Callstack callstack = Callstack::Capture();
+            {
+                std::lock_guard<std::mutex> lock(m_Mutex);
+                if (!m_LoggedCallstacks.insert(callstack.GetHash()).second)
+                    return;
+            }
+
+            flush_(); // Looking up the names takes a while the first time. Have the message in the file before that.
+            const std::string text = GetCallstackText(callstack);
+            spdlog::logger::sink_it_(spdlog::details::log_msg(msg.source, CALLSTACK_LOGGER_NAME, msg.level, text));
+        }
+
+    private:
+        std::mutex m_Mutex;
+        std::unordered_set<uint64_t> m_LoggedCallstacks;
+    };
+}
+
 class rs_hook_sink : public spdlog::sinks::base_sink<std::mutex>
 {
 public:
@@ -61,6 +109,10 @@ protected:
             if (Logger::s_RecentLines.size() > Logger::RECENT_LINE_CAPACITY)
                 Logger::s_RecentLines.pop_front();
         }
+
+        // Listeners react to the message itself (toasts, error counts), its callstack is only for reading.
+        if (msg.logger_name == CALLSTACK_LOGGER_NAME)
+            return;
 
         spdlog::memory_buf_t formatted;
         spdlog::sinks::base_sink<std::mutex>::formatter_->format(msg, formatted);
@@ -184,7 +236,7 @@ void Logger::Init()
     fileSink->set_level(spdlog::level::trace);
     fileSink->set_pattern("%^[%T.%e] [%s:%#] [%l] %v%$");
 
-    s_MultiLogger = std::shared_ptr<spdlog::logger>(new spdlog::logger("MultiLogger",
+    s_MultiLogger = std::shared_ptr<spdlog::logger>(new CallstackLogger("MultiLogger",
         {
             consoleSink,
             fileSink,
@@ -307,6 +359,8 @@ void Logger::LogAssertFailure(const char* pFileName, int line, const char* pFunc
     else
     {
         std::fprintf(stderr, "%s(%d): %s\n", pFileName, line, text.c_str());
+        std::fflush(stderr);
+        std::fprintf(stderr, "%s\n", GetCallstackText(Callstack::Capture()).c_str());
         std::fflush(stderr);
     }
 }

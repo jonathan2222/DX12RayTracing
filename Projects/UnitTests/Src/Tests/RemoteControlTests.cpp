@@ -267,6 +267,49 @@ TEST_CASE("A failed assert logs its expression and message", "[log]")
 	CHECK(recent.lines[0].text.find("Assertion failed: value == 3: " + marker) != std::string::npos);
 }
 
+namespace
+{
+	__declspec(noinline) void LogFromCallstackTest(spdlog::level::level_enum level, const std::string& marker)
+	{
+		RS_LOG_DETAILED(__FILE__, __LINE__, SPDLOG_FUNCTION, level, "{}", marker);
+	}
+}
+
+TEST_CASE("Critical messages and failed asserts log their callstack once", "[log]")
+{
+	const std::string marker = std::format("CallstackTest{}", GetTickCount64());
+	const Test::ErrorLogCounter errors;
+	const uint64 start = Logger::GetRecentLines(0, 1).next;
+
+	LogFromCallstackTest(spdlog::level::err, marker);
+	CHECK(Logger::GetRecentLines(start, 10).lines.size() == 1); // No callstack for errors.
+
+	for (int i = 0; i < 3; i++)
+		LogFromCallstackTest(spdlog::level::critical, marker);
+	Logger::RecentLines recent = Logger::GetRecentLines(start, 10, spdlog::level::critical);
+	REQUIRE(recent.lines.size() == 4); // Three messages, and the callstack after the first.
+	CHECK(recent.lines[1].level == spdlog::level::critical);
+	const std::string& callstack = recent.lines[1].text;
+	CHECK(callstack.find("Callstack:\n") != std::string::npos);
+	CHECK(callstack.find("spdlog::") == std::string::npos); // Starts at the code that logged.
+	CHECK(errors.GetCount() == 4); // The error and three critical messages. Listeners do not get the callstack.
+#ifndef RS_CONFIG_PRODUCTION // Has no .pdb files.
+	const size_t firstFrame = callstack.find('\n') + 1;
+	const std::string firstLine = callstack.substr(firstFrame, callstack.find('\n', firstFrame) - firstFrame);
+	CHECK(firstLine.find("RemoteControlTests.cpp(") != std::string::npos);
+	CHECK(firstLine.find("LogFromCallstackTest") != std::string::npos);
+#endif
+
+	const uint64 assertStart = Logger::GetRecentLines(0, 1).next;
+	Logger::LogAssertFailure(__FILE__, __LINE__, "Test", "value == 3", marker);
+	recent = Logger::GetRecentLines(assertStart, 10, spdlog::level::critical);
+	REQUIRE(recent.lines.size() == 2);
+	CHECK(recent.lines[1].text.find("Callstack:\n") != std::string::npos);
+#ifndef RS_CONFIG_PRODUCTION
+	CHECK(recent.lines[1].text.find("RemoteControlTests.cpp(") != std::string::npos);
+#endif
+}
+
 TEST_CASE("Old log files are deleted", "[log]")
 {
 	namespace fs = std::filesystem;
