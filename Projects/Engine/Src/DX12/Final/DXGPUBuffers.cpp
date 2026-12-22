@@ -56,11 +56,7 @@ namespace RS::DX12
         if (initialData)
             DXCommandContext::InitializeBuffer(*this, initialData, m_BufferSize);
 
-#ifdef RS_CONFIG_DEVELOPMENT
-        m_pResource->SetName(name.c_str());
-#else
-        RS_UNUSED(name);
-#endif
+        m_pResource->SetName(name.c_str()); // In all configurations, error messages and GPU crash reports use it.
 
         CreateDerivedViews();
     }
@@ -94,11 +90,7 @@ namespace RS::DX12
 
         DXCommandContext::InitializeBuffer(*this, srcData, srcOffset);
 
-#ifdef RS_CONFIG_DEVELOPMENT
-        m_pResource->SetName(name.c_str());
-#else
-        RS_UNUSED(name);
-#endif
+        m_pResource->SetName(name.c_str()); // In all configurations, error messages and GPU crash reports use it.
 
         CreateDerivedViews();
     }
@@ -123,11 +115,7 @@ namespace RS::DX12
         if (initialData)
             DXCommandContext::InitializeBuffer(*this, initialData, m_BufferSize);
 
-#ifdef RS_CONFIG_DEVELOPMENT
-        m_pResource->SetName(name.c_str());
-#else
-        RS_UNUSED(name);
-#endif
+        m_pResource->SetName(name.c_str()); // In all configurations, error messages and GPU crash reports use it.
 
         CreateDerivedViews();
     }

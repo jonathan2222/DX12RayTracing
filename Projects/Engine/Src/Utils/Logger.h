@@ -97,13 +97,13 @@ namespace RS
 	};
 }
 
-#ifdef RS_CONFIG_DEVELOPMENT
+// Production logs everything except LOG_DEBUG, so the log file of a shipped game says what went wrong.
 #define LOG_DETAILED(file, line, func, level, ...) RS::Logger::GetMultiLogger()->log(spdlog::source_loc{file, line, func}, level, __VA_ARGS__)
-	#if LOG_DEBUG_ENABLED
-		#define LOG_DEBUG(...)	LOG_DETAILED(__FILE__, __LINE__, SPDLOG_FUNCTION, spdlog::level::debug, __VA_ARGS__)
-	#else
-		#define LOG_DEBUG(...)
-	#endif
+#if defined(RS_CONFIG_DEVELOPMENT) && LOG_DEBUG_ENABLED
+	#define LOG_DEBUG(...)	LOG_DETAILED(__FILE__, __LINE__, SPDLOG_FUNCTION, spdlog::level::debug, __VA_ARGS__)
+#else
+	#define LOG_DEBUG(...)	((void)0)
+#endif
 #define LOG_INFO(...)		LOG_DETAILED(__FILE__, __LINE__, SPDLOG_FUNCTION, spdlog::level::info, __VA_ARGS__)
 #define LOG_WARNING(...)	LOG_DETAILED(__FILE__, __LINE__, SPDLOG_FUNCTION, spdlog::level::warn, __VA_ARGS__)
 #define LOG_ERROR(...)		LOG_DETAILED(__FILE__, __LINE__, SPDLOG_FUNCTION, spdlog::level::err, __VA_ARGS__)
@@ -119,20 +119,3 @@ namespace RS
 #define RS_LOG_CRITICAL(...)	LOG_CRITICAL(__VA_ARGS__)
 #define RS_LOG_SUCCESS(...)		LOG_INFO(__VA_ARGS__)
 #define RS_LOG_FLUSH(...)		LOG_FLUSH(__VA_ARGS__)
-#else
-#define LOG_DEBUG(...)
-#define LOG_INFO(...)
-#define LOG_WARNING(...)
-#define LOG_ERROR(...)
-#define LOG_CRITICAL(...)
-#define LOG_SUCCESS(...)
-#define LOG_FLUSH(...)
-
-#define RS_LOG_DEBUG(...)
-#define RS_LOG_INFO(...)
-#define RS_LOG_WARNING(...)
-#define RS_LOG_ERROR(...)
-#define RS_LOG_CRITICAL(...)
-#define RS_LOG_SUCCESS(...)
-#define RS_LOG_FLUSH(...)
-#endif

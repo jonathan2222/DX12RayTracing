@@ -39,11 +39,7 @@ void RS::DX12::DXReadbackBuffer::Create(const std::wstring& name, uint32 NumElem
 
     m_GpuVirtualAddress = m_pResource->GetGPUVirtualAddress();
 
-#ifdef RS_CONFIG_DEVELOPMENT
-    m_pResource->SetName(name.c_str());
-#else
-    RS_UNUSED(name);
-#endif
+    m_pResource->SetName(name.c_str()); // In all configurations, error messages and GPU crash reports use it.
 }
 
 void* RS::DX12::DXReadbackBuffer::Map(void)

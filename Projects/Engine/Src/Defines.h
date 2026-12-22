@@ -38,7 +38,10 @@ concept VecSizeConstant = ForceUIntType<T> && requires (T t) {
 	{ t > 0 } -> std::convertible_to<bool>;
 };
 
-#define RS_CONFIG_DEVELOPMENT defined(RS_CONFIG_DEBUG) || defined(RS_CONFIG_RELEASE)
+// Defined in Debug and Release, not in Production.
+#if defined(RS_CONFIG_DEBUG) || defined(RS_CONFIG_RELEASE)
+	#define RS_CONFIG_DEVELOPMENT
+#endif
 #include "Utils/Logger.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -67,35 +70,31 @@ concept VecSizeConstant = ForceUIntType<T> && requires (T t) {
 	#define RS_INTERNAL_ASSERT(exp, ...)
 	#define RS_INTERNAL_ASSERT_ALWAYS(...)
 #else
-	#ifdef RS_CONFIG_DEVELOPMENT
-		// A failed assert logs a critical line ("Assertion failed: <expression>: <message>") and flushes every log sink,
-		// so the log file holds it even if the process dies at the assert.
-		inline void RS_ASSERT_INTERNAL_LogCritical(const char* pFileName, int line, const char* pFuncName, const char* pExpression)
-		{
-			RS::Logger::LogAssertFailure(pFileName, line, pFuncName, pExpression, {});
-		}
-		template<typename... Args>
-		inline void RS_ASSERT_INTERNAL_LogCritical(const char* pFileName, int line, const char* pFuncName, const char* pExpression, std::format_string<Args...> fmt, Args&&... arguments)
-		{
-			RS::Logger::LogAssertFailure(pFileName, line, pFuncName, pExpression, std::format(fmt, std::forward<Args>(arguments)...));
-		}
-		template<typename T>
-		inline void RS_ASSERT_INTERNAL_LogCritical(const char* pFileName, int line, const char* pFuncName, const char* pExpression, const T& msg)
-		{
-			RS::Logger::LogAssertFailure(pFileName, line, pFuncName, pExpression, std::format("{}", msg));
-		}
-		#define RS_INTERNAL_LOG_CRITICAL(...)
-		#ifdef RS_CROSS_PLATFORM_PREPROCESSOR
-			#define _RS_ASSERT_INTERNAL_LogCritical(file, line, ...) RS_ASSERT_INTERNAL_LogCritical(file, line, __VA_ARGS__)
-			#define RS_INTERNAL_ASSERT(exp, ...) {if(!(exp)){ _RS_ASSERT_INTERNAL_LogCritical(__FILE__, __LINE__, SPDLOG_FUNCTION, #exp, ## __VA_ARGS__); } assert(exp); }
-			#define RS_INTERNAL_ASSERT_ALWAYS(...) { _RS_ASSERT_INTERNAL_LogCritical(__FILE__, __LINE__, SPDLOG_FUNCTION, nullptr, ## __VA_ARGS__); assert(false); }
-		#else
-			#define RS_INTERNAL_ASSERT(exp, ...) {if(!(exp)){ RS_ASSERT_INTERNAL_LogCritical(__FILE__, __LINE__, SPDLOG_FUNCTION, #exp, __VA_ARGS__); } assert(exp); }
-			#define RS_INTERNAL_ASSERT_ALWAYS(...) { RS_ASSERT_INTERNAL_LogCritical(__FILE__, __LINE__, SPDLOG_FUNCTION, nullptr, __VA_ARGS__); assert(false); }
-		#endif
+	// In every configuration: assert() is active in Production too, because NDEBUG is not defined.
+	// A failed assert logs a critical line ("Assertion failed: <expression>: <message>") and flushes every log sink,
+	// so the log file holds it even if the process dies at the assert.
+	inline void RS_ASSERT_INTERNAL_LogCritical(const char* pFileName, int line, const char* pFuncName, const char* pExpression)
+	{
+		RS::Logger::LogAssertFailure(pFileName, line, pFuncName, pExpression, {});
+	}
+	template<typename... Args>
+	inline void RS_ASSERT_INTERNAL_LogCritical(const char* pFileName, int line, const char* pFuncName, const char* pExpression, std::format_string<Args...> fmt, Args&&... arguments)
+	{
+		RS::Logger::LogAssertFailure(pFileName, line, pFuncName, pExpression, std::format(fmt, std::forward<Args>(arguments)...));
+	}
+	template<typename T>
+	inline void RS_ASSERT_INTERNAL_LogCritical(const char* pFileName, int line, const char* pFuncName, const char* pExpression, const T& msg)
+	{
+		RS::Logger::LogAssertFailure(pFileName, line, pFuncName, pExpression, std::format("{}", msg));
+	}
+	#define RS_INTERNAL_LOG_CRITICAL(...)
+	#ifdef RS_CROSS_PLATFORM_PREPROCESSOR
+		#define _RS_ASSERT_INTERNAL_LogCritical(file, line, ...) RS_ASSERT_INTERNAL_LogCritical(file, line, __VA_ARGS__)
+		#define RS_INTERNAL_ASSERT(exp, ...) {if(!(exp)){ _RS_ASSERT_INTERNAL_LogCritical(__FILE__, __LINE__, SPDLOG_FUNCTION, #exp, ## __VA_ARGS__); } assert(exp); }
+		#define RS_INTERNAL_ASSERT_ALWAYS(...) { _RS_ASSERT_INTERNAL_LogCritical(__FILE__, __LINE__, SPDLOG_FUNCTION, nullptr, ## __VA_ARGS__); assert(false); }
 	#else
-		#define RS_INTERNAL_ASSERT(exp, ...) {assert(exp);}
-		#define RS_INTERNAL_ASSERT_ALWAYS(...) {assert(false);}
+		#define RS_INTERNAL_ASSERT(exp, ...) {if(!(exp)){ RS_ASSERT_INTERNAL_LogCritical(__FILE__, __LINE__, SPDLOG_FUNCTION, #exp, __VA_ARGS__); } assert(exp); }
+		#define RS_INTERNAL_ASSERT_ALWAYS(...) { RS_ASSERT_INTERNAL_LogCritical(__FILE__, __LINE__, SPDLOG_FUNCTION, nullptr, __VA_ARGS__); assert(false); }
 	#endif
 #endif
 
@@ -113,38 +112,33 @@ concept VecSizeConstant = ForceUIntType<T> && requires (T t) {
 	#define RS_DEBUG(code)
 #endif
 
-#ifdef RS_CONFIG_DEVELOPMENT
-	inline void RS_LOG_WARNING_ONCE_IF_LogWarning(const char* pFileName, int line, const char* pFuncName)
-	{
-		RS_UNUSED(pFileName);
-		RS_UNUSED(line);
-		RS_UNUSED(pFuncName);
-	}
-	template<typename... Args>
-	inline void RS_LOG_WARNING_ONCE_IF_LogWarning(const char* pFileName, int line, const char* pFuncName, std::format_string<Args...> fmt, Args&&... arguments)
-	{
-		RS::Logger::GetMultiLogger()->log(spdlog::source_loc{ pFileName, line, pFuncName }, spdlog::level::warn, fmt, std::forward<Args>(arguments)...);
-	}
-	template<typename T>
-	inline void RS_LOG_WARNING_ONCE_IF_LogWarning(const char* pFileName, int line, const char* pFuncName, const T& msg)
-	{
-		RS::Logger::GetMultiLogger()->log(spdlog::source_loc{ pFileName, line, pFuncName }, spdlog::level::warn, msg);
-	}
-	#define _RS_LOG_WARNING_ONCE_IF_LogWarning(file, line, ...) RS_LOG_WARNING_ONCE_IF_LogWarning(file, line, __VA_ARGS__)
+inline void RS_LOG_WARNING_ONCE_IF_LogWarning(const char* pFileName, int line, const char* pFuncName)
+{
+	RS_UNUSED(pFileName);
+	RS_UNUSED(line);
+	RS_UNUSED(pFuncName);
+}
+template<typename... Args>
+inline void RS_LOG_WARNING_ONCE_IF_LogWarning(const char* pFileName, int line, const char* pFuncName, std::format_string<Args...> fmt, Args&&... arguments)
+{
+	RS::Logger::GetMultiLogger()->log(spdlog::source_loc{ pFileName, line, pFuncName }, spdlog::level::warn, fmt, std::forward<Args>(arguments)...);
+}
+template<typename T>
+inline void RS_LOG_WARNING_ONCE_IF_LogWarning(const char* pFileName, int line, const char* pFuncName, const T& msg)
+{
+	RS::Logger::GetMultiLogger()->log(spdlog::source_loc{ pFileName, line, pFuncName }, spdlog::level::warn, msg);
+}
+#define _RS_LOG_WARNING_ONCE_IF_LogWarning(file, line, ...) RS_LOG_WARNING_ONCE_IF_LogWarning(file, line, __VA_ARGS__)
 
-	#define RS_LOG_WARNING_ONCE_IF(isTrue, ...) \
-	{ \
-		static bool sTriggeredWarning = false; \
-		if ((bool)(isTrue) && !sTriggeredWarning) { \
-			sTriggeredWarning = true; \
-			RS_LOG_WARNING_ONCE_IF_LogWarning(__FILE__, __LINE__, SPDLOG_FUNCTION, ## __VA_ARGS__); \
-		}\
-	}
-	#define RS_LOG_WARNING_ONCE_IF_NOT(isTrue, ...) RS_LOG_WARNING_ONCE_IF(!(isTrue), __VA_ARGS__)
-#else
-	#define RS_LOG_WARNING_ONCE_IF(isTrue, ...) 
-	#define RS_LOG_WARNING_ONCE_IF_NOT(isTrue, ...)
-#endif
+#define RS_LOG_WARNING_ONCE_IF(isTrue, ...) \
+{ \
+	static bool sTriggeredWarning = false; \
+	if ((bool)(isTrue) && !sTriggeredWarning) { \
+		sTriggeredWarning = true; \
+		RS_LOG_WARNING_ONCE_IF_LogWarning(__FILE__, __LINE__, SPDLOG_FUNCTION, ## __VA_ARGS__); \
+	}\
+}
+#define RS_LOG_WARNING_ONCE_IF_NOT(isTrue, ...) RS_LOG_WARNING_ONCE_IF(!(isTrue), __VA_ARGS__)
 
 #define RS_CONFIG_FILE_PATH "Config/EngineConfig.cfg"
 #define RS_SHADER_PATH "Shaders/"

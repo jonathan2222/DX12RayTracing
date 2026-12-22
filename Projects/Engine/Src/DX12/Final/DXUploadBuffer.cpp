@@ -50,11 +50,7 @@ void RS::DX12::DXUploadBuffer::Create(const std::wstring& name, size_t BufferSiz
 
     m_GpuVirtualAddress = m_pResource->GetGPUVirtualAddress();
 
-#ifdef RS_CONFIG_DEVELOPMENT
-    m_pResource->SetName(name.c_str());
-#else
-    RS_UNUSED(name);
-#endif
+    m_pResource->SetName(name.c_str()); // In all configurations, error messages and GPU crash reports use it.
 }
 
 void* RS::DX12::DXUploadBuffer::Map(void)

@@ -85,11 +85,7 @@ void RS::DX12::DXPixelBuffer::AssociateWithResource(ID3D12Device* Device, const 
     m_ArraySize = ResourceDesc.DepthOrArraySize;
     m_Format = ResourceDesc.Format;
 
-#ifdef RS_CONFIG_DEVELOPMENT
-    m_pResource->SetName(Name.c_str());
-#else
-    RS_UNUSED(Name);
-#endif
+    m_pResource->SetName(Name.c_str()); // In all configurations, error messages and GPU crash reports use it.
 }
 
 void RS::DX12::DXPixelBuffer::CreateTextureResource(ID3D12Device* Device, const std::wstring& Name, const D3D12_RESOURCE_DESC& ResourceDesc, D3D12_CLEAR_VALUE ClearValue, D3D12_GPU_VIRTUAL_ADDRESS VidMemPtr)
@@ -108,11 +104,7 @@ void RS::DX12::DXPixelBuffer::CreateTextureResource(ID3D12Device* Device, const 
     m_UsageState = D3D12_RESOURCE_STATE_COMMON;
     m_GpuVirtualAddress = D3D12_GPU_VIRTUAL_ADDRESS_NULL;
 
-#ifdef RS_CONFIG_DEVELOPMENT
-    m_pResource->SetName(Name.c_str());
-#else
-    RS_UNUSED(Name);
-#endif
+    m_pResource->SetName(Name.c_str()); // In all configurations, error messages and GPU crash reports use it.
 }
 
 //void RS::DX12::DXPixelBuffer::CreateTextureResource(ID3D12Device* Device, const std::wstring& Name, const D3D12_RESOURCE_DESC& ResourceDesc, D3D12_CLEAR_VALUE ClearValue, EsramAllocator& Allocator)
