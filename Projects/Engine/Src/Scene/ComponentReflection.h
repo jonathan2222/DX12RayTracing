@@ -68,6 +68,7 @@ namespace RS
 		Mesh,		// A file in Models, or a built-in mesh ("@Cube", ...).
 		Level,		// A file in Levels, as SceneManager::RequestLevel takes it.
 		Sound,		// A file in Audio.
+		Prefab,		// A file in Prefabs, as LevelCommands::SpawnPrefab takes it.
 	};
 
 	struct EnumValue

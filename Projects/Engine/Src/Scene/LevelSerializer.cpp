@@ -4,6 +4,7 @@
 #include "Core/Engine.h"
 #include "Scene/ComponentReflection.h"
 #include "Scene/Level.h"
+#include "Scene/Prefab.h"
 #include "Scene/Systems.h"
 #include "Scene/UnknownData.h"
 
@@ -27,7 +28,7 @@ namespace RS
 			return info.typeId != ECS::GetComponentTypeId<NameComponent>();
 		}
 
-		json EntityToJson(Level& level, ECS::Entity entity)
+		json WriteComponents(Level& level, ECS::Entity entity)
 		{
 			// What this build does not know is written back as it was read. Known components and fields win over it.
 			const UnknownDataComponent* pUnknown = level.GetRegistry().TryGet<UnknownDataComponent>(entity);
@@ -51,15 +52,25 @@ namespace RS
 					components[info.name] = std::move(fields);
 			}
 
-			json node{ {"id", level.GetId(entity)}, {"name", level.GetEntityName(entity)}, {"components", std::move(components)} };
+			return components;
+		}
+
+		json WriteEntity(Level& level, ECS::Entity entity, bool linkPrefabs)
+		{
+			json node{ {"id", level.GetId(entity)}, {"name", level.GetEntityName(entity)}, {"components", WriteComponents(level, entity)} };
 
 			const std::vector<ECS::Entity>& children = level.GetChildren(entity);
 			if (!children.empty())
 			{
 				json childArray = json::array();
 				for (ECS::Entity child : children)
-					childArray.push_back(EntityToJson(level, child));
+					childArray.push_back(WriteEntity(level, child, linkPrefabs));
 				node["children"] = std::move(childArray);
+			}
+			if (linkPrefabs)
+			{
+				if (const PrefabInstanceComponent* pInstance = level.GetRegistry().TryGet<PrefabInstanceComponent>(entity))
+					return Prefabs::Collapse(node, *pInstance);
 			}
 			return node;
 		}
@@ -116,6 +127,50 @@ namespace RS
 				return summary;
 			}
 
+			ECS::Entity ReadEntity(Level& level, const json& node, LayerId layer, ECS::Entity parent, const std::string& where)
+			{
+				if (!node.is_object())
+					throw std::runtime_error(where + " must be an object.");
+
+				const EntityId id = ReadId(node, where);
+				const bool isInstance = node.contains("prefab");
+				const ECS::Entity entity = level.CreateEntity(ReadString(node, "name", isInstance ? "Prefab" : "Entity", where), layer, parent, id);
+				if (!entity)
+					throw std::runtime_error(where + ": could not create the entity.");
+				if (id != InvalidEntityId && level.GetId(entity) != id)
+					WarnStructure("Entity '" + level.GetEntityName(entity) + "' (" + where + ") has the same id as '" +
+						level.GetEntityName(level.Resolve(EntityRef{ id })) + "'; it got a new one.");
+
+				if (isInstance)
+				{
+					PrefabInstanceComponent instance;
+					json whole;
+					try
+					{
+						whole = Prefabs::Expand(node, level.GetId(entity), &instance.unused);
+					}
+					catch (const std::exception& e)
+					{
+						throw std::runtime_error(where + ": " + e.what());
+					}
+					instance.prefab = node["prefab"].get<std::string>();
+					level.GetRegistry().Add<PrefabInstanceComponent>(entity, std::move(instance));
+					level.SetEntityName(entity, ReadString(whole, "name", "Entity", where));
+					ReadContent(level, whole, layer, entity, where);
+				}
+				else
+					ReadContent(level, node, layer, entity, where);
+				return entity;
+			}
+
+			void ReadComponents(Level& level, ECS::Entity entity, const json& components, const std::string& where)
+			{
+				if (!components.is_object())
+					throw std::runtime_error(where + ".components must be an object.");
+				for (auto it = components.begin(); it != components.end(); ++it)
+					ReadComponent(level, entity, it.key(), it.value(), where);
+			}
+
 		private:
 			struct ComponentIssues
 			{
@@ -124,27 +179,10 @@ namespace RS
 				std::string firstOther;
 			};
 
-			void ReadEntity(Level& level, const json& node, LayerId layer, ECS::Entity parent, const std::string& where)
+			void ReadContent(Level& level, const json& node, LayerId layer, ECS::Entity entity, const std::string& where)
 			{
-				if (!node.is_object())
-					throw std::runtime_error(where + " must be an object.");
-
-				const EntityId id = ReadId(node, where);
-				const ECS::Entity entity = level.CreateEntity(ReadString(node, "name", "Entity", where), layer, parent, id);
-				if (!entity)
-					throw std::runtime_error(where + ": could not create the entity.");
-				if (id != InvalidEntityId && level.GetId(entity) != id)
-					WarnStructure("Entity '" + level.GetEntityName(entity) + "' (" + where + ") has the same id as '" +
-						level.GetEntityName(level.Resolve(EntityRef{ id })) + "'; it got a new one.");
-
 				if (node.contains("components"))
-				{
-					const json& components = node["components"];
-					if (!components.is_object())
-						throw std::runtime_error(where + ".components must be an object.");
-					for (auto it = components.begin(); it != components.end(); ++it)
-						ReadComponent(level, entity, it.key(), it.value(), where);
-				}
+					ReadComponents(level, entity, node["components"], where);
 
 				if (node.contains("children"))
 				{
@@ -268,7 +306,7 @@ namespace RS
 		{
 			json entities = json::array();
 			for (ECS::Entity root : layer.roots)
-				entities.push_back(EntityToJson(level, root));
+				entities.push_back(WriteEntity(level, root, true));
 
 			layers.push_back({
 				{"name", layer.name},
@@ -349,7 +387,36 @@ namespace RS
 		return result;
 	}
 
+	nlohmann::json LevelSerializer::EntityToJson(Level& level, ECS::Entity entity, bool linkPrefabs)
+	{
+		return WriteEntity(level, entity, linkPrefabs);
+	}
+
+	nlohmann::json LevelSerializer::ComponentsToJson(Level& level, ECS::Entity entity)
+	{
+		return WriteComponents(level, entity);
+	}
+
+	ECS::Entity LevelSerializer::EntityFromJson(Level& level, const nlohmann::json& node, LayerId layer, ECS::Entity parent)
+	{
+		std::vector<std::string> warnings;
+		const ECS::Entity entity = Reader(warnings).ReadEntity(level, node, layer, parent, "entity");
+		TransformSystem::UpdateSubtree(level.GetRegistry(), entity);
+		return entity;
+	}
+
+	void LevelSerializer::ComponentsFromJson(Level& level, ECS::Entity entity, const nlohmann::json& components)
+	{
+		std::vector<std::string> warnings;
+		Reader(warnings).ReadComponents(level, entity, components, "entity");
+	}
+
 	bool LevelSerializer::SaveToFile(Level& level, const std::string& path, std::string* pError)
+	{
+		return WriteJsonFile(ToJson(level), path, pError);
+	}
+
+	bool LevelSerializer::WriteJsonFile(const nlohmann::json& document, const std::string& path, std::string* pError)
 	{
 		auto Fail = [pError](const std::string& message)
 		{
@@ -373,7 +440,7 @@ namespace RS
 			std::ofstream file(tempPath, std::ios::binary | std::ios::trunc);
 			if (!file)
 				return Fail("Could not open '" + tempPath.string() + "' for writing.");
-			file << ToJson(level).dump(1, '\t') << '\n';
+			file << document.dump(1, '\t') << '\n';
 			file.close();
 			if (!file)
 				return Fail("Could not write '" + tempPath.string() + "'.");
@@ -388,24 +455,29 @@ namespace RS
 		return true;
 	}
 
-	LevelLoadResult LevelSerializer::LoadFromFile(const std::string& path)
+	nlohmann::json LevelSerializer::ReadJsonFile(const std::string& path, std::string& outError)
 	{
 		std::ifstream file(path, std::ios::binary);
 		if (!file)
 		{
-			LevelLoadResult result;
-			result.error = std::filesystem::exists(path) ? "Could not open '" + path + "'." : "'" + path + "' does not exist.";
-			return result;
+			outError = std::filesystem::exists(path) ? "Could not open '" + path + "'." : "'" + path + "' does not exist.";
+			return nullptr;
 		}
 
 		json document = json::parse(file, nullptr, false, true); // No exceptions; comments allowed.
 		if (document.is_discarded())
 		{
-			LevelLoadResult result;
-			result.error = "'" + path + "' is not valid JSON.";
-			return result;
+			outError = "'" + path + "' is not valid JSON.";
+			return nullptr;
 		}
-		return FromJson(document);
+		return document;
+	}
+
+	LevelLoadResult LevelSerializer::LoadFromFile(const std::string& path)
+	{
+		LevelLoadResult result;
+		const json document = ReadJsonFile(path, result.error);
+		return result.error.empty() ? FromJson(document) : std::move(result);
 	}
 
 	std::string LevelSerializer::GetLevelsFolder()
@@ -415,6 +487,11 @@ namespace RS
 
 	std::string LevelSerializer::ResolvePath(const std::string& path)
 	{
+		return ResolvePath(path, GetLevelsFolder(), FileExtension);
+	}
+
+	std::string LevelSerializer::ResolvePath(const std::string& path, const std::string& folder, const std::string& extension)
+	{
 		std::string resolved = path;
 		std::replace(resolved.begin(), resolved.end(), '\\', '/');
 
@@ -422,18 +499,21 @@ namespace RS
 		const std::string& dataPath = Engine::GetDataFilePath(false);
 		const bool explicitlyRelative = resolved.starts_with("./") || resolved.starts_with("../");
 		if (asPath.is_relative() && !explicitlyRelative && !resolved.starts_with(dataPath))
-			resolved = GetLevelsFolder() + resolved;
+			resolved = folder + resolved;
 
 		if (!std::filesystem::path(resolved).has_extension())
-			resolved += FileExtension;
+			resolved += extension;
 		return resolved;
 	}
 
 	std::string LevelSerializer::GetLevelNameFromPath(const std::string& path)
 	{
 		std::string fileName = std::filesystem::path(path).filename().string();
-		if (EndsWith(fileName, FileExtension))
-			return fileName.substr(0, fileName.size() - std::string(FileExtension).size());
+		for (const std::string extension : { FileExtension, Prefabs::FileExtension })
+		{
+			if (EndsWith(fileName, extension))
+				return fileName.substr(0, fileName.size() - extension.size());
+		}
 		return std::filesystem::path(fileName).stem().string();
 	}
 }

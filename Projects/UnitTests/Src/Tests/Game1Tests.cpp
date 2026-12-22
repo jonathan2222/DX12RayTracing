@@ -2,10 +2,12 @@
 
 #include "TestEnvironment.h"
 #include "Components.h"
+#include "Core/Engine.h"
 #include "Core/Input.h"
 #include "Game1Module.h"
 #include "Scene/Camera.h"
 #include "Scene/Level.h"
+#include "Scene/Prefab.h"
 #include "Scene/SceneManager.h"
 
 // The rules of Game1 (Projects/Games/Game1/Module), without a window or sound.
@@ -21,9 +23,11 @@ namespace
 		SceneManager* pScenes = SceneManager::Get();
 		ECS::Entity player;
 		LayerId layer = InvalidLayerId;
+		std::string previousData = Engine::GetDataFilePath(false);
 
 		GameScope()
 		{
+			Engine::SetDataFilePath(std::string(RS_TEST_ENGINE_ASSETS_PATH) + "../Projects/Games/Game1/Assets/"); // Its prefabs.
 			Input::ResetState();
 			Input::Get()->SetView(glm::vec2(0.f), glm::vec2(1920.f, 1080.f));
 			MoveMouse(glm::vec2(0.f));
@@ -43,6 +47,7 @@ namespace
 		{
 			pScenes->Release();
 			Input::ResetState();
+			Engine::SetDataFilePath(previousData);
 		}
 
 		Level& GetLevel() { return *pScenes->GetActiveLevel(); }
@@ -157,6 +162,7 @@ TEST_CASE("Game1: the spawner", "[Game1]")
 	GameScope scope;
 	EnemySpawnerComponent& spawner = scope.GetRegistry().Add<EnemySpawnerComponent>(scope.GetLevel().CreateEntity("Spawner", scope.layer));
 	spawner.speed = 300.f;
+	spawner.enemies = { "Square.prefab.json" };
 	scope.GetRegistry().Remove<PlayerComponent>(scope.GetLevel().FindEntity("Player")); // Nobody kills them.
 	scope.Play();
 
@@ -173,6 +179,31 @@ TEST_CASE("Game1: the spawner", "[Game1]")
 	scope.Run(20.f);
 	CHECK(scope.Count<EnemyComponent>() <= 9);
 	CHECK(scope.Count<EnemyComponent>() >= 6);
+}
+
+TEST_CASE("Game1: its level and prefabs", "[Game1]")
+{
+	GameScope scope;
+	const std::vector<std::string> prefabs = Prefabs::ListFiles();
+	CHECK(prefabs == std::vector<std::string>{ "Circle.prefab.json", "Square.prefab.json" });
+	for (const std::string& name : prefabs)
+	{
+		LevelLoadResult prefab = Prefabs::LoadFile(name);
+		REQUIRE(prefab);
+		CHECK(prefab.warnings.empty());
+		CHECK(prefab.pLevel->GetRegistry().Count<EnemyComponent>() == 1);
+		CHECK(prefab.pLevel->GetRegistry().Count<HealthComponent>() == 1);
+	}
+
+	std::vector<std::string> warnings;
+	REQUIRE(scope.pScenes->LoadLevel("Main", nullptr, &warnings));
+	CHECK(warnings.empty());
+	const ECS::Entity entity = scope.GetLevel().FindEntity("Enemy Spawner");
+	REQUIRE(entity);
+	const std::vector<std::string> enemies = scope.GetRegistry().Get<EnemySpawnerComponent>(entity).enemies;
+	CHECK(enemies.size() == 5);
+	for (const std::string& enemy : enemies)
+		CHECK_FALSE(Prefabs::Get(enemy)->isMissing);
 }
 
 TEST_CASE("Game1: game over and starting again", "[Game1]")

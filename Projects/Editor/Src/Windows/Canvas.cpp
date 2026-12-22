@@ -511,6 +511,7 @@ void RSE::Canvas::DrawContextMenu()
 		pEditor->Defer([pEditor, world]() { pEditor->AddEntity("Sprite", true, ECS::NullEntity, world); });
 	if (ImGui::MenuItem(ICON_FA_CUBE " Add Entity Here"))
 		pEditor->Defer([pEditor, world]() { pEditor->AddEntity("Entity", false, ECS::NullEntity, world); });
+	pEditor->DrawAddPrefabMenu(ECS::NullEntity, world);
 	if (ImGui::MenuItem(ICON_FA_VIDEO " Add Camera"))
 		pEditor->Defer([pEditor]() { pEditor->AddCamera(); });
 	ImGui::SetItemTooltip("Add a camera that sees what the Canvas shows.");

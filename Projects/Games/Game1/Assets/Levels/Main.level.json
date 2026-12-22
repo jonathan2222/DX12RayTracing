@@ -7,8 +7,14 @@
 					"components": {
 						"Enemy Spawner": {
 							"Aim Radius": 270.0,
-							"Circle Chance": 0.4000000059604645,
 							"Distance": 1200.0,
+							"Enemies": [
+								"Square.prefab.json",
+								"Square.prefab.json",
+								"Square.prefab.json",
+								"Circle.prefab.json",
+								"Circle.prefab.json"
+							],
 							"Fly Past": null,
 							"Interval": 1.0,
 							"Speed": 216.0
@@ -133,5 +139,5 @@
 	"settings": {
 		"dimension": "2D"
 	},
-	"version": 2
+	"version": 3
 }

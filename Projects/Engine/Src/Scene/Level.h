@@ -111,10 +111,12 @@ namespace RS
 		// Destroys the entity and all of its descendants. References to them stay, and resolve to nothing.
 		void DestroyEntity(ECS::Entity entity);
 		// Copies the entity and its descendants, next to the original. Returns the copy. References between the copied
-		// entities refer to the copies; other references stay.
+		// entities refer to the copies; other references stay. The copy of a prefab instance is one too.
 		ECS::Entity DuplicateEntity(ECS::Entity entity);
 		bool IsValid(ECS::Entity entity) const;
 
+		// A new id that no entity of the level has.
+		EntityId GenerateId() { return MakeId(); }
 		// The entity's id (Scene/EntityRef.h). Also of one that LevelCommands::CreateEntity just made.
 		EntityId GetId(ECS::Entity entity) const;
 		EntityRef GetRef(ECS::Entity entity) const { return EntityRef{ GetId(entity) }; }
@@ -160,7 +162,9 @@ namespace RS
 		void Detach(ECS::Entity entity);
 		void SetLayerRecursive(ECS::Entity entity, LayerId layer);
 		void CollectSubtree(ECS::Entity entity, std::vector<ECS::Entity>& out) const;
-		ECS::Entity DuplicateRecursive(ECS::Entity source, ECS::Entity newParent, LayerId layer, std::unordered_map<EntityId, EntityId>& outCopies);
+		// 'instance' and 'instanceCopy': the prefab instance that is copied and 'source' is in, if any.
+		ECS::Entity DuplicateRecursive(ECS::Entity source, ECS::Entity newParent, LayerId layer, std::unordered_map<EntityId, EntityId>& outCopies,
+			EntityId instance = InvalidEntityId, EntityId instanceCopy = InvalidEntityId);
 		void VisitDrawOrder(ECS::Entity entity, const Layer& layer, uint32 depth, const std::function<void(ECS::Entity, const Layer&, uint32)>& fn) const;
 
 	private:

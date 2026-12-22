@@ -381,6 +381,7 @@ namespace RS
 		case AssetKind::Mesh:	return "mesh";
 		case AssetKind::Level:	return "level";
 		case AssetKind::Sound:	return "sound";
+		case AssetKind::Prefab:	return "prefab";
 		}
 		return "unknown";
 	}

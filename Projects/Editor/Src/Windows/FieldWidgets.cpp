@@ -7,6 +7,7 @@
 #include "Render/MeshAsset.h"
 #include "Scene/ComponentReflection.h"
 #include "Scene/LevelSerializer.h"
+#include "Scene/Prefab.h"
 #include "Utils/Misc/StringUtils.h"
 
 #include <filesystem>
@@ -42,8 +43,11 @@ namespace
 			"A file in the Levels asset folder, for example Main.level.json." };
 		static const AssetSource s_Sound{ RS_AUDIO_PATH, { ".mp3", ".wav" }, "File in the Audio folder",
 			"A file in the Audio asset folder, for example Music/Theme.mp3." };
+		static const AssetSource s_Prefab{ "Prefabs/", { Prefabs::FileExtension }, "File in the Prefabs folder",
+			"A file in the Prefabs asset folder, for example Square.prefab.json." };
 		switch (kind)
 		{
+		case AssetKind::Prefab:	return s_Prefab;
 		case AssetKind::Mesh:	return s_Mesh;
 		case AssetKind::Level:	return s_Level;
 		case AssetKind::Sound:	return s_Sound;
@@ -376,7 +380,21 @@ namespace RSE::FieldWidgets
 		ImGui::SetNextItemWidth(-FLT_MIN);
 	}
 
-	bool DrawFields(Level& level, const ComponentInfo& info, void* pComponent)
+	ImVec4 OverrideColor() { return ImVec4(1.f, 0.8f, 0.35f, 1.f); }
+	ImVec4 PrefabColor() { return ImVec4(0.5f, 0.78f, 1.f, 1.f); }
+
+	void DrawOverrideMenu(const OverrideMenu& menu, const std::string& component, const std::string& field)
+	{
+		if (!ImGui::BeginPopupContextItem(("Override" + component + "." + field).c_str()))
+			return;
+		if (ImGui::MenuItem("Apply to Prefab"))
+			menu.onChange(component, field, true);
+		if (ImGui::MenuItem("Revert to Prefab"))
+			menu.onChange(component, field, false);
+		ImGui::EndPopup();
+	}
+
+	bool DrawFields(Level& level, const ComponentInfo& info, void* pComponent, const OverrideMenu& overrides)
 	{
 		bool changed = false;
 		std::string group;
@@ -397,7 +415,21 @@ namespace RSE::FieldWidgets
 			if (!isOpen)
 				continue;
 
-			Label(field.name.c_str(), field.tooltip.c_str());
+			const bool isOverridden = overrides.pOverrides && overrides.pOverrides->HasField(info.name, field.name);
+			if (isOverridden)
+			{
+				ImGui::PushStyleColor(ImGuiCol_Text, OverrideColor());
+				Label(field.name.c_str(), (field.tooltip + (field.tooltip.empty() ? "" : "\n") + "Differs from the prefab. Right-click to apply or revert.").c_str());
+				ImGui::PopStyleColor();
+				ImGui::TableSetColumnIndex(0);
+
+				ImGui::InvisibleButton(("Override" + field.name).c_str(), ImVec2(ImGui::CalcTextSize(field.name.c_str()).x, ImGui::GetFrameHeight()));
+				DrawOverrideMenu(overrides, info.name, field.name);
+				ImGui::TableSetColumnIndex(1);
+				ImGui::SetNextItemWidth(-FLT_MIN);
+			}
+			else
+				Label(field.name.c_str(), field.tooltip.c_str());
 			ImGui::PushID(field.name.c_str());
 			void* pValue = field.Get(pComponent);
 			changed |= field.type == FieldType::List ? DrawList(level, field, pValue) : DrawValue(level, field, pValue);

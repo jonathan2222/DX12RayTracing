@@ -14,6 +14,7 @@
 namespace RS
 {
 	class GameModule;
+	struct PrefabChange;
 
 	/*
 		Owns the level that is open. The editor edits it and a game plays it.
@@ -57,6 +58,17 @@ namespace RS
 		bool HasUnsavedChanges();
 		// The active level as last loaded or saved (LevelSerializer::ToJson, dumped). HasUnsavedChanges compares to it.
 		const std::string& GetSavedState() const { return m_SavedState; }
+
+		// ------------------------------------------------- Prefabs -------------------------------------------------
+		// LoadLevel and SaveActiveLevel also take a prefab file (Scene/Prefab.h), to edit the prefab as a level with one root.
+		bool IsEditingPrefab() const;
+		// Reads every prefab again and updates the instances in the active level. They keep their overrides. Entity handles
+		// change, as with RestoreLevel. Does nothing while playing.
+		void ReloadPrefabs();
+		// Prefabs::Create and Prefabs::Apply for the active level, which is up to date afterwards. Entity handles change.
+		// They fail while playing.
+		bool CreatePrefab(ECS::Entity entity, const std::string& path, std::string* pError = nullptr);
+		bool ApplyPrefab(ECS::Entity root, const PrefabChange& change, std::string* pError = nullptr);
 
 		// Undo: replaces the active level with 'document' (LevelSerializer::ToJson), as the file 'path' (empty: never
 		// saved). The saved state is the last one this session loaded or saved for 'path', else 'savedState'. It is not

@@ -2,6 +2,7 @@
 #include "Scene/LevelCommands.h"
 
 #include "Scene/Level.h"
+#include "Scene/Prefab.h"
 #include "Scene/Systems.h"
 
 namespace RS
@@ -16,6 +17,23 @@ namespace RS
 					m_Created.push_back(entity);
 				else
 					level.DestroyHandle(entity);
+			});
+		return entity;
+	}
+
+	ECS::Entity LevelCommands::SpawnPrefab(const std::string& prefab, LayerId layer, std::optional<glm::vec3> position, ECS::Entity parent)
+	{
+		const std::shared_ptr<const Prefab> pPrefab = Prefabs::Get(prefab);
+		if (pPrefab->isMissing)
+			return ECS::NullEntity;
+		const ECS::Entity entity = CreateEntity("", layer, parent);
+		Defer([entity, pPrefab, position](Level& level)
+			{
+				if (!level.IsValid(entity))
+					return;
+				Prefabs::Fill(level, entity, *pPrefab);
+				if (position)
+					level.GetRegistry().Get<TransformComponent>(entity).position = *position;
 			});
 		return entity;
 	}

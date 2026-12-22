@@ -336,6 +336,19 @@ void RSE::Editor::RenderMenuBar()
             }
             if (ImGui::MenuItem("Open Level...", "Ctrl+O"))
                 OpenLevel();
+            if (ImGui::MenuItem("Open Prefab..."))
+            {
+                Defer([this]()
+                    {
+                        const std::string folder = RS::Prefabs::GetFolder();
+                        std::error_code ec;
+                        std::filesystem::create_directories(folder, ec);
+                        const std::string path = RS::CorePlatform::OpenFileDialog("Open Prefab", "Prefab files",
+                            std::string("*") + RS::Prefabs::FileExtension, folder);
+                        if (!path.empty())
+                            OpenPrefab(path);
+                    });
+            }
             if (ImGui::BeginMenu("Open Recent", !m_RecentLevels.empty()))
             {
                 const std::filesystem::path levelsFolder = std::filesystem::absolute(RS::LevelSerializer::GetLevelsFolder()).lexically_normal();
@@ -616,7 +629,8 @@ void RSE::Editor::OpenLevel(const std::string& path)
                 return;
             }
             OnLevelFileChanged();
-            ImGui::InsertNotification({ ImGuiToastType_Success, "Opened the level '{}'.", GetLevel()->GetName() });
+            ImGui::InsertNotification({ ImGuiToastType_Success, "Opened the {} '{}'.",
+                RS::SceneManager::Get()->IsEditingPrefab() ? "prefab" : "level", GetLevel()->GetName() });
         });
 }
 
@@ -637,7 +651,7 @@ bool RSE::Editor::SaveLevel()
         return false; // Logged, so shown as a toast.
     m_History.AdoptLiveState();
     OnLevelFileChanged();
-    ImGui::InsertNotification({ ImGuiToastType_Success, "Saved the level '{}'.", GetLevel()->GetName() });
+    ImGui::InsertNotification({ ImGuiToastType_Success, "Saved the {} '{}'.", pScene->IsEditingPrefab() ? "prefab" : "level", GetLevel()->GetName() });
     return true;
 }
 
@@ -652,11 +666,13 @@ bool RSE::Editor::SaveLevelAs()
         return false;
     }
 
-    const std::string folder = RS::LevelSerializer::GetLevelsFolder();
+    const bool isPrefab = RS::SceneManager::Get()->IsEditingPrefab();
+    const std::string folder = isPrefab ? RS::Prefabs::GetFolder() : RS::LevelSerializer::GetLevelsFolder();
+    const std::string extension = isPrefab ? RS::Prefabs::FileExtension : RS::LevelSerializer::FileExtension;
     std::error_code ec;
     std::filesystem::create_directories(folder, ec);
-    const std::string path = RS::CorePlatform::SaveFileDialog("Save Level As", "Level files",
-        std::string("*") + RS::LevelSerializer::FileExtension, folder, pLevel->GetName() + RS::LevelSerializer::FileExtension);
+    const std::string path = RS::CorePlatform::SaveFileDialog(isPrefab ? "Save Prefab As" : "Save Level As", isPrefab ? "Prefab files" : "Level files",
+        "*" + extension, folder, pLevel->GetName() + extension);
     if (path.empty())
         return false;
 
@@ -798,6 +814,9 @@ void RSE::Editor::OnLevelFileChanged()
         return;
 
     const std::string path = ToAbsolutePath(activePath);
+    if (RS::Prefabs::IsPrefabFile(path))
+        return; // The next start opens the level.
+    m_LevelBeforePrefab = path;
     std::erase(m_RecentLevels, path);
     m_RecentLevels.insert(m_RecentLevels.begin(), path);
     if (m_RecentLevels.size() > s_MaxRecentLevels)
@@ -947,11 +966,149 @@ RS::LayerId RSE::Editor::GetTargetLayer()
     return pLevel->GetLayers().front().id;
 }
 
+RS::ECS::Entity RSE::Editor::GetDefaultParent()
+{
+    const RS::Level* pLevel = GetLevel();
+    if (pLevel && RS::SceneManager::Get()->IsEditingPrefab())
+    {
+        for (const RS::Layer& layer : pLevel->GetLayers())
+        {
+            if (!layer.roots.empty())
+                return layer.roots.front();
+        }
+    }
+    return RS::ECS::NullEntity;
+}
+
+RS::ECS::Entity RSE::Editor::AddPrefab(const std::string& prefab, RS::ECS::Entity parent, std::optional<glm::vec3> worldPosition)
+{
+    RS::Level* pLevel = GetLevel();
+    if (!pLevel)
+        return RS::ECS::NullEntity;
+    if (parent.IsNull())
+        parent = GetDefaultParent();
+    const RS::LayerId layer = parent.IsNull() ? GetTargetLayer() : RS::InvalidLayerId;
+    std::optional<glm::vec3> position;
+    if (worldPosition)
+    {
+        const RS::WorldTransformComponent* pParentWorld = pLevel->GetRegistry().TryGet<RS::WorldTransformComponent>(parent);
+        position = glm::vec3(glm::inverse(pParentWorld ? pParentWorld->matrix : glm::mat4(1.f)) * glm::vec4(*worldPosition, 1.f));
+    }
+    const RS::ECS::Entity entity = RS::Prefabs::Instantiate(*pLevel, prefab, layer, parent, position);
+    if (entity)
+        m_Selection.SelectEntity(entity);
+    return entity;
+}
+
+void RSE::Editor::DrawAddPrefabMenu(RS::ECS::Entity parent, std::optional<glm::vec3> worldPosition)
+{
+    if (!ImGui::BeginMenu(ICON_FA_CUBES " Add Prefab"))
+        return;
+    static std::vector<std::string> s_Prefabs; // Read each time the menu is opened.
+    if (ImGui::IsWindowAppearing())
+        s_Prefabs = RS::Prefabs::ListFiles();
+    for (const std::string& prefab : s_Prefabs)
+    {
+        const std::string label = prefab.substr(0, prefab.size() - std::string(RS::Prefabs::FileExtension).size());
+        if (ImGui::MenuItem(label.c_str()))
+            Defer([this, prefab, parent, worldPosition]() { AddPrefab(prefab, parent, worldPosition); });
+    }
+    if (s_Prefabs.empty())
+        ImGui::TextDisabled("There are none. Right-click an entity in the Hierarchy to create one.");
+    ImGui::EndMenu();
+}
+
+void RSE::Editor::KeepSelection(const std::function<void()>& fn)
+{
+    const RS::EntityId id = GetLevel() && m_Selection.kind == EditorSelection::Kind::Entity ? GetLevel()->GetId(m_Selection.entity) : RS::InvalidEntityId;
+    const int32 layerIndex = GetLevel() && m_Selection.kind == EditorSelection::Kind::Layer ? GetLevel()->GetLayerIndex(m_Selection.layer) : -1;
+    std::vector<nlohmann::json> windowStates;
+    for (const EditorWindow* pWindow : m_EditorWindows)
+        windowStates.push_back(pWindow->GetHistoryState());
+    fn();
+    RS::Level* pLevel = GetLevel();
+    if (m_LevelGeneration != RS::SceneManager::Get()->GetLevelGeneration())
+    {
+        // The same level: the windows keep their views of it.
+        m_LevelGeneration = RS::SceneManager::Get()->GetLevelGeneration();
+        for (size_t i = 0; i < m_EditorWindows.size(); ++i)
+            if (!windowStates[i].is_null())
+                m_EditorWindows[i]->SetHistoryState(windowStates[i]);
+    }
+    if (id != RS::InvalidEntityId)
+    {
+        if (const RS::ECS::Entity entity = pLevel->Resolve(RS::EntityRef{ id }))
+            m_Selection.SelectEntity(entity);
+        else
+            m_Selection.Clear();
+    }
+    else if (layerIndex >= 0 && layerIndex < (int32)pLevel->GetLayers().size())
+        m_Selection.SelectLayer(pLevel->GetLayers()[layerIndex].id);
+}
+
+void RSE::Editor::CreatePrefab(RS::ECS::Entity entity)
+{
+    RS::Level* pLevel = GetLevel();
+    if (!pLevel || !pLevel->IsValid(entity))
+        return;
+    const std::string folder = RS::Prefabs::GetFolder();
+    std::error_code ec;
+    std::filesystem::create_directories(folder, ec);
+    const std::string path = RS::CorePlatform::SaveFileDialog("Create Prefab", "Prefab files", std::string("*") + RS::Prefabs::FileExtension,
+        folder, pLevel->GetEntityName(entity) + RS::Prefabs::FileExtension);
+    if (path.empty())
+        return;
+    KeepSelection([&]()
+        {
+            std::string error;
+            if (RS::SceneManager::Get()->CreatePrefab(entity, path, &error))
+                ImGui::InsertNotification({ ImGuiToastType_Success, "Created the prefab '{}'.", RS::Prefabs::GetReference(path) });
+            else
+                ImGui::InsertNotification({ ImGuiToastType_Error, "{}", error.c_str() });
+        });
+}
+
+void RSE::Editor::OpenPrefab(const std::string& path)
+{
+    const RS::SceneManager* pScene = RS::SceneManager::Get();
+    if (!pScene->IsEditingPrefab())
+        m_LevelBeforePrefab = pScene->GetActiveLevelPath();
+    OpenLevel(path);
+}
+
+void RSE::Editor::LeavePrefab()
+{
+    if (CanLeavePrefab())
+        OpenLevel(m_LevelBeforePrefab);
+}
+
+void RSE::Editor::ChangeOverrides(RS::ECS::Entity root, const RS::PrefabChange& change, bool apply)
+{
+    Defer([this, root, change, apply]()
+        {
+            KeepSelection([&]()
+                {
+                    if (!apply)
+                    {
+                        RS::Prefabs::Revert(*GetLevel(), root, change);
+                        return;
+                    }
+                    std::string error;
+                    if (RS::SceneManager::Get()->ApplyPrefab(root, change, &error))
+                        ImGui::InsertNotification({ ImGuiToastType_Success, "The prefab was changed." });
+                    else
+                        ImGui::InsertNotification({ ImGuiToastType_Warning, "{}", error.c_str() });
+                });
+        });
+}
+
 RS::ECS::Entity RSE::Editor::AddEntity(const std::string& name, bool withSprite, RS::ECS::Entity parent, std::optional<glm::vec3> worldPosition)
 {
     RS::Level* pLevel = GetLevel();
     if (!pLevel)
         return RS::ECS::NullEntity;
+    if (parent.IsNull())
+        parent = GetDefaultParent();
 
     const RS::LayerId layer = parent.IsNull() ? GetTargetLayer() : RS::InvalidLayerId;
     RS::ECS::Entity entity = pLevel->CreateEntity(name, layer, parent);

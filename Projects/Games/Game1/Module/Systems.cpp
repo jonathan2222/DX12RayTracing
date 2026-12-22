@@ -22,18 +22,6 @@ namespace Game1
 		constexpr float BitFriction = 1.25f;
 		constexpr float StopSpeed = 4.f;		// Slower than this, friction stops it.
 
-		// What an enemy is made of, until there are prefabs.
-		struct EnemyType
-		{
-			const char*	pName;
-			const char*	pTexture;
-			float		size;
-			glm::vec4	color;
-			float		attack;
-			int32		bits;
-		};
-		const EnemyType SquareEnemy{ "Square", "", 108.f, glm::vec4(0.5f, 0.f, 0.f, 1.f), 10.f, 5 };
-		const EnemyType CircleEnemy{ "Circle", "Circle.png", 108.f, glm::vec4(0.5f, 0.f, 0.f, 1.f), 20.f, 10 };
 
 		glm::vec2 RandomDirection()
 		{
@@ -69,17 +57,15 @@ namespace Game1
 
 		void SpawnEnemy(Level& level, LayerId layer, const glm::vec2& center, const glm::vec2& flyPast, const EnemySpawnerComponent& spawner)
 		{
-			const EnemyType& type = Utils::Rand01() < spawner.circleChance ? CircleEnemy : SquareEnemy;
+			if (spawner.enemies.empty())
+				return;
+			const size_t index = std::min((size_t)(Utils::Rand01() * (float)spawner.enemies.size()), spawner.enemies.size() - 1);
 			const glm::vec2 start = center + RandomDirection() * spawner.distance;
 			const glm::vec2 path = flyPast + RandomDirection() * spawner.aimRadius - start;
 
 			LevelCommands& commands = level.GetCommands();
-			const ECS::Entity entity = commands.CreateEntity(type.pName, layer);
-			commands.Add<TransformComponent>(entity, { .position = glm::vec3(start, 0.f) });
-			commands.Add<SpriteComponent>(entity, { .size = glm::vec2(type.size), .color = type.color, .texture = type.pTexture });
+			const ECS::Entity entity = commands.SpawnPrefab(spawner.enemies[index], layer, glm::vec3(start, 0.f));
 			commands.Add<VelocityComponent>(entity, { .velocity = path / std::max(glm::length(path), 0.001f) * spawner.speed });
-			commands.Add<HealthComponent>(entity);
-			commands.Add<EnemyComponent>(entity, { .attack = type.attack, .bits = type.bits });
 		}
 
 		void SpawnBit(Level& level, LayerId layer, const glm::vec2& position, const glm::vec2& velocity)

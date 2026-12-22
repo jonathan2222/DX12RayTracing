@@ -4,6 +4,7 @@
 #include "Scene/Components.h"
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -39,6 +40,11 @@ namespace RS
 		// right away, but the entity has no components and is not in the level (Level::IsValid) until the changes are
 		// applied. If the parent or layer is gone by then, the entity is not created and the handle becomes invalid.
 		ECS::Entity CreateEntity(const std::string& name, LayerId layer, ECS::Entity parent = ECS::NullEntity);
+		// Places a prefab (Scene/Prefab.h), at its own position unless one is given. Like CreateEntity, the entity is empty
+		// until the changes are applied. Components that are added to it replace the prefab's. Null, with an error in the
+		// log, if the prefab cannot be loaded. It is loaded the first time it is used.
+		ECS::Entity SpawnPrefab(const std::string& prefab, LayerId layer, std::optional<glm::vec3> position = std::nullopt,
+			ECS::Entity parent = ECS::NullEntity);
 		// Destroys the entity and all of its descendants.
 		void DestroyEntity(ECS::Entity entity);
 

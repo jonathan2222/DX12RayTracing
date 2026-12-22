@@ -2,6 +2,7 @@
 
 #include "ECS/Entity.h"
 
+#include <memory>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -40,6 +41,9 @@ namespace RS::ECS
 		// Copies the component of 'source' to 'dest' (replacing it). Returns false if 'source' has none or the type
 		// cannot be copied.
 		virtual bool CopyTo(Entity source, Entity dest) = 0;
+		// The same, to a pool of the same type in another registry.
+		virtual bool CopyTo(Entity source, IComponentPool& destPool, Entity dest) const = 0;
+		virtual std::unique_ptr<IComponentPool> MakeEmpty() const = 0;
 		virtual size_t Size() const = 0;
 		virtual const std::vector<Entity>& GetEntities() const = 0;
 		virtual void Clear() = 0;
@@ -119,6 +123,24 @@ namespace RS::ECS
 				return false;
 			}
 		}
+
+		bool CopyTo(Entity source, IComponentPool& destPool, Entity dest) const override
+		{
+			if constexpr (std::is_copy_constructible_v<T>)
+			{
+				if (!Has(source))
+					return false;
+				T copy = Get(source);
+				static_cast<ComponentPool<T>&>(destPool).Emplace(dest, std::move(copy));
+				return true;
+			}
+			else
+			{
+				return false;
+			}
+		}
+
+		std::unique_ptr<IComponentPool> MakeEmpty() const override { return std::make_unique<ComponentPool<T>>(); }
 
 		size_t Size() const override { return m_Dense.size(); }
 		const std::vector<Entity>& GetEntities() const override { return m_Dense; }

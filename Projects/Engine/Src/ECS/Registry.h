@@ -72,6 +72,8 @@ namespace RS::ECS
 		void* GetRaw(Entity entity, ComponentTypeId type);
 		// Copies every component of 'source' to 'dest', except the types in 'exclude'.
 		void CopyComponents(Entity source, Entity dest, std::span<const ComponentTypeId> exclude = {});
+		// The same, to an entity of another registry.
+		void CopyComponentsTo(Registry& destRegistry, Entity source, Entity dest, std::span<const ComponentTypeId> exclude = {}) const;
 
 		// ------------------------------------------------- Queries -------------------------------------------------
 		// Calls fn(Entity, Ts&...) for every entity that has all the components. Iterates the smallest pool.

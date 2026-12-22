@@ -250,7 +250,7 @@ TEST_CASE("Level files with missing and duplicate ids", "[Scene][Fields]")
 	Level level("Doors");
 	DoorLevel::Fill(level);
 	const json document = LevelSerializer::ToJson(level);
-	CHECK(document["version"] == 2);
+	CHECK(document["version"] == LevelSerializer::FormatVersion);
 	CHECK(document["layers"][0]["entities"][0]["id"] == level.GetId(level.FindEntity("Door")));
 
 	SECTION("Version 1")
@@ -268,7 +268,7 @@ TEST_CASE("Level files with missing and duplicate ids", "[Scene][Fields]")
 		CHECK(loaded.warnings.empty());
 		CHECK(loaded.pLevel->GetEntityCount() == 3);
 		const json saved = LevelSerializer::ToJson(*loaded.pLevel);
-		CHECK(saved["version"] == 2);
+		CHECK(saved["version"] == LevelSerializer::FormatVersion);
 		CHECK(saved["layers"][0]["entities"][1]["id"].get<EntityId>() != InvalidEntityId);
 	}
 	SECTION("The first keeps an id that is there twice")

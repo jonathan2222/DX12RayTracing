@@ -4,6 +4,7 @@
 #include "Core/Remote/RemoteControl.h"
 #include "Scene/ComponentReflection.h"
 #include "Scene/LevelSerializer.h"
+#include "Scene/Prefab.h"
 #include "Scene/SceneManager.h"
 #include "Scene/UnknownData.h"
 
@@ -24,6 +25,8 @@ namespace RS::SceneRemote
 			"scene.create_layer", "scene.update_layer", "scene.destroy_layer",
 			"scene.create_entity", "scene.get_entity", "scene.find_entity", "scene.set_components",
 			"scene.remove_component", "scene.move_entity", "scene.duplicate_entity", "scene.destroy_entity",
+			"scene.list_prefabs", "scene.create_prefab", "scene.place_prefab", "scene.apply_prefab", "scene.revert_prefab",
+			"scene.unpack_prefab", "scene.reload_prefabs",
 		};
 
 		Level& RequireLevel()
@@ -58,9 +61,40 @@ namespace RS::SceneRemote
 			for (ECS::Entity child : level.GetChildren(entity))
 				children.push_back(TreeNode(level, child));
 			json node{ {"id", level.GetId(entity)}, {"name", level.GetEntityName(entity)} };
+			if (const PrefabInstanceComponent* pInstance = level.GetRegistry().TryGet<PrefabInstanceComponent>(entity))
+				node["prefab"] = pInstance->prefab;
 			if (!children.empty())
 				node["children"] = std::move(children);
 			return node;
+		}
+
+		// Where new root entities go: params.layer, or the first layer.
+		LayerId ReadTargetLayer(const Level& level, const json& params)
+		{
+			if (params.contains("layer"))
+				return ReadLayer(level, params["layer"]);
+			if (level.GetLayers().empty())
+				throw std::runtime_error("The level has no layer. Create one with scene_create_layer.");
+			return level.GetLayers().front().id;
+		}
+
+		// The instance that params.entity is in, and the overrides that params select.
+		std::pair<ECS::Entity, PrefabChange> ReadPrefabChange(const Level& level, const json& params)
+		{
+			const ECS::Entity entity = ReadEntity(level, params.at("entity"));
+			const ECS::Entity root = Prefabs::GetInstanceRoot(level, entity);
+			if (root.IsNull())
+				throw std::runtime_error("The entity is not in a prefab instance.");
+			PrefabChange change;
+			change.component = params.value("component", std::string());
+			change.field = params.value("field", std::string());
+			if (change.component.empty() && !change.field.empty())
+				throw std::runtime_error("'field' needs 'component'.");
+			if (!change.component.empty())
+				change.entity = level.GetId(entity);
+			else if (entity != root)
+				throw std::runtime_error("Without 'component', give the root of the instance: " + std::to_string(level.GetId(root)) + ".");
+			return { root, change };
 		}
 
 		// Throws if a reference in 'value', which fits the field, is not to an entity of the level.
@@ -187,6 +221,17 @@ namespace RS::SceneRemote
 			const std::vector<std::string> unknown = UnknownData::GetComponentNames(level.GetRegistry(), entity);
 			if (!unknown.empty())
 				result["unknownComponents"] = unknown;
+
+			const PrefabOverrides overrides = Prefabs::GetOverrides(level, entity);
+			if (!overrides.root.IsNull())
+			{
+				const PrefabInstanceComponent& instance = level.GetRegistry().Get<PrefabInstanceComponent>(overrides.root);
+				result["prefab"] = json{ {"prefab", instance.prefab}, {"instance", level.GetId(overrides.root)} };
+				if (overrides.isAdded)
+					result["prefab"]["added"] = true;
+				else
+					result["prefab"]["overrides"] = overrides.patch;
+			}
 		}
 		return result;
 	}
@@ -286,7 +331,8 @@ namespace RS::SceneRemote
 
 		Register("scene.load_level",
 			"Replaces the open level with one loaded from a level file (path as for scene_save_level). Unsaved changes "
-			"are lost. Unknown components and fields are kept when saving, and listed in 'warnings'.",
+			"are lost. Unknown components and fields are kept when saving, and listed in 'warnings'. A prefab file "
+			"(\".prefab.json\", relative to the Prefabs folder) opens too, as a level with one root entity; saving writes it back.",
 			R"({"type":"object","properties":{"path":{"type":"string"}},"required":["path"]})",
 			[](const json& params) -> json
 			{
@@ -370,12 +416,8 @@ namespace RS::SceneRemote
 				LayerId layer = InvalidLayerId;
 				if (params.contains("parent") && !params["parent"].is_null())
 					parent = ReadEntity(level, params["parent"]);
-				else if (params.contains("layer"))
-					layer = ReadLayer(level, params["layer"]);
-				else if (!level.GetLayers().empty())
-					layer = level.GetLayers().front().id;
 				else
-					throw std::runtime_error("The level has no layer. Create one with scene_create_layer.");
+					layer = ReadTargetLayer(level, params);
 
 				// Check the components before creating anything.
 				if (params.contains("components"))
@@ -389,7 +431,8 @@ namespace RS::SceneRemote
 
 		Register("scene.get_entity",
 			"One entity: name, layer, parent, children and all of its components with their field values. "
-			"'unknownComponents' names those this application does not know (kept when saving).",
+			"'unknownComponents' names those this application does not know (kept when saving). 'prefab' is there for an entity "
+			"of a prefab instance: the prefab, the id of the instance's root, and what the entity overrides.",
 			R"({"type":"object","properties":{"entity":{"type":"integer"}},"required":["entity"]})",
 			[](const json& params) -> json
 			{
@@ -443,7 +486,7 @@ namespace RS::SceneRemote
 		Register("scene.move_entity",
 			"Moves an entity in the trees. 'parent': becomes that entity's child. 'layer' (without parent): becomes a root "
 			"of that layer. 'index': place among its new siblings (omit for last). Only 'index': reorders among the current "
-			"siblings. The local transform is kept.",
+			"siblings. The local transform is kept. An entity of a prefab, below the instance's root, cannot be moved.",
 			R"({"type":"object","properties":{"entity":{"type":"integer"},"parent":{"type":"integer"},"layer":{"type":"integer"},)"
 			R"("index":{"type":"integer"}},"required":["entity"]})",
 			[](const json& params) -> json
@@ -451,6 +494,8 @@ namespace RS::SceneRemote
 				Level& level = RequireLevel();
 				const ECS::Entity entity = ReadEntity(level, params.at("entity"));
 				const int32 index = params.value("index", -1);
+				if (Prefabs::IsPartOfPrefab(level, entity))
+					throw std::runtime_error("The entity is part of a prefab instance. Unpack it first (scene_unpack_prefab), or change the prefab.");
 				bool moved;
 				if (params.contains("parent") && !params["parent"].is_null())
 				{
@@ -488,6 +533,103 @@ namespace RS::SceneRemote
 				Level& level = RequireLevel();
 				level.DestroyEntity(ReadEntity(level, params.at("entity")));
 				return json{ {"destroyed", true} };
+			});
+
+		Register("scene.list_prefabs",
+			"The prefab files in the Prefabs asset folder (and its subfolders), as paths the other prefab commands take.",
+			R"({"type":"object","properties":{}})",
+			[](const json&) -> json { return json{ {"folder", Prefabs::GetFolder()}, {"prefabs", Prefabs::ListFiles()} }; });
+
+		Register("scene.create_prefab",
+			"Saves an entity and its descendants as a prefab file, and makes the entity an instance of it. 'path' is relative to "
+			"the Prefabs asset folder (\".prefab.json\" is added when there is no extension). An existing file is replaced, unless "
+			"the level uses it. Fails while the level is playing.",
+			R"({"type":"object","properties":{"entity":{"type":"integer"},"path":{"type":"string"}},"required":["entity","path"]})",
+			[](const json& params) -> json
+			{
+				Level& level = RequireLevel();
+				const ECS::Entity entity = ReadEntity(level, params.at("entity"));
+				std::string error;
+				if (!SceneManager::Get()->CreatePrefab(entity, params.at("path").get<std::string>(), &error))
+					throw std::runtime_error(error);
+				Level& changed = RequireLevel();
+				return EntityToJson(changed, ReadEntity(changed, params.at("entity")), true);
+			});
+
+		Register("scene.place_prefab",
+			"Places an instance of a prefab. With 'parent' it becomes the parent's last child; otherwise a root of 'layer' "
+			"(default: the first layer). 'position' is relative to the parent (default: the prefab's own).",
+			R"({"type":"object","properties":{"prefab":{"type":"string"},"layer":{"type":"integer"},"parent":{"type":"integer"},)"
+			R"("position":{"type":"array","items":{"type":"number"}}},"required":["prefab"]})",
+			[](const json& params) -> json
+			{
+				Level& level = RequireLevel();
+				ECS::Entity parent;
+				LayerId layer = InvalidLayerId;
+				if (params.contains("parent") && !params["parent"].is_null())
+					parent = ReadEntity(level, params["parent"]);
+				else
+					layer = ReadTargetLayer(level, params);
+				std::optional<glm::vec3> position;
+				if (params.contains("position"))
+				{
+					const json& value = params["position"];
+					if (!value.is_array() || value.size() != 3 || !value[0].is_number() || !value[1].is_number() || !value[2].is_number())
+						throw std::runtime_error("'position' must be an array of 3 numbers.");
+					position = glm::vec3(value[0].get<float>(), value[1].get<float>(), value[2].get<float>());
+				}
+				const ECS::Entity entity = Prefabs::Instantiate(level, params.at("prefab").get<std::string>(), layer, parent, position);
+				if (entity.IsNull())
+					throw std::runtime_error("The prefab could not be loaded. The log says why.");
+				return EntityToJson(level, entity, true);
+			});
+
+		Register("scene.apply_prefab",
+			"Writes overrides of a prefab instance to the prefab's file, so every instance gets them. 'entity' alone (the root of "
+			"the instance): all of them. With 'component', and optionally 'field': only that one, of that entity. The file is "
+			"changed right away, and undo does not change it back. Fails while the level is playing.",
+			R"({"type":"object","properties":{"entity":{"type":"integer"},"component":{"type":"string"},"field":{"type":"string"}},"required":["entity"]})",
+			[](const json& params) -> json
+			{
+				const auto [root, change] = ReadPrefabChange(RequireLevel(), params);
+				std::string error;
+				if (!SceneManager::Get()->ApplyPrefab(root, change, &error))
+					throw std::runtime_error(error);
+				Level& level = RequireLevel();
+				return EntityToJson(level, ReadEntity(level, params.at("entity")), true);
+			});
+
+		Register("scene.revert_prefab",
+			"Removes overrides of a prefab instance. Takes the same as scene_apply_prefab.",
+			R"({"type":"object","properties":{"entity":{"type":"integer"},"component":{"type":"string"},"field":{"type":"string"}},"required":["entity"]})",
+			[](const json& params) -> json
+			{
+				Level& level = RequireLevel();
+				const auto [root, change] = ReadPrefabChange(level, params);
+				Prefabs::Revert(level, root, change);
+				return EntityToJson(level, ReadEntity(level, params.at("entity")), true);
+			});
+
+		Register("scene.unpack_prefab",
+			"Makes a prefab instance ordinary entities. They stay as they are and no longer follow the prefab.",
+			R"({"type":"object","properties":{"entity":{"type":"integer"}},"required":["entity"]})",
+			[](const json& params) -> json
+			{
+				Level& level = RequireLevel();
+				if (!level.GetRegistry().Remove<PrefabInstanceComponent>(ReadEntity(level, params.at("entity"))))
+					throw std::runtime_error("The entity is not the root of a prefab instance.");
+				return json{ {"unpacked", true} };
+			});
+
+		Register("scene.reload_prefabs",
+			"Reads the prefab files again, after another program changed them, and updates the instances in the open level.",
+			R"({"type":"object","properties":{}})",
+			[](const json&) -> json
+			{
+				if (SceneManager::Get()->IsPlaying())
+					throw std::runtime_error("Stop the game first.");
+				SceneManager::Get()->ReloadPrefabs();
+				return json{ {"reloaded", true} };
 			});
 #endif
 	}

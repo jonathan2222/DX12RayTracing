@@ -7,6 +7,7 @@
 #include "EditorHistory.h"
 #include "Windows/EditorWindow.h"
 #include "Scene/Level.h"
+#include "Scene/Prefab.h"
 #include "Scene/SceneRenderer.h"
 
 #include <functional>
@@ -92,6 +93,11 @@ namespace RSE
 		// shows; otherwise it is at the parent's origin.
 		RS::ECS::Entity AddCamera(RS::ECS::Entity parent = RS::ECS::NullEntity);
 		RS::LayerId AddLayer();
+		// An instance of a prefab, placed as AddEntity does.
+		RS::ECS::Entity AddPrefab(const std::string& prefab, RS::ECS::Entity parent = RS::ECS::NullEntity,
+			std::optional<glm::vec3> worldPosition = std::nullopt);
+		// A menu of the prefabs in the Prefabs folder, that adds the one that is clicked.
+		void DrawAddPrefabMenu(RS::ECS::Entity parent = RS::ECS::NullEntity, std::optional<glm::vec3> worldPosition = std::nullopt);
 		void DeleteSelection();
 		void DuplicateSelection();
 		// Delete, Ctrl+D. Call from a window that has focus.
@@ -108,6 +114,16 @@ namespace RSE
 		// Saves to the level's file, or asks for one (SaveLevelAs) if it has none. Returns false if not saved.
 		bool SaveLevel();
 		bool SaveLevelAs();
+
+		// ------------------------------------------------- Prefabs -------------------------------------------------
+		// Asks for a file and makes the entity a prefab (SceneManager::CreatePrefab).
+		void CreatePrefab(RS::ECS::Entity entity);
+		// Opens a prefab instead of the level, after asking about unsaved changes. LeavePrefab goes back to that level.
+		void OpenPrefab(const std::string& path);
+		void LeavePrefab();
+		bool CanLeavePrefab() const { return !m_LevelBeforePrefab.empty(); }
+		// Applies or reverts overrides of an instance, after the windows are drawn.
+		void ChangeOverrides(RS::ECS::Entity root, const RS::PrefabChange& change, bool apply);
 
 		// ------------------------------------------------- Playing -------------------------------------------------
 		// Runs the level that is open (SceneManager::StartPlaying). It can be edited meanwhile, but not saved, and Stop
@@ -165,6 +181,10 @@ namespace RSE
 		// Closes the editor, after asking about unsaved changes.
 		void RequestClose();
 		void OnLevelFileChanged();	// After a load or save: recent list and persistent data.
+		// New entities without a parent go below the root of a prefab that is open, since it has only one.
+		RS::ECS::Entity GetDefaultParent();
+		// Calls 'fn', which may replace the level or make entities anew, and selects the same entity again by its id.
+		void KeepSelection(const std::function<void()>& fn);
 		void LoadRecentLevels();
 		void SaveRecentLevels();
 
@@ -207,6 +227,7 @@ namespace RSE
 		bool m_OpenUnsavedChangesPopup = false;
 		bool m_CloseConfirmed = false;				// The user chose to close without saving.
 		std::string m_PlayedLevelPath;				// The file of the level when play started.
+		std::string m_LevelBeforePrefab;			// The file of the level that LeavePrefab opens.
 		uint32 m_PendingSteps = 0;					// StepFrames: frames still to run.
 		bool m_GameHasInput = false;
 		bool m_GiveInputOnResume = false;			// The game had the input when it was paused.

@@ -6,6 +6,9 @@
 
 #include <glm/glm.hpp>
 
+#include <string>
+#include <vector>
+
 /*
 	Game1's components. Lengths are world units: the picture is 1080 high. What is not a field in Game1Module.cpp changes
 	while the game runs and is not saved.
@@ -55,7 +58,7 @@ namespace Game1
 		RS::EntityRef flyPast;			// What they fly past. None: the spawner.
 		float aimRadius = 270.f;		// They fly towards a point this far from it.
 		float speed = 216.f;
-		float circleChance = 0.4f;		// 0 to 1. The rest are squares.
+		std::vector<std::string> enemies;	// Prefabs. Each time one of them, at random.
 
 		float timer = 0.f;
 	};

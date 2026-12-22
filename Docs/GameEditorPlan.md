@@ -56,7 +56,7 @@ These are the defaults this roadmap uses. Change them here if needed.
 | 6 | [Milestone: a slice of Game1](#6-milestone-a-slice-of-game1) | 1–5 | M | [Done](Plans/06-game1-slice.md) |
 | | **Part B: what most games need** | | | |
 | 7 | [Component fields and stable ids](#7-component-fields-and-stable-ids) | 2 | M | [Done](Plans/07-fields-and-ids.md) |
-| 8 | [Prefabs](#8-prefabs) | 7 | L | Not started |
+| 8 | [Prefabs](#8-prefabs) | 7 | L | [Done](Plans/08-prefabs.md) |
 | 9 | [Input actions and gamepad](#9-input-actions-and-gamepad) | 3 | S | Not started |
 | 10 | [Physics](#10-physics) | 2, 7 | L | Not started |
 | 11 | [Lights and materials](#11-lights-and-materials) | 4, 7 | L | Not started |
@@ -215,6 +215,8 @@ Do Part A in order. In Part B, step 7 comes first and the rest follow what the g
 **Done when:** a reference survives save, load, duplicate, undo and Play/Stop, and the existing levels still open.
 
 ### 8. Prefabs
+
+> Detailed plan: [Plans/08-prefabs.md](Plans/08-prefabs.md).
 
 > Plan this step more thoroughly before implementing it.
 
@@ -507,3 +509,17 @@ Not needed for a first game. Each needs its own place in the roadmap, and its ow
 **Left out**
 - Lists of structs, which a list of enemy types with chances would need. Add them with step 8 if the spawner asks for it.
 - Stable ids for layers. A layer that is selected is still found by its position after undo.
+
+### Step 8: Prefabs (December 2026)
+
+**Built:** as [planned](Plans/08-prefabs.md). An entity with its children can be saved as a prefab and placed many times. An instance is saved as its prefab and what differs from it (level file version 3), so it follows the prefab except for what was changed on it. Properties shows those changes and applies or reverts them. Prefabs can contain prefabs. Code spawns them with `LevelCommands::SpawnPrefab`, and Game1's enemies are the prefabs `Square` and `Circle`.
+
+**Changed along the way**
+- Game1's spawner has a list of prefabs to pick from. Listing one twice makes it twice as common, which replaced "Circle Chance" and the list of structs step 7 mentioned.
+- Entities that belong to a prefab cannot be moved within an instance. Unpack the instance first.
+
+**Left out**
+- Undoing what "Apply" and saving write to a prefab's file.
+- Thumbnails and dragging prefabs from a list, which belong to the asset browser.
+- Noticing prefab files that change outside the editor. `scene.reload_prefabs` reads them again.
+- Reusing spawned entities (pools).

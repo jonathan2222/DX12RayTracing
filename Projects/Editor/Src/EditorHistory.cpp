@@ -4,6 +4,7 @@
 #include "Editor.h"
 #include "Core/Console.h"
 #include "Scene/LevelSerializer.h"
+#include "Scene/Prefab.h"
 #include "Scene/SceneManager.h"
 
 #include <imgui_internal.h>
@@ -509,13 +510,26 @@ std::string RSE::EditorHistory::DescribeLevel(const LevelState& before, const Le
 	{
 		if (after.path.empty())
 			return "New level";
-		return "Open level " + Quote(RS::LevelSerializer::GetLevelNameFromPath(after.path));
+		return (RS::Prefabs::IsPrefabFile(after.path) ? "Open prefab " : "Open level ") + Quote(RS::LevelSerializer::GetLevelNameFromPath(after.path));
 	}
 
-	const nlohmann::json a = nlohmann::json::parse(before.document, nullptr, false);
-	const nlohmann::json b = nlohmann::json::parse(after.document, nullptr, false);
+	nlohmann::json a = nlohmann::json::parse(before.document, nullptr, false);
+	nlohmann::json b = nlohmann::json::parse(after.document, nullptr, false);
 	if (a.is_discarded() || b.is_discarded())
 		return "Edit level";
+	// Compare prefab instances as the entities they are.
+	try
+	{
+		const bool wasDifferent = a != b;
+		RS::Prefabs::ExpandAll(a);
+		RS::Prefabs::ExpandAll(b);
+		if (wasDifferent && a == b)
+			return "Apply to prefab"; // What was an override is in the prefab now.
+	}
+	catch (const std::exception&)
+	{
+		return "Edit level";
+	}
 
 	if (Member(a, "name") != Member(b, "name"))
 		return "Rename level to " + Quote(Member(b, "name").is_string() ? Member(b, "name").get<std::string>() : "");
@@ -606,6 +620,11 @@ std::string RSE::EditorHistory::DescribeLevel(const LevelState& before, const Le
 	{
 		if (ea[i].id != eb[i].id)
 			return "Move " + Quote(i + 1 < ea.size() && ea[i + 1].id == eb[i].id ? ea[i].name : eb[i].name) + " in the hierarchy";
+	}
+	for (size_t i = 0; i < std::min(ea.size(), eb.size()); ++i)
+	{
+		if (ea[i].pEntity->contains("prefab") != eb[i].pEntity->contains("prefab"))
+			return (eb[i].pEntity->contains("prefab") ? "Create prefab from " : "Unpack ") + Quote(eb[i].name);
 	}
 	return "Edit level";
 }

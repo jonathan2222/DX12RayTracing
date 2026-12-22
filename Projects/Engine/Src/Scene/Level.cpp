@@ -2,6 +2,7 @@
 #include "Scene/Level.h"
 
 #include "Scene/ComponentReflection.h"
+#include "Scene/Prefab.h"
 #include "Scene/SystemRegistry.h"
 #include "Scene/Systems.h"
 
@@ -278,19 +279,28 @@ namespace RS
 		return copy;
 	}
 
-	ECS::Entity Level::DuplicateRecursive(ECS::Entity source, ECS::Entity newParent, LayerId layerId, std::unordered_map<EntityId, EntityId>& outCopies)
+	ECS::Entity Level::DuplicateRecursive(ECS::Entity source, ECS::Entity newParent, LayerId layerId, std::unordered_map<EntityId, EntityId>& outCopies,
+		EntityId instance, EntityId instanceCopy)
 	{
-		ECS::Entity copy = CreateEntity(GetEntityName(source), layerId, newParent);
+		const bool isInstance = m_Registry.Has<PrefabInstanceComponent>(source);
+		// The ids in an instance follow from its root's.
+		const EntityId id = instance != InvalidEntityId && !isInstance ? Prefabs::DeriveId(Prefabs::DeriveId(GetId(source), instance), instanceCopy) : InvalidEntityId;
+		ECS::Entity copy = CreateEntity(GetEntityName(source), layerId, newParent, id);
 		if (!copy)
 			return ECS::NullEntity;
 		outCopies[GetId(source)] = GetId(copy);
+		if (isInstance)
+		{
+			instance = GetId(source);
+			instanceCopy = GetId(copy);
+		}
 
 		const ECS::ComponentTypeId exclude[] = { ECS::GetComponentTypeId<HierarchyComponent>() };
 		m_Registry.CopyComponents(source, copy, exclude);
 
 		const std::vector<ECS::Entity> children = GetChildren(source); // Copy: creating entities may reallocate.
 		for (ECS::Entity child : children)
-			DuplicateRecursive(child, copy, layerId, outCopies);
+			DuplicateRecursive(child, copy, layerId, outCopies, instance, instanceCopy);
 
 		TransformSystem::UpdateSubtree(m_Registry, copy);
 		return copy;

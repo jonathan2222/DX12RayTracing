@@ -97,6 +97,23 @@ namespace RS::ECS
 		}
 	}
 
+	void Registry::CopyComponentsTo(Registry& destRegistry, Entity source, Entity dest, std::span<const ComponentTypeId> exclude) const
+	{
+		if (!IsValid(source) || !destRegistry.IsValid(dest))
+			return;
+
+		for (ComponentTypeId type = 0; type < (ComponentTypeId)m_Pools.size(); ++type)
+		{
+			if (!m_Pools[type] || !m_Pools[type]->Has(source) || std::find(exclude.begin(), exclude.end(), type) != exclude.end())
+				continue;
+			if (type >= destRegistry.m_Pools.size())
+				destRegistry.m_Pools.resize((size_t)type + 1);
+			if (!destRegistry.m_Pools[type])
+				destRegistry.m_Pools[type] = m_Pools[type]->MakeEmpty();
+			m_Pools[type]->CopyTo(source, *destRegistry.m_Pools[type], dest);
+		}
+	}
+
 	IComponentPool* Registry::FindPool(ComponentTypeId type) const
 	{
 		return type < m_Pools.size() ? m_Pools[type].get() : nullptr;

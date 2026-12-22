@@ -38,19 +38,124 @@ void RSE::Properties::Render()
 	ImGui::End();
 }
 
+void RSE::Properties::DrawPrefab(Level& level, ECS::Entity entity, const PrefabOverrides& overrides)
+{
+	Editor* pEditor = Editor::Get();
+	const ECS::Entity root = overrides.root;
+	const PrefabInstanceComponent& instance = level.GetRegistry().Get<PrefabInstanceComponent>(root);
+	const std::shared_ptr<const Prefab> pPrefab = Prefabs::Get(instance.prefab);
+	const bool isPlaying = SceneManager::Get()->IsPlaying();
+
+	ImGui::PushID("Prefab");
+	if (pPrefab->isMissing)
+	{
+		ImGui::TextColored(ImVec4(1.f, 0.45f, 0.4f, 1.f), ICON_FA_CUBES " %s is missing", instance.prefab.c_str());
+		ImGui::TextWrapped("%s", "The instance is saved as it was, and is complete again when the file is back.");
+	}
+	else
+	{
+		ImGui::TextColored(FieldWidgets::PrefabColor(), ICON_FA_CUBES " %s", LevelSerializer::GetLevelNameFromPath(instance.prefab).c_str());
+		ImGui::SetItemTooltip("%s", pPrefab->path.c_str());
+		if (overrides.isAdded)
+		{
+			ImGui::SameLine();
+			ImGui::TextDisabled("(added to it)");
+		}
+	}
+
+	if (entity != root)
+	{
+		if (ImGui::Button("Select Instance"))
+			pEditor->GetSelection().SelectEntity(root);
+		ImGui::SetItemTooltip("The root of the instance, where all of its changes can be applied or reverted.");
+	}
+	else
+	{
+		ImGui::BeginDisabled(isPlaying);
+		if (!pPrefab->isMissing)
+		{
+			if (ImGui::Button("Open"))
+				pEditor->OpenPrefab(pPrefab->path);
+			ImGui::SetItemTooltip("Edit the prefab on its own.");
+			ImGui::SameLine();
+			if (ImGui::Button("Apply All"))
+				pEditor->ChangeOverrides(root, {}, true);
+			ImGui::SetItemTooltip("Write every change on this instance to the prefab, for all instances in all levels.\nThe prefab's file changes right away, and undo does not change it back.");
+			ImGui::SameLine();
+		}
+		if (ImGui::Button("Revert All"))
+			pEditor->ChangeOverrides(root, {}, false);
+		ImGui::SetItemTooltip("Make this instance like the prefab. Where it is stays.");
+		ImGui::SameLine();
+		if (ImGui::Button("Unpack"))
+			pEditor->Defer([&level, root]() { level.GetRegistry().Remove<PrefabInstanceComponent>(root); });
+		ImGui::SetItemTooltip("Make this instance ordinary entities, which no longer follow the prefab.");
+		ImGui::EndDisabled();
+	}
+	const nlohmann::json& patch = overrides.patch;
+	if (const auto removed = patch.find("removedComponents"); removed != patch.end())
+	{
+		for (const nlohmann::json& name : *removed)
+		{
+			const std::string component = name.get<std::string>();
+			ImGui::PushID(component.c_str());
+			ImGui::TextColored(FieldWidgets::OverrideColor(), "%s was removed", component.c_str());
+			ImGui::SameLine();
+			ImGui::BeginDisabled(isPlaying);
+			if (ImGui::SmallButton("Apply"))
+				pEditor->ChangeOverrides(root, { level.GetId(entity), component, "" }, true);
+			ImGui::SameLine();
+			if (ImGui::SmallButton("Revert"))
+				pEditor->ChangeOverrides(root, { level.GetId(entity), component, "" }, false);
+			ImGui::EndDisabled();
+			ImGui::PopID();
+		}
+	}
+	ImGui::Separator();
+	ImGui::PopID();
+}
+
 void RSE::Properties::DrawEntity(Level& level, ECS::Entity entity)
 {
 	ECS::Registry& registry = level.GetRegistry();
+	const PrefabOverrides overrides = Prefabs::GetOverrides(level, entity);
+	FieldWidgets::OverrideMenu overrideMenu;
+	if (!overrides.root.IsNull())
+	{
+		overrideMenu.pOverrides = &overrides;
+		overrideMenu.onChange = [&](const std::string& component, const std::string& field, bool apply)
+			{ Editor::Get()->ChangeOverrides(overrides.root, { level.GetId(entity), component, field }, apply); };
+	}
 
 	ImGui::PushID((int)entity.index);
+	if (!overrides.root.IsNull())
+		DrawPrefab(level, entity, overrides);
 	if (FieldWidgets::BeginTable("Entity"))
 	{
+		const bool isNameOverridden = overrides.patch.contains("name");
+		if (isNameOverridden)
+			ImGui::PushStyleColor(ImGuiCol_Text, FieldWidgets::OverrideColor());
 		FieldWidgets::Label("Name");
+		if (isNameOverridden)
+			ImGui::PopStyleColor();
 		std::string name = level.GetEntityName(entity);
 		if (Widgets::InputString("##Name", name))
 			level.SetEntityName(entity, name);
+		if (isNameOverridden)
+		{
+			ImGui::SetItemTooltip("Differs from the prefab.");
+			ImGui::TableNextRow();
+			ImGui::TableSetColumnIndex(1);
+			if (ImGui::SmallButton("Apply Name"))
+				overrideMenu.onChange("", "", true);
+			ImGui::SameLine();
+			if (ImGui::SmallButton("Revert Name"))
+				overrideMenu.onChange("", "", false);
+		}
 
+		const bool canMove = !Prefabs::IsPartOfPrefab(level, entity);
 		FieldWidgets::Label("Layer");
+		ImGui::BeginDisabled(!canMove);
 		const Layer* pCurrentLayer = level.GetLayer(level.GetLayerOf(entity));
 		if (ImGui::BeginCombo("##Layer", pCurrentLayer ? pCurrentLayer->name.c_str() : "?"))
 		{
@@ -65,7 +170,8 @@ void RSE::Properties::DrawEntity(Level& level, ECS::Entity entity)
 			}
 			ImGui::EndCombo();
 		}
-		if (level.GetParent(entity))
+		ImGui::EndDisabled();
+		if (canMove && level.GetParent(entity))
 			ImGui::SetItemTooltip("Moving a child to another layer makes it a root of that layer.");
 
 		FieldWidgets::Label("Parent");
@@ -93,10 +199,19 @@ void RSE::Properties::DrawEntity(Level& level, ECS::Entity entity)
 
 		ImGui::PushID(info.name.c_str());
 		bool keep = true;
+		const bool isAdded = overrides.IsAddedComponent(info.name);
+		if (isAdded)
+			ImGui::PushStyleColor(ImGuiCol_Text, FieldWidgets::OverrideColor());
 		const bool open = ImGui::CollapsingHeader(info.name.c_str(), info.userAddable ? &keep : nullptr, ImGuiTreeNodeFlags_DefaultOpen);
+		if (isAdded)
+		{
+			ImGui::PopStyleColor();
+			ImGui::SetItemTooltip("Not in the prefab. Right-click to apply or revert.");
+			FieldWidgets::DrawOverrideMenu(overrideMenu, info.name, "");
+		}
 		if (open && FieldWidgets::BeginTable("Fields"))
 		{
-			if (FieldWidgets::DrawFields(level, info, pComponent) && info.typeId == ECS::GetComponentTypeId<TransformComponent>())
+			if (FieldWidgets::DrawFields(level, info, pComponent, overrideMenu) && info.typeId == ECS::GetComponentTypeId<TransformComponent>())
 				changedTransform = true;
 			ImGui::EndTable();
 		}

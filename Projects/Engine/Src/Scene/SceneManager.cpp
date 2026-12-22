@@ -3,6 +3,7 @@
 
 #include "Project/GameModule.h"
 #include "Scene/ComponentReflection.h"
+#include "Scene/Prefab.h"
 #include "Scene/SceneRemote.h"
 #include "Scene/SystemRegistry.h"
 
@@ -22,6 +23,7 @@ void RS::SceneManager::Init(GameModule* pModule)
 		return;
 	m_Initialized = true;
 
+	Prefabs::ClearCache(); // They depend on the components that are known.
 	ComponentReflection::RegisterBuiltIns();
 	if (pModule)
 	{
@@ -38,6 +40,7 @@ void RS::SceneManager::Release()
 	EndPlay();
 	SceneRemote::UnregisterCommands();
 	m_pActiveLevel.reset();
+	Prefabs::ClearCache();
 	m_RequestedLevel.reset();
 	SystemRegistry::Reset();
 	m_ActiveLevelPath.clear();
@@ -55,9 +58,17 @@ RS::Level& RS::SceneManager::NewLevel(const std::string& name, bool addDefaultLa
 	return *m_pActiveLevel;
 }
 
+namespace
+{
+	std::string ResolveLevelPath(const std::string& path)
+	{
+		return RS::Prefabs::IsPrefabFile(path) ? RS::Prefabs::ResolvePath(path) : RS::LevelSerializer::ResolvePath(path);
+	}
+}
+
 bool RS::SceneManager::LoadLevel(const std::string& path, std::string* pError, std::vector<std::string>* pWarnings)
 {
-	const std::string resolved = LevelSerializer::ResolvePath(path);
+	const std::string resolved = ResolveLevelPath(path);
 	if (m_IsRunningSystems)
 	{
 		const std::string error = "A system cannot load a level while it runs: use RequestLevel.";
@@ -66,7 +77,7 @@ bool RS::SceneManager::LoadLevel(const std::string& path, std::string* pError, s
 			*pError = error;
 		return false;
 	}
-	LevelLoadResult result = LevelSerializer::LoadFromFile(resolved);
+	LevelLoadResult result = Prefabs::IsPrefabFile(resolved) ? Prefabs::LoadFile(resolved) : LevelSerializer::LoadFromFile(resolved);
 	if (pWarnings)
 		*pWarnings = result.warnings;
 	if (!result)
@@ -101,7 +112,7 @@ bool RS::SceneManager::SaveActiveLevel(const std::string& path, std::string* pEr
 		return false;
 	}
 
-	const std::string resolved = path.empty() ? m_ActiveLevelPath : LevelSerializer::ResolvePath(path);
+	const std::string resolved = path.empty() ? m_ActiveLevelPath : ResolveLevelPath(path);
 	if (resolved.empty())
 	{
 		if (pError)
@@ -113,7 +124,8 @@ bool RS::SceneManager::SaveActiveLevel(const std::string& path, std::string* pEr
 		m_pActiveLevel->SetName(LevelSerializer::GetLevelNameFromPath(resolved));
 
 	std::string error;
-	if (!LevelSerializer::SaveToFile(*m_pActiveLevel, resolved, &error))
+	const bool isPrefab = Prefabs::IsPrefabFile(resolved);
+	if (!(isPrefab ? Prefabs::SaveFile(*m_pActiveLevel, resolved, &error) : LevelSerializer::SaveToFile(*m_pActiveLevel, resolved, &error)))
 	{
 		RS_LOG_ERROR("Failed to save the level '{}' to '{}': {}", m_pActiveLevel->GetName(), resolved, error);
 		if (pError)
@@ -122,6 +134,8 @@ bool RS::SceneManager::SaveActiveLevel(const std::string& path, std::string* pEr
 	}
 
 	m_ActiveLevelPath = resolved;
+	if (isPrefab)
+		Prefabs::ClearCache(); // The level has no instance of it.
 	m_SavedState = LevelSerializer::ToJson(*m_pActiveLevel).dump();
 	m_SavedStatesByPath[resolved] = m_SavedState;
 	RS_LOG_INFO("Saved the level '{}' to '{}'.", m_pActiveLevel->GetName(), resolved);
@@ -154,6 +168,61 @@ void RS::SceneManager::ReplaceLevel(std::unique_ptr<Level> pLevel)
 	m_pActiveLevel = std::move(pLevel);
 	m_Text.Clear();
 	++m_LevelGeneration;
+}
+
+bool RS::SceneManager::IsEditingPrefab() const
+{
+	return Prefabs::IsPrefabFile(m_ActiveLevelPath);
+}
+
+void RS::SceneManager::ReloadPrefabs()
+{
+	if (m_IsPlaying)
+		return;
+	if (!m_pActiveLevel)
+	{
+		Prefabs::ClearCache();
+		return;
+	}
+	// The overrides are what differs from the prefabs as they were.
+	const nlohmann::json document = LevelSerializer::ToJson(*m_pActiveLevel);
+	Prefabs::ClearCache();
+	RestoreLevel(document, m_ActiveLevelPath, m_SavedState);
+}
+
+bool RS::SceneManager::CreatePrefab(ECS::Entity entity, const std::string& path, std::string* pError)
+{
+	if (!m_pActiveLevel || m_IsPlaying)
+	{
+		if (pError)
+			*pError = m_IsPlaying ? "Stop the game to create a prefab." : "No level is open.";
+		return false;
+	}
+	if (IsEditingPrefab() && Prefabs::ResolvePath(path) == m_ActiveLevelPath)
+	{
+		if (pError)
+			*pError = "That prefab is open.";
+		return false;
+	}
+	if (Prefabs::Create(*m_pActiveLevel, entity, path, pError).IsNull())
+		return false;
+	RS_LOG_INFO("Created the prefab '{}'.", Prefabs::ResolvePath(path));
+	++m_LevelGeneration;
+	return true;
+}
+
+bool RS::SceneManager::ApplyPrefab(ECS::Entity root, const PrefabChange& change, std::string* pError)
+{
+	if (!m_pActiveLevel || m_IsPlaying)
+	{
+		if (pError)
+			*pError = m_IsPlaying ? "Stop the game to change a prefab." : "No level is open.";
+		return false;
+	}
+	if (!Prefabs::Apply(*m_pActiveLevel, root, change, pError))
+		return false;
+	ReloadPrefabs();
+	return true;
 }
 
 bool RS::SceneManager::RestoreLevel(const nlohmann::json& document, const std::string& path, const std::string& savedState)
@@ -304,7 +373,7 @@ bool RS::SceneManager::IsPlayedLevel(const std::string& path) const
 {
 	if (path.empty() || m_PlayedLevel.path.empty())
 		return path.empty() && m_PlayedLevel.path.empty();
-	const std::string resolved = LevelSerializer::ResolvePath(path);
+	const std::string resolved = ResolveLevelPath(path);
 	std::error_code ec; // Set when a file does not exist: then they are not equivalent.
 	return resolved == m_PlayedLevel.path || std::filesystem::equivalent(resolved, m_PlayedLevel.path, ec);
 }

@@ -3,7 +3,10 @@
 
 #include "../Editor.h"
 #include "EditorWidgets.h"
+#include "FieldWidgets.h"
 #include "GUI/IconsFontAwesome6.h"
+#include "Scene/Prefab.h"
+#include "Scene/SceneManager.h"
 #include "Utils/Misc/StringUtils.h"
 
 using namespace RS;
@@ -12,6 +15,7 @@ namespace
 {
 	const char* s_EntityPayload = RSE::Widgets::EntityPayload;
 	const char* s_LayerPayload = "RSE_LAYER";	// LayerId
+	const char* s_CannotMove = "It belongs to a prefab. Unpack the instance to move it, or change the prefab.";
 }
 
 void RSE::Hierarchy::Render()
@@ -36,6 +40,19 @@ void RSE::Hierarchy::Render()
 	{
 		m_SeenSelectionVersion = selection.version;
 		m_RevealSelection = selection.kind == EditorSelection::Kind::Entity;
+	}
+
+	// While a prefab is open: back to the level.
+	if (SceneManager::Get()->IsEditingPrefab())
+	{
+		ImGui::BeginDisabled(!pEditor->CanLeavePrefab());
+		if (ImGui::Button(ICON_FA_ARROW_LEFT " Back to Level"))
+			pEditor->LeavePrefab();
+		ImGui::EndDisabled();
+		ImGui::SameLine();
+		ImGui::AlignTextToFramePadding();
+		ImGui::TextColored(FieldWidgets::PrefabColor(), ICON_FA_CUBES " Prefab");
+		ImGui::SetItemTooltip("A prefab is open. Saving it (Ctrl+S) changes its instances in every level.");
 	}
 
 	// Toolbar
@@ -89,6 +106,7 @@ void RSE::Hierarchy::Render()
 				pEditor->Defer([pEditor]() { pEditor->AddEntity("Entity", false); });
 			if (ImGui::MenuItem(ICON_FA_VIDEO " Add Camera"))
 				pEditor->Defer([pEditor]() { pEditor->AddCamera(); });
+			pEditor->DrawAddPrefabMenu();
 			ImGui::EndPopup();
 		}
 	}
@@ -146,7 +164,10 @@ void RSE::Hierarchy::DrawLayer(Level& level, const Layer& layer, int32 layerInde
 		if (const ImGuiPayload* pPayload = ImGui::AcceptDragDropPayload(s_EntityPayload))
 		{
 			const ECS::Entity dragged = ECS::Entity::FromId(*static_cast<const uint64*>(pPayload->Data));
-			pEditor->Defer([&level, dragged, layerId]() { level.MoveToLayer(dragged, layerId); });
+			if (Prefabs::IsPartOfPrefab(level, dragged))
+				ImGui::InsertNotification({ ImGuiToastType_Warning, "{}", s_CannotMove });
+			else
+				pEditor->Defer([&level, dragged, layerId]() { level.MoveToLayer(dragged, layerId); });
 		}
 		ImGui::EndDragDropTarget();
 	}
@@ -160,6 +181,7 @@ void RSE::Hierarchy::DrawLayer(Level& level, const Layer& layer, int32 layerInde
 			pEditor->Defer([pEditor, layerId]() { pEditor->GetSelection().SelectLayer(layerId); pEditor->AddEntity("Entity", false); });
 		if (ImGui::MenuItem(ICON_FA_VIDEO " Add Camera"))
 			pEditor->Defer([pEditor, layerId]() { pEditor->GetSelection().SelectLayer(layerId); pEditor->AddCamera(); });
+		pEditor->DrawAddPrefabMenu();
 		ImGui::Separator();
 		if (ImGui::MenuItem("Move Up (drawn earlier)", nullptr, false, layerIndex > 0))
 			pEditor->Defer([&level, layerId, layerIndex]() { level.MoveLayer(layerId, layerIndex - 1); });
@@ -216,8 +238,17 @@ void RSE::Hierarchy::DrawEntity(Level& level, ECS::Entity entity)
 	const std::string& name = level.GetEntityName(entity);
 	const ECS::Registry& components = level.GetRegistry();
 	const char* pIcon = components.Has<CameraComponent>(entity) ? ICON_FA_VIDEO : components.Has<SpriteComponent>(entity) ? ICON_FA_IMAGE : ICON_FA_CUBE;
+	const PrefabInstanceComponent* pInstance = components.TryGet<PrefabInstanceComponent>(entity);
+	const bool isMissing = pInstance && Prefabs::Get(pInstance->prefab)->isMissing;
+	const bool isPrefab = pInstance || Prefabs::IsPartOfPrefab(level, entity);
+	if (pInstance)
+		pIcon = ICON_FA_CUBES;
+	if (isPrefab)
+		ImGui::PushStyleColor(ImGuiCol_Text, isMissing ? ImVec4(1.f, 0.45f, 0.4f, 1.f) : FieldWidgets::PrefabColor());
 	// By the stable id, so it stays open when undo or Stop restores the level.
 	const bool open = ImGui::TreeNodeEx((void*)(uintptr_t)level.GetId(entity), flags, "%s %s", pIcon, name.empty() ? "(unnamed)" : name.c_str());
+	if (isPrefab)
+		ImGui::PopStyleColor();
 
 	if (isSelected && m_RevealSelection)
 		ImGui::SetScrollHereY();
@@ -241,7 +272,9 @@ void RSE::Hierarchy::DrawEntity(Level& level, ECS::Entity entity)
 		if (const ImGuiPayload* pPayload = ImGui::AcceptDragDropPayload(s_EntityPayload))
 		{
 			const ECS::Entity dragged = ECS::Entity::FromId(*static_cast<const uint64*>(pPayload->Data));
-			if (!level.IsAncestorOf(dragged, entity))
+			if (Prefabs::IsPartOfPrefab(level, dragged))
+				ImGui::InsertNotification({ ImGuiToastType_Warning, "{}", s_CannotMove });
+			else if (!level.IsAncestorOf(dragged, entity))
 				pEditor->Defer([&level, dragged, entity]() { level.SetParent(dragged, entity); });
 		}
 		ImGui::EndDragDropTarget();
@@ -271,16 +304,29 @@ void RSE::Hierarchy::DrawEntityContextMenu(Level& level, ECS::Entity entity)
 		pEditor->Defer([pEditor, entity]() { pEditor->AddEntity("Entity", false, entity); });
 	if (ImGui::MenuItem(ICON_FA_VIDEO " Add Child Camera"))
 		pEditor->Defer([pEditor, entity]() { pEditor->AddCamera(entity); });
+	pEditor->DrawAddPrefabMenu(entity);
+	ImGui::Separator();
+
+	const bool canChangePrefabs = !SceneManager::Get()->IsPlaying();
+	const bool canMove = !Prefabs::IsPartOfPrefab(level, entity);
+	if (const PrefabInstanceComponent* pInstance = level.GetRegistry().TryGet<PrefabInstanceComponent>(entity))
+	{
+		const std::string path = Prefabs::ResolvePath(pInstance->prefab);
+		if (ImGui::MenuItem(ICON_FA_CUBES " Open Prefab", nullptr, false, canChangePrefabs && !Prefabs::Get(path)->isMissing))
+			pEditor->OpenPrefab(path);
+	}
+	if (ImGui::MenuItem(ICON_FA_CUBES " Create Prefab...", nullptr, false, canChangePrefabs && canMove))
+		pEditor->Defer([pEditor, entity]() { pEditor->CreatePrefab(entity); });
 	ImGui::Separator();
 
 	const int32 siblingIndex = level.GetSiblingIndex(entity);
 	const ECS::Entity parent = level.GetParent(entity);
 	const size_t siblingCount = parent.IsNull() ? level.GetLayer(level.GetLayerOf(entity))->roots.size() : level.GetChildren(parent).size();
-	if (ImGui::MenuItem("Move Up", nullptr, false, siblingIndex > 0))
+	if (ImGui::MenuItem("Move Up", nullptr, false, canMove && siblingIndex > 0))
 		pEditor->Defer([&level, entity, siblingIndex]() { level.SetSiblingIndex(entity, siblingIndex - 1); });
-	if (ImGui::MenuItem("Move Down", nullptr, false, siblingIndex + 1 < (int32)siblingCount))
+	if (ImGui::MenuItem("Move Down", nullptr, false, canMove && siblingIndex + 1 < (int32)siblingCount))
 		pEditor->Defer([&level, entity, siblingIndex]() { level.SetSiblingIndex(entity, siblingIndex + 1); });
-	if (ImGui::MenuItem("Unparent", nullptr, false, !parent.IsNull()))
+	if (ImGui::MenuItem("Unparent", nullptr, false, canMove && !parent.IsNull()))
 		pEditor->Defer([&level, entity]() { level.SetParent(entity, ECS::NullEntity); });
 	ImGui::Separator();
 

@@ -14,6 +14,7 @@ namespace RSE
 		  layers. An entity is selected when the button is released, so dragging it leaves Properties as it is.
 		- Right-click for adding, duplicating, reordering and deleting. Delete and Ctrl+D work when the window has focus.
 		- The eye and lock buttons hide a layer or stop it from being picked in the canvas.
+		- Prefab instances are in another color. What belongs to the prefab cannot be moved, only what was added to it.
 	*/
 	class Hierarchy : public EditorWindow
 	{

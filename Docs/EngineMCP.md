@@ -64,6 +64,9 @@ Engine commands (tool name = command name with `_` for `.`):
 | `scene.create_layer` / `scene.update_layer` / `scene.destroy_layer` / `scene.new_level` | Layers (name, visible, locked, draw order) and a fresh level (2D or 3D). |
 | `scene.update_level` | The level's name and settings: `dimension` "2D" or "3D" (`LevelSettings`), which the editor canvas follows. |
 | `scene.save_level` / `scene.load_level` / `scene.list_levels` | JSON level files (`Assets/Levels/*.level.json` by default; see `Scene/LevelSerializer.h`). `scene.get_tree` reports the level's file and whether it has unsaved changes. |
+| `scene.list_prefabs` / `scene.create_prefab` / `scene.place_prefab` | Prefabs (`Assets/Prefabs/*.prefab.json`; see `Scene/Prefab.h`). `create_prefab` makes an entity of the level a prefab and its first instance. `scene.load_level` opens a prefab to edit it. |
+| `scene.apply_prefab` / `scene.revert_prefab` / `scene.unpack_prefab` | Write what an instance overrides to its prefab, or go back to the prefab: everything, or one entity's name, component or field. Unpacking makes an instance ordinary entities. `scene.get_entity` shows the instance and the overrides under `prefab`. |
+| `scene.reload_prefabs` | Reads the prefab files again, after changing them outside the engine. |
 | `editor.select` / `editor.get_selection` | The editor's selection: an entity, a layer or the level (Editor only). |
 | `editor.play` / `editor.pause` / `editor.step` / `editor.stop` / `editor.play_state` | Play the open level in the editor, pause or resume it, run it frame by frame, and stop, which brings the level back as it was. Each answers with the state (`editing`, `playing`, `paused`), the active level and its file. `editor.step` answers when its `frames` have run. A level cannot be saved while it is playing (Editor only). |
 | `editor.canvas_view` | The editor canvas camera: 2D or 3D mode, the 2D center and zoom, the 3D target, distance, yaw and pitch (Editor only). |
