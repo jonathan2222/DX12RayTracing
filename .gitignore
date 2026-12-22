@@ -39,6 +39,8 @@ Debug/Logs/
 
 # renderdoc-mcp build (Tools/RenderDocMCP/Setup-RenderDocMCP.ps1)
 Tools/RenderDocMCP/build/
+# Blender MCP server install (Tools/BlenderMCP/Setup-BlenderMCP.ps1)
+Tools/BlenderMCP/build/
 Captures/
 
 # Per-user launch arguments (Smart Command Line Arguments extension)

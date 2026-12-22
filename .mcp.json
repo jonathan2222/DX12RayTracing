@@ -7,6 +7,13 @@
         "engine-mcp": {
             "command": "Build\\bin\\Release-windows-x86_64-x64\\EngineMCP\\EngineMCP.exe",
             "args": []
+        },
+        "blender-mcp": {
+            "command": "Tools\\BlenderMCP\\build\\venv\\Scripts\\blender-mcp.exe",
+            "args": [],
+            "env": {
+                "BLENDER_PATH": "C:\\Program Files\\Blender Foundation\\Blender 5.3\\blender.exe"
+            }
         }
     }
 }
