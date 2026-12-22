@@ -1,0 +1,421 @@
+# RS Game Editor — Roadmap
+
+What to add to the editor and engine so a game can be made with them: build a level, press Play, and ship the result as its own executable.
+
+> **This is a roadmap, not an implementation plan.** Each step says what it is for, what it roughly contains and when it is done. **Before implementing a step, write a more thorough plan for it**: read the code it touches, answer its "Decide first" questions, and settle the API, file format changes and tests. Do not implement a step from its text here alone.
+
+## How to work through a step
+
+1. Write the detailed plan in `Docs/Plans/<step number>-<name>.md` and link it from the [Steps](#steps) table.
+2. Check that this roadmap still matches the code. Earlier steps will have changed things.
+3. Implement it, with tests in `Projects/UnitTests`.
+4. Set the step's status in the table, and note under [Progress](#progress) what was built, what deviated and what was left out.
+
+## Goals
+
+- Levels made in the editor run in the editor (Play) and in a standalone game, through the same code.
+- Game code adds its own components and systems without changes to the engine or the editor.
+- Everything placed in a level is data: saved in the level file, shown in Properties, undoable, and reachable from EngineMCP.
+- Game1 is remade as an editor-made game, as proof that it works.
+
+## Starting point (December 2026)
+
+| Area | Today |
+|---|---|
+| Playing | `ECS::SystemContext::isPlaying` and `System::RunsWhileEditing` exist, but the editor always passes `false`. |
+| Systems | `Level`'s constructor adds only the `TransformSystem`. Systems have one `Update` per frame. Systems added by hand are lost when a level is loaded, since that makes a new `Level`. |
+| Game code | Each game is an executable. The editor links only the engine, so it cannot know a game's components. |
+| Assets | One application asset folder and one engine asset folder, set in `RS::Engine`. The editor uses its own, not the game's. |
+| Cameras | The editor's own camera, Game1's `Camera2D` and Sandbox's `Camera`. None is a component. |
+| Rendering | `MeshRenderer` and `SpriteRenderer` draw a `Level` from any view-projection matrix. The code that combines them is in the editor's `Canvas`. |
+| Lighting | One directional light and an ambient value, passed as `MeshRenderOptions`. A mesh has a texture and a color, no material. |
+| Component fields | bool, int, float, vec2, vec3, vec4 and string. |
+| Audio, text, input | `AudioSystem`, `TextRenderer` and `Input` work from code only. Input is keyboard and mouse. |
+| Missing entirely | Physics, prefabs, game UI, gamepad, animation, packaging. |
+
+## Decisions
+
+These are the defaults this roadmap uses. Change them here if needed.
+
+1. **Game code is C++ in a static library**, linked into both the game's executable and an editor build for that game. DLL hot reload would need more first: the engine is a static library, so a DLL would get its own copy of every singleton and its own component type ids. See [Later](#later).
+2. **Registration is explicit.** A game has one function that registers its components and systems. Static initializers in a static library can be dropped by the linker.
+3. **Play runs on the open level and Stop restores a snapshot** (level JSON), as undo does. Changes made while playing are discarded.
+4. **Gameplay runs in the fixed update** where it affects physics or game rules. The per-frame update is for input, cameras and visuals.
+5. **Editor and game share one runtime path** for updating and drawing a level. The editor adds tools on top and does not have its own version.
+
+## Steps
+
+| # | Step | Depends on | Size | Status |
+|---|---|---|---|---|
+| | **Part A: play a level** | | | |
+| 1 | [Game projects and modules](#1-game-projects-and-modules) | – | M | Not started |
+| 2 | [Level runtime](#2-level-runtime) | 1 | M | Not started |
+| 3 | [Play, Pause and Stop](#3-play-pause-and-stop) | 2 | M | Not started |
+| 4 | [Camera component and Game view](#4-camera-component-and-game-view) | 3 | M | Not started |
+| 5 | [Standalone player](#5-standalone-player) | 1, 2, 4 | S | Not started |
+| 6 | [Milestone: a slice of Game1](#6-milestone-a-slice-of-game1) | 1–5 | M | Not started |
+| | **Part B: what most games need** | | | |
+| 7 | [Component fields and stable ids](#7-component-fields-and-stable-ids) | 2 | M | Not started |
+| 8 | [Prefabs](#8-prefabs) | 7 | L | Not started |
+| 9 | [Input actions and gamepad](#9-input-actions-and-gamepad) | 3 | S | Not started |
+| 10 | [Physics](#10-physics) | 2, 7 | L | Not started |
+| 11 | [Lights and materials](#11-lights-and-materials) | 4, 7 | L | Not started |
+| 12 | [Audio components](#12-audio-components) | 4, 7 | M | Not started |
+| 13 | [Game UI and text](#13-game-ui-and-text) | 4, 7, 9 | L | Not started |
+| | **Part C: a comfortable editor, and shipping** | | | |
+| 14 | [Asset browser](#14-asset-browser) | 1 | L | Not started |
+| 15 | [Multi-select, copy and paste](#15-multi-select-copy-and-paste) | 7 | M | Not started |
+| 16 | [Project settings and Build Game](#16-project-settings-and-build-game) | 5 | M | Not started |
+| 17 | [Milestone: Game1 finished and packaged](#17-milestone-game1-finished-and-packaged) | 7–9, 12, 13, 16 | M | Not started |
+
+S, M and L compare the steps with each other; they are not time estimates.
+
+Do Part A in order. In Part B, step 7 comes first and the rest follow what the game needs: a 2D game wants 8, 9, 12 and 13 early, a 3D game wants 10 and 11. Part C steps can be taken whenever their absence hurts; step 14 is worth doing early if there are many assets.
+
+---
+
+## Part A: play a level
+
+### 1. Game projects and modules
+
+> Plan this step more thoroughly before implementing it.
+
+**Goal:** the editor opens a game's project, with that game's components and assets.
+
+**Contents**
+- A game module interface: name, and a function that registers components (`ComponentReflection`) and systems.
+- Split a game into a static library (its module) and a small executable. Premake helpers so a new game is a few lines.
+- An editor target per game that links the module.
+- A project file in the game's folder: name, asset folder and start level. The editor sets the asset and level paths from it.
+
+**Decide first**
+- One editor executable per game, or one that links every game and picks a module by project? Component names could clash in the second.
+- How relative paths are resolved. They now depend on the working directory.
+- What happens to a level with components the module does not have. Loading skips them with a warning today, so **saving that level would delete them**. Keeping the unknown data is safer.
+
+**Done when:** a component defined in a game's module can be added in the editor, is saved, and loads again, with no game-specific code in the editor or engine.
+
+### 2. Level runtime
+
+> Plan this step more thoroughly before implementing it.
+
+**Goal:** a level has the right systems however it was made, and gameplay code can change the level safely while it runs.
+
+**Contents**
+- A system registry: every new, loaded or restored `Level` gets the engine's and the module's systems, in a defined order.
+- `FixedUpdate` on systems, driven by the engine's fixed tick, plus start and stop callbacks for play.
+- Deferred create, destroy, add and remove, applied at fixed points in the frame. `Registry::Each` does not allow these for the types it iterates.
+- A way for game code to ask for another level. It is loaded between frames, not in the middle of an update.
+- Game state that lives outside entities, such as the score, and is reset for each play.
+
+**Decide first**
+- The order within a frame: input, fixed updates, update, deferred changes, transforms, extraction for rendering.
+- How systems state their order: phases, or explicit before/after.
+- Whether visuals interpolate between fixed updates, and where the previous transform is kept.
+
+**Done when:** tests show that a loaded level runs module systems in order, that fixed updates are independent of frame rate, and that entities can be spawned and destroyed from inside a system.
+
+### 3. Play, Pause and Stop
+
+> Plan this step more thoroughly before implementing it.
+
+**Goal:** press Play in the editor, watch the level run, press Stop, and be exactly where you were.
+
+**Contents**
+- Toolbar buttons and shortcuts for Play, Pause, Stop and stepping one frame.
+- A snapshot on Play and a restore on Stop, with `SceneManager::GetSavedState` and `RestoreLevel`. Restoring gives entities new handles, so the selection is restored by position, as `EditorHistory` does.
+- `EditorHistory` paused during play, so the running game does not make undo steps.
+- Saving, opening and the unsaved changes check handled during play, so a running level can never overwrite its file.
+- A clear visual sign that the game is running.
+- Remote commands to play, pause, step, stop and read the state, exposed in EngineMCP.
+
+**Decide first**
+- Which edits are allowed while playing. Changing values is useful; saving is not.
+- What Stop does when the game has loaded another level.
+- What happens to sounds and the locked mouse on Pause, on Stop and when a system fails.
+
+**Done when:** after playing a level that moves, spawns and destroys entities, Stop gives back identical level JSON, the same file and unsaved state, and a working undo history.
+
+### 4. Camera component and Game view
+
+> Plan this step more thoroughly before implementing it.
+
+**Goal:** the level decides what the player sees.
+
+**Contents**
+- A `CameraComponent`: perspective or orthographic, field of view or size, near and far, clear color, priority or active flag.
+- A shared scene renderer in the engine, taken from `Canvas::RenderScene`: draws a level from a camera into a target. The Canvas, the Game view and the player all use it.
+- A Game window that shows the active camera, next to the Canvas, with a choice of aspect ratios.
+- Camera icons and frustums in the Canvas, and "align camera to view".
+- Input routing: the game gets input only while the Game view is focused, and a key always gives it back to the editor.
+
+**Decide first**
+- How the Canvas and Game view share data. Each `MeshRenderer` has its own cache of ray tracing structures, so two of them would build everything twice.
+- What to show when the level has no camera.
+- How 2D and 3D levels choose sprite order and depth testing.
+
+**Done when:** the Game view shows the level through its camera while the Canvas shows it freely, in 2D and 3D levels, and typing in the editor does not move the player.
+
+### 5. Standalone player
+
+> Plan this step more thoroughly before implementing it.
+
+**Goal:** the same level runs without the editor.
+
+**Contents**
+- A reusable game application in the engine: starts up, reads the project file, loads the start level, updates and draws it. It replaces most of the code in `Game1Main.cpp`.
+- A launch argument to start in a given level.
+- A fallback for a missing or broken start level: a clear message, not a black window.
+
+**Decide first**
+- What stays available in the player: console, profiler overlay, remote control. `Production` already compiles out the profiler and remote control.
+- Whether Sandbox moves to it too, or stays a place for rendering experiments.
+
+**Done when:** a level looks and behaves the same in the Game view and in the game's executable.
+
+### 6. Milestone: a slice of Game1
+
+> Plan this step more thoroughly before implementing it.
+
+**Goal:** find out what is wrong with steps 1–5 before building on them.
+
+**Contents**
+- Game1's core as a module and a level: a moving player, spawning enemies, overlap damage, bits to pick up, score and health.
+- Simple overlap tests in game code; no physics yet. Text and sounds may still be called from code.
+- Keep the old Game1 until the new one replaces it.
+
+**Decide first**
+- How Game1's look is kept. It uses its own entity and player shaders, which sprites do not support.
+- What "as good as the old one" means, so the milestone has an end.
+
+**Done when:** the slice is playable in the editor and as an executable, and the problems found are written down here and reflected in the steps below.
+
+---
+
+## Part B: what most games need
+
+### 7. Component fields and stable ids
+
+> Plan this step more thoroughly before implementing it.
+
+**Goal:** components can describe what games need, including "my target is that door".
+
+**Contents**
+- New field types: enum, entity reference, asset reference and lists. Also ranges, tooltips and grouping for Properties.
+- A stable id per entity, saved in the level file. Runtime handles change on every load.
+- References remapped when entities are duplicated, and handled when their target is deleted.
+- Matching widgets: a dropdown, a picker that accepts a drag from the Hierarchy, and a list editor.
+- A new level file version, with version 1 files still loading. Remote commands updated for the new types.
+
+**Decide first**
+- The id format, and who guarantees that ids are unique within a level.
+- How a component holds a reference: a raw handle resolved at load, or an id looked up on use.
+- Whether undo and Stop should keep entity ids. If so, selection by position can go away.
+
+**Done when:** a reference survives save, load, duplicate, undo and Play/Stop, and the existing levels still open.
+
+### 8. Prefabs
+
+> Plan this step more thoroughly before implementing it.
+
+**Goal:** make an enemy once, place it many times, and spawn it from code.
+
+**Contents**
+- A prefab file holding an entity tree, in the same JSON form as levels.
+- Creating a prefab from a selection, placing one in a level, and spawning one from a system.
+- Instances linked to their prefab, with per-instance overrides shown in Properties, plus apply and revert.
+- Editing a prefab on its own.
+
+**Decide first**
+- How far to go in the first version. Copies without a link are far simpler; linked instances with overrides are what makes prefabs valuable.
+- Whether prefabs may contain prefabs. This is hard to add later if the file format does not allow for it.
+- How an override names its entity and field when the prefab has changed since.
+
+**Done when:** changing a prefab changes its instances in every level, except for overridden fields, and Game1's enemies are spawned from prefabs.
+
+### 9. Input actions and gamepad
+
+> Plan this step more thoroughly before implementing it.
+
+**Goal:** game code asks for "Jump", not for the space bar.
+
+**Contents**
+- Named actions (buttons) and axes (1D and 2D), bound to keyboard, mouse and gamepad.
+- Gamepad support with dead zones and connect and disconnect.
+- Bindings saved in the project and edited in the editor. Rebinding by the player can follow.
+- Correct button presses in fixed updates: none missed and none seen twice.
+
+**Decide first**
+- GLFW's gamepad API or XInput. GLFW is already a dependency; XInput adds rumble.
+- Whether there are input contexts (menu, gameplay) from the start.
+
+**Done when:** Game1 plays with keyboard and gamepad without the game code knowing which is used.
+
+### 10. Physics
+
+> Plan this step more thoroughly before implementing it.
+
+**Goal:** things collide.
+
+**Contents**
+- Collider and rigid body components, triggers, and collision layers.
+- A physics system in the fixed update that syncs with the entity transforms.
+- Enter and exit events, plus raycasts and overlap tests for game code.
+- Collider outlines in the Canvas, and a debug view while playing.
+- A character controller, if the target game needs one.
+
+**Decide first**
+- 2D, 3D or both. The likely choices are Box2D for 2D and Jolt for 3D. **Pick from the game being made**, and do not build both at once.
+- Who owns the transform of a moving body, and what parenting and scaling mean for it.
+- Whether physics uses the engine's `JobSystem` or its own threads.
+
+**Done when:** a level with falling, stacked and trigger bodies behaves the same on every run on the same machine, and Stop restores it.
+
+### 11. Lights and materials
+
+> Plan this step more thoroughly before implementing it.
+
+**Goal:** a scene is lit and given its look in the editor.
+
+**Contents**
+- Light components: directional first, then point and spot. Ambient or sky as a level setting.
+- A material asset: base color, roughness, metallic, normal and emissive, with textures. A material per submesh.
+- `MeshComponent` refers to materials. Levels with only a texture and color still work.
+- An updated mesh shader and batching by material. Tangents for normal maps.
+- HDR targets with tone mapping, and shadows for more than one light.
+
+**Decide first**
+- Forward, clustered forward or deferred, and how many lights to aim for.
+- What GPUs without inline ray tracing do for shadows. They have none today.
+- How to split the work: light components with the current shading are a useful first part on their own.
+
+**Done when:** a level's lights and materials are edited live in the Canvas and look the same in the player. **Write the detailed plan with [RendererPlan.md](RendererPlan.md) at hand.**
+
+### 12. Audio components
+
+> Plan this step more thoroughly before implementing it.
+
+**Goal:** sounds are placed and triggered as part of a level.
+
+**Contents**
+- An audio source component (file, volume, loop, play on start, 2D or 3D) and a listener, usually on the camera.
+- A simple call for one-shot sounds from game code.
+- Volume groups such as music and effects.
+- Play, Pause and Stop respected by every sound.
+
+**Decide first**
+- Whether to keep the current back end. **It uses one thread per sound, assumes stereo files and has a known leak when streaming**, so many short sounds need a mixer first. Compare fixing it with a library such as miniaudio.
+
+**Done when:** Game1's music and effects come from components, and rapidly repeated sounds cause no stutter or leaks.
+
+### 13. Game UI and text
+
+> Plan this step more thoroughly before implementing it.
+
+**Goal:** a HUD and menus made in the editor.
+
+**Contents**
+- A text component, in the world and on screen.
+- Screen-space UI: anchors, images, text, buttons and progress bars, scaled with the resolution.
+- Mouse, keyboard and gamepad navigation. UI consumes the input it uses.
+- UI shown in the Game view and editable in the Canvas.
+
+**Decide first**
+- UI as entities in the level, or as its own asset type. Entities reuse the Hierarchy, Properties, undo and prefabs.
+- What `TextRenderer` must gain. It handles single-byte characters with one texture per glyph, placed in whole pixels from the bottom left. Player-facing text needs Unicode, alignment, wrapping and a glyph atlas.
+- ImGui stays a tool for developers and is not used for game UI.
+
+**Done when:** Game1 has a HUD, a main menu and a game over screen, readable at 720p and 4K.
+
+---
+
+## Part C: a comfortable editor, and shipping
+
+### 14. Asset browser
+
+> Plan this step more thoroughly before implementing it.
+
+**Goal:** see and use the project's assets instead of typing file names.
+
+**Contents**
+- A window with folders, search, filters and thumbnails for textures, meshes, levels, prefabs, sounds and materials.
+- Dragging an asset into the Canvas, the Hierarchy or a field.
+- Importing by dropping files on the window. Create, rename, move and delete.
+- Reloading an asset when its file changes. A `FileWatcher` exists and shaders already reload.
+
+**Decide first**
+- **How assets are identified.** They are file names today, so renaming a file breaks every level using it. Either ids in sidecar files, or a rename that updates all references.
+- Whether imported assets are converted to an engine format. That affects load times and step 16.
+- Where thumbnails are cached.
+
+**Done when:** a level can be built without typing a file name, and renaming an asset breaks nothing.
+
+### 15. Multi-select, copy and paste
+
+> Plan this step more thoroughly before implementing it.
+
+**Goal:** edit many entities at once.
+
+**Contents**
+- Ctrl and Shift selection in the Hierarchy, and box selection in the Canvas.
+- Gizmo, delete, duplicate, reparent and Properties working on several entities, with mixed values shown.
+- Copy, cut and paste, also between levels.
+
+**Decide first**
+- `EditorSelection` holds one entity and is used across the editor, the undo history and EngineMCP. Choose how it changes without breaking the remote commands.
+- The gizmo's pivot: the last selected entity, the center, or each its own.
+- What pasting does with references to entities that were not copied.
+
+**Done when:** moving, editing or deleting twenty entities is one action and one undo step.
+
+### 16. Project settings and Build Game
+
+> Plan this step more thoroughly before implementing it.
+
+**Goal:** one button makes a folder that runs on another PC.
+
+**Contents**
+- A Project Settings window: name, icon, start level, window and graphics defaults, input actions, collision layers.
+- Creating a new game project from the editor, from a template.
+- Build Game: compiles the `Production` configuration, copies the executable, DLLs and needed assets, and reports errors in the editor.
+- A writable folder for the player's settings, logs and later saves. The install folder may be read-only.
+
+**Decide first**
+- Shaders: shipping the source with the DXC compiler, or compiling them ahead of time. Ahead of time starts faster and hides the source.
+- Copying every asset, or only those the levels use. Assets named only in code are easy to miss.
+- Which compiler toolchain the editor calls, and what it does when there is none.
+
+**Done when:** the built folder runs on a clean Windows PC without Visual Studio, and without any path into this repository.
+
+### 17. Milestone: Game1 finished and packaged
+
+> Plan this step more thoroughly before implementing it.
+
+**Goal:** a complete small game, made with the editor and shipped with it.
+
+**Contents**
+- Game1 from main menu to game over and back, using prefabs, input actions, audio components and game UI.
+- The old Game1 code removed.
+- A short guide, `Docs/MakingAGame.md`, on making a new game from scratch.
+
+**Decide first**
+- The feature list of the finished game. Keep it small.
+
+**Done when:** someone who did not work on it can play the packaged build, and can follow the guide to make an empty game of their own.
+
+---
+
+## Later
+
+Not needed for a first game. Each needs its own place in the roadmap, and its own plan, when a game asks for it:
+
+- **Animation:** sprite sheets, then skeletal animation, then an animation editor. A 2D game may want sprite sheets as early as Part B.
+- **Particles.**
+- **Saved games.** Step 7's stable ids make this easier.
+- **Navigation:** pathfinding and navigation meshes, after physics.
+- **Faster iteration on game code:** DLL hot reload or a scripting language. Reconsider after step 6, when it is known how much restarting the editor hurts.
+- **Tilemaps, terrain, level streaming and networking.** Networking changes the design of step 2, so decide early if a game will need it.
+
+## Progress
+
+Nothing has been started.
