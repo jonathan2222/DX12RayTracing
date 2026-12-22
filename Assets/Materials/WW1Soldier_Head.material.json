@@ -1,0 +1,28 @@
+{
+	"format": "RSMaterial",
+	"material": {
+		"Base Color": [
+			1.0,
+			1.0,
+			1.0
+		],
+		"Base Color Texture": "WW1Soldier_Head_BaseColor.png",
+		"Emissive Color": [
+			1.0,
+			1.0,
+			1.0
+		],
+		"Emissive Intensity": 0.0,
+		"Emissive Texture": "",
+		"Metal/Rough Texture": "WW1Soldier_Head_ORM.png",
+		"Metallic": 1.0,
+		"Normal Strength": 1.0,
+		"Normal Texture": "WW1Soldier_Head_Normal.png",
+		"Roughness": 1.0,
+		"Tiling": [
+			1.0,
+			1.0
+		]
+	},
+	"version": 1
+}

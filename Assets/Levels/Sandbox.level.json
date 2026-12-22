@@ -13,6 +13,7 @@
 								0.017363861203193665,
 								1.0
 							],
+							"Materials": [],
 							"Mesh": "@Plane",
 							"Texture": "",
 							"Visible": true
@@ -35,6 +36,7 @@
 							]
 						}
 					},
+					"id": 8817911880214428,
 					"name": "Ground"
 				},
 				{
@@ -47,6 +49,7 @@
 								0.0,
 								1.0
 							],
+							"Materials": [],
 							"Mesh": "@Sphere",
 							"Texture": "",
 							"Visible": true
@@ -69,7 +72,49 @@
 							]
 						}
 					},
+					"id": 8933438434875730,
 					"name": "Sphere"
+				},
+				{
+					"components": {
+						"Mesh": {
+							"Cast Shadows": true,
+							"Color": [
+								1.0,
+								1.0,
+								1.0,
+								1.0
+							],
+							"Materials": [
+								"WW1Soldier_Rifle.material.json",
+								"WW1Soldier_Gear.material.json",
+								"WW1Soldier_Head.material.json",
+								"WW1Soldier_Uniform.material.json"
+							],
+							"Mesh": "WW1Soldier_LowPoly_Static.fbx",
+							"Texture": "",
+							"Visible": true
+						},
+						"Transform": {
+							"Position": [
+								1.5,
+								0.0,
+								0.0
+							],
+							"Rotation": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						}
+					},
+					"id": 8532589165872814,
+					"name": "WW1 Soldier"
 				}
 			],
 			"locked": false,
@@ -78,5 +123,27 @@
 		}
 	],
 	"name": "Sandbox",
-	"version": 1
+	"settings": {
+		"dimension": "3D",
+		"gravity": [
+			0.0,
+			-9.8100004196167,
+			0.0
+		],
+		"lighting": {
+			"Ambient Intensity": 0.25,
+			"Exposure": 0.0,
+			"Ground Color": [
+				0.6200000047683716,
+				0.5799999833106995,
+				0.5400000214576721
+			],
+			"Sky Color": [
+				0.8600000143051147,
+				0.9200000166893005,
+				1.0
+			]
+		}
+	},
+	"version": 3
 }
