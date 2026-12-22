@@ -225,7 +225,8 @@ namespace RS::SceneRemote
 
 		Register("scene.save_level",
 			"Saves the open level to a JSON level file. 'path' is relative to the Levels asset folder (\".level.json\" is "
-			"added when there is no extension) or absolute; omit it to save to the level's current file.",
+			"added when there is no extension) or absolute; omit it to save to the level's current file. Fails while the "
+			"level is playing.",
 			R"({"type":"object","properties":{"path":{"type":"string"}}})",
 			[](const json& params) -> json
 			{

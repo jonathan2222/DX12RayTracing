@@ -134,6 +134,7 @@ namespace RSE
 		EditorCamera							m_Camera;
 		bool									m_ShowGrid = true;
 		uint64									m_LevelGeneration = 0;		// SceneManager's, of the level the view was set up for.
+		std::string								m_LevelPath;				// Its file.
 		RS::LevelDimension						m_LevelDimension = RS::LevelDimension::ThreeD;
 
 		// Where the image was drawn last frame, for converting between screen and viewport pixels.

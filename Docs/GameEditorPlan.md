@@ -49,8 +49,8 @@ These are the defaults this roadmap uses. Change them here if needed.
 |---|---|---|---|---|
 | | **Part A: play a level** | | | |
 | 1 | [Game projects and modules](#1-game-projects-and-modules) | – | M | [Done](Plans/01-game-projects-and-modules.md) |
-| 2 | [Level runtime](#2-level-runtime) | 1 | M | Not started |
-| 3 | [Play, Pause and Stop](#3-play-pause-and-stop) | 2 | M | Not started |
+| 2 | [Level runtime](#2-level-runtime) | 1 | M | [Done](Plans/02-level-runtime.md) |
+| 3 | [Play, Pause and Stop](#3-play-pause-and-stop) | 2 | M | [Done](Plans/03-play-pause-stop.md) |
 | 4 | [Camera component and Game view](#4-camera-component-and-game-view) | 3 | M | Not started |
 | 5 | [Standalone player](#5-standalone-player) | 1, 2, 4 | S | Not started |
 | 6 | [Milestone: a slice of Game1](#6-milestone-a-slice-of-game1) | 1–5 | M | Not started |
@@ -97,7 +97,7 @@ Do Part A in order. In Part B, step 7 comes first and the rest follow what the g
 
 ### 2. Level runtime
 
-> Plan this step more thoroughly before implementing it.
+> **Detailed plan:** [Plans/02-level-runtime.md](Plans/02-level-runtime.md)
 
 **Goal:** a level has the right systems however it was made, and gameplay code can change the level safely while it runs.
 
@@ -117,7 +117,7 @@ Do Part A in order. In Part B, step 7 comes first and the rest follow what the g
 
 ### 3. Play, Pause and Stop
 
-> Plan this step more thoroughly before implementing it.
+> Detailed plan: [Plans/03-play-pause-stop.md](Plans/03-play-pause-stop.md).
 
 **Goal:** press Play in the editor, watch the level run, press Stop, and be exactly where you were.
 
@@ -428,3 +428,24 @@ Not needed for a first game. Each needs its own place in the roadmap, and its ow
 - The active project is available as `Project::GetActive()`.
 
 **Left out:** nothing. A game's executable does not use the module or the project file until steps 5 and 6.
+
+### Step 2: Level runtime (December 2026)
+
+**Built:** as [planned](Plans/02-level-runtime.md). Every level gets the engine's and the module's systems, which run in phases, in fixed updates and in the update. Systems change the level through `LevelCommands` and ask for another one with `SceneManager::RequestLevel`. `GameState` holds what outlives a level.
+
+**Deviated:** nothing.
+
+**Left out**
+- Visuals are not interpolated between fixed updates. The plan says how to add it when a game needs it.
+- No game has systems yet, and the editor never plays: steps 3 and 6. Until then only the unit tests run this code while playing.
+
+### Step 3: Play, Pause and Stop (December 2026)
+
+**Built:** as [planned](Plans/03-play-pause-stop.md). The menu bar has Play, Pause, Step and Stop (F5, F6, F7, Shift+F5), and the same as remote commands. Stop brings back the level, its file, its unsaved state, the selection and the undo history.
+
+**Deviated**
+- `Input` needed two fixes. A game that had locked the mouse got no keys, so Escape could not stop it. A key released after ImGui took the input back stayed down for the game.
+
+**Left out**
+- The game gets keys only while it has locked the mouse, until the Game view of step 4.
+- Sounds keep playing on Pause and Stop unless their system stops them, until step 12.

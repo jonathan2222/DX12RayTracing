@@ -25,6 +25,9 @@ namespace RSE
 		What is outside the editor is not undone: saving writes the file, and undoing after a save makes the level
 		differ from its file again (save again to write the older state).
 
+		While a level is playing no steps are taken, and undo and redo do nothing. BeginPlay and EndPlay make sure that the
+		history goes on after play as if the game had never run.
+
 		Steps are found by comparing, not recorded by the code that changes things, so every change is caught: from a
 		window, a shortcut, the console or a remote command. A step is taken once the user is done with an interaction:
 		no mouse button held, no widget being dragged or typed in, and no mouse wheel turned for a moment. A whole camera
@@ -84,15 +87,22 @@ namespace RSE
 		// Makes the current step match the editor without taking a step: after saving (which can rename the level).
 		void AdoptLiveState();
 
+		// Right before play starts: takes a step of what is not in one yet.
+		void BeginPlay();
+		// Right after play stopped and the level was restored: restores the selection. What else the user changed in the
+		// editor while playing (the camera, open windows) becomes part of the current step, except that the windows show
+		// the level as before play when 'restoreViews' is set.
+		void EndPlay(bool restoreViews);
+
 		// Undo and redo do nothing while the user is in the middle of an interaction (IsBusy) or at either end.
 		bool Undo();
 		bool Redo();
 		// Goes to step 'index' (0 is the oldest), undoing or redoing every step in between.
 		bool JumpTo(size_t index);
-		bool CanUndo() const { return m_Current > 0; }
-		bool CanRedo() const { return m_Current + 1 < m_Entries.size(); }
-		// A mouse button is held, a widget is being dragged or typed in, the wheel turned a moment ago, or the editor
-		// asks about unsaved changes.
+		bool CanUndo() const;
+		bool CanRedo() const;
+		// A mouse button is held, a widget is being dragged or typed in, the wheel turned a moment ago, the editor asks
+		// about unsaved changes, or a level is playing.
 		bool IsBusy() const;
 
 		const std::vector<Entry>& GetEntries() const { return m_Entries; }
@@ -103,6 +113,7 @@ namespace RSE
 		bool GoTo(size_t index);
 		State Capture(bool withLevel);
 		void Apply(const State& target);
+		void ApplySelection(const SelectionState& target);
 		void Push(State state, std::string label);
 		static bool IsSameState(const State& a, const State& b);
 

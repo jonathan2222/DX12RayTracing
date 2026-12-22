@@ -18,7 +18,7 @@ The paths to the engine's assets and to a game's project are compiled in, so run
 ## Games and the editor
 **Editor** opens the engine's own assets. Each game has its own editor executable, such as **Game1Editor**, which knows the game's components and opens its project. A game consists of:
 - **\<Game\>.rsproject**: name, module, asset folder and start level (see `Projects/Engine/Src/Project/Project.h`).
-- **Module/**: a static library that registers the game's components (`RS::GameModule`).
+- **Module/**: a static library that registers the game's components and systems (`RS::GameModule`).
 - **EditorMain/**: `main()` of the game's editor.
 
 `Projects/Games/Game1` is the example. Its premake script makes the projects with `GameModuleProject` and `EditorExecutable`.

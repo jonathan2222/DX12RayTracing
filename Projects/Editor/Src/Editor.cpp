@@ -4,6 +4,7 @@
 #include "Core/CorePlatform.h"
 #include "Core/Console.h"
 #include "Core/Display.h"
+#include "Core/EngineLoop.h"
 #include "GUI/LogNotifier.h"
 
 #include "Windows/ConsoleInspector.h"
@@ -13,6 +14,8 @@
 #include "Windows/Properties.h"
 #include "Windows/HistoryWindow.h"
 #include "Windows/EditorWidgets.h"
+#include "Core/Input.h"
+#include "GUI/IconsFontAwesome6.h"
 #include "Profiler/Profiler.h"
 #include "Project/Project.h"
 #include "Render/Renderer.h"
@@ -106,6 +109,10 @@ void RSE::Editor::Init(RS::GameModule* pModule)
 
 void RSE::Editor::Release()
 {
+    // The level that was opened, not one the game went to, is the one to open next time.
+    if (RS::SceneManager::Get()->IsPlaying())
+        StopPlay();
+
     // Windows can also be closed with their own close button, so read the state here.
     for (EditorWindow* pWindow : m_EditorWindows)
         m_PersistentData["Windows"][pWindow->GetName()]["Active"] = pWindow->GetEnable();
@@ -134,9 +141,24 @@ void RSE::Editor::Update()
 
     InterceptClose();
 
+    // While editing only the systems that keep derived data current (transforms) run. First, since the update may destroy
+    // entities or replace the level, which the checks below handle.
+    RS::SceneManager* pScene = RS::SceneManager::Get();
+    if (m_PendingSteps > 0 && pScene->IsPaused())
+    {
+        --m_PendingSteps;
+        if (!pScene->Step(RS::EngineLoop::Get()->GetFixedDeltaTime()))
+            m_PendingSteps = 0;
+    }
+    else
+    {
+        m_PendingSteps = 0;
+        pScene->Update(ImGui::GetIO().DeltaTime);
+    }
+    UpdateMouseLock();
+
     // A new or loaded level (from the menu, the console or a remote command) has other entities, and an old handle
     // could name one of them: drop the selection.
-    RS::SceneManager* pScene = RS::SceneManager::Get();
     if (m_LevelGeneration != pScene->GetLevelGeneration())
     {
         m_LevelGeneration = pScene->GetLevelGeneration();
@@ -149,15 +171,14 @@ void RSE::Editor::Update()
         (m_Selection.kind == EditorSelection::Kind::Layer && (!pLevel || !pLevel->GetLayer(m_Selection.layer))))
         m_Selection.Clear();
 
-    // Editing, not playing: only the systems that keep derived data current (transforms) run.
-    RS::SceneManager::Get()->Update(ImGui::GetIO().DeltaTime, false);
-
     for (EditorWindow* pWindow : m_EditorWindows)
         pWindow->SuperUpdate();
 }
 
 void RSE::Editor::FixedUpdate()
 {
+    RS::SceneManager::Get()->FixedUpdate(RS::EngineLoop::Get()->GetFixedDeltaTime());
+
     for (EditorWindow* pWindow : m_EditorWindows)
         pWindow->SuperFixedUpdate();
 }
@@ -182,9 +203,15 @@ void RSE::Editor::Render()
         window_flags |= ImGuiWindowFlags_NoBackground;
 
     static bool dockspaceOpen = true;
+    RS::SceneManager* pScene = RS::SceneManager::Get();
+    const bool isPlaying = pScene->IsPlaying();
+    if (isPlaying)
+        ImGui::PushStyleColor(ImGuiCol_MenuBarBg, Widgets::PlayColor(pScene->IsPaused()));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::Begin("DockSpace Demo", &dockspaceOpen, window_flags);
     ImGui::PopStyleVar(); // ImGuiStyleVar_WindowPadding
+    if (isPlaying)
+        ImGui::PopStyleColor();
 
     ImGui::PopStyleVar(2); // ImGuiStyleVar_WindowRounding, ImGuiStyleVar_WindowBorderSize
 
@@ -324,9 +351,10 @@ void RSE::Editor::RenderMenuBar()
             }
             ImGui::Separator();
 
-            if (ImGui::MenuItem("Save Level", "Ctrl+S"))
+            const bool canSave = !RS::SceneManager::Get()->IsPlaying();
+            if (ImGui::MenuItem("Save Level", "Ctrl+S", false, canSave))
                 Defer([this]() { SaveLevel(); });
-            if (ImGui::MenuItem("Save Level As...", "Ctrl+Shift+S"))
+            if (ImGui::MenuItem("Save Level As...", "Ctrl+Shift+S", false, canSave))
                 Defer([this]() { SaveLevelAs(); });
             ImGui::Separator();
 
@@ -338,7 +366,7 @@ void RSE::Editor::RenderMenuBar()
             ImGui::Separator();
 
             if (ImGui::MenuItem("Close", NULL, false))
-                RS::Display::Get()->Close();
+                RequestClose();
             ImGui::EndMenu();
         }
 
@@ -397,6 +425,7 @@ void RSE::Editor::RenderMenuBar()
             "This demo app only demonstrate the use of ImGui::DockSpace() which allows you to manually create a docking node _within_ another window." "\n\n"
             "Read comments in ShowExampleAppDockSpace() for more details.");
 
+        RenderPlayControls();
         RenderLevelStatus();
 
         ImGui::EndMenuBar();
@@ -404,6 +433,43 @@ void RSE::Editor::RenderMenuBar()
 
     m_PersistentData["Windows"][m_sImGuiDemoWindowName]["Active"] = m_ShowImGuiDemoWindow;
     m_PersistentData["Windows"][m_sToastDemoWindowName]["Active"] = m_ShowToastDemoWindow;
+}
+
+void RSE::Editor::RenderPlayControls()
+{
+    // In the middle of the menu bar.
+    RS::SceneManager* pScene = RS::SceneManager::Get();
+    const bool isPlaying = pScene->IsPlaying();
+    const bool isPaused = pScene->IsPaused();
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const char* pState = isPaused ? "Paused" : "Playing";
+    float width = 0.f;
+    for (const char* pIcon : { ICON_FA_PLAY, ICON_FA_PAUSE, ICON_FA_FORWARD_STEP, ICON_FA_STOP })
+        width += ImGui::CalcTextSize(pIcon).x + style.FramePadding.x * 2.f + style.ItemSpacing.x;
+    const float x = (ImGui::GetWindowWidth() - width) * 0.5f;
+    if (x > ImGui::GetCursorPosX())
+        ImGui::SetCursorPosX(x);
+
+    ImGui::BeginDisabled(!GetLevel() || (isPlaying && !isPaused));
+    if (ImGui::Button(ICON_FA_PLAY))
+        Play();
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("%s", isPaused ? "Resume (F5)" : "Play the level (F5). What changes while it plays is not kept.");
+    ImGui::BeginDisabled(!isPlaying || isPaused);
+    if (ImGui::Button(ICON_FA_PAUSE))
+        SetPaused(true);
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Pause (F6)");
+    ImGui::BeginDisabled(!isPlaying);
+    if (ImGui::Button(ICON_FA_FORWARD_STEP))
+        StepFrames(1);
+    ImGui::SetItemTooltip("Pause and run one frame (F7)");
+    if (ImGui::Button(ICON_FA_STOP))
+        Stop();
+    ImGui::SetItemTooltip("Stop and go back to the level as it was (Shift+F5, or Escape while the game has the mouse)");
+    ImGui::EndDisabled();
+    if (isPlaying)
+        ImGui::TextUnformatted(pState);
 }
 
 void RSE::Editor::RenderLevelStatus()
@@ -452,6 +518,19 @@ void RSE::Editor::HandleGlobalShortcuts()
     // (W/A/S/D/Q/E).
     if (!io.WantTextInput && !io.KeyCtrl && !io.KeyAlt && !ImGui::IsMouseDown(ImGuiMouseButton_Right) && ImGui::IsKeyPressed(ImGuiKey_F, false))
         FocusSelection();
+
+    const RS::SceneManager* pScene = RS::SceneManager::Get();
+    if (ImGui::IsKeyPressed(ImGuiKey_F5, false))
+    {
+        if (io.KeyShift)
+            Stop();
+        else
+            Play();
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_F6, false))
+        SetPaused(!pScene->IsPaused());
+    if (ImGui::IsKeyPressed(ImGuiKey_F7))
+        StepFrames(1);
 
     if (!io.KeyCtrl)
         return;
@@ -523,6 +602,11 @@ void RSE::Editor::OpenLevel(const std::string& path)
 bool RSE::Editor::SaveLevel()
 {
     RS::SceneManager* pScene = RS::SceneManager::Get();
+    if (pScene->IsPlaying())
+    {
+        RS_NOTIFY_WARNING("Stop the game to save the level.");
+        return false;
+    }
     if (pScene->GetActiveLevelPath().empty())
         return SaveLevelAs();
 
@@ -541,6 +625,11 @@ bool RSE::Editor::SaveLevelAs()
     RS::Level* pLevel = GetLevel();
     if (!pLevel)
         return false;
+    if (RS::SceneManager::Get()->IsPlaying())
+    {
+        RS_NOTIFY_WARNING("Stop the game to save the level.");
+        return false;
+    }
 
     const std::string folder = RS::LevelSerializer::GetLevelsFolder();
     std::error_code ec;
@@ -570,6 +659,16 @@ void RSE::Editor::RequestLevelChange(std::function<void()> action)
 {
     if (m_PendingLevelChange)
         return; // Already asking about another change.
+    if (RS::SceneManager::Get()->IsPlaying())
+    {
+        // Not now: windows may be drawing the level.
+        Defer([this, action = std::move(action)]() mutable
+            {
+                StopPlay();
+                RequestLevelChange(std::move(action));
+            });
+        return;
+    }
 
     if (!RS::SceneManager::Get()->HasUnsavedChanges())
     {
@@ -583,8 +682,21 @@ void RSE::Editor::RequestLevelChange(std::function<void()> action)
 void RSE::Editor::InterceptClose()
 {
     std::shared_ptr<RS::Display> pDisplay = RS::Display::Get();
+    const bool escape = RS::Input::Get()->IsKeyPressed(RS::Key::ESCAPE);
+    if (!escape)
+        m_EscapeStoppedPlay = false;
     if (m_CloseConfirmed || !pDisplay->ShouldClose())
         return;
+
+    const bool isPlaying = RS::SceneManager::Get()->IsPlaying();
+    if (isPlaying)
+        StopPlay();
+    if (escape && (isPlaying || m_EscapeStoppedPlay))
+    {
+        m_EscapeStoppedPlay = true;
+        pDisplay->CancelClose();
+        return;
+    }
 
     if (m_PendingLevelChange)
     {
@@ -595,6 +707,12 @@ void RSE::Editor::InterceptClose()
         return;
 
     pDisplay->CancelClose();
+    RequestClose();
+}
+
+void RSE::Editor::RequestClose()
+{
+    // Not Display::Close directly: the main loop could end before InterceptClose sees it.
     RequestLevelChange([this]()
         {
             m_CloseConfirmed = true;
@@ -911,6 +1029,84 @@ void RSE::Editor::HandleSelectionShortcuts()
         Defer([this]() { DuplicateSelection(); });
 }
 
+void RSE::Editor::Play()
+{
+    Defer([this]() { StartPlay(); });
+}
+
+void RSE::Editor::SetPaused(bool paused)
+{
+    Defer([this, paused]()
+        {
+            m_PendingSteps = 0;
+            RS::SceneManager::Get()->SetPaused(paused);
+        });
+}
+
+void RSE::Editor::StepFrames(uint32 count)
+{
+    Defer([this, count]()
+        {
+            RS::SceneManager* pScene = RS::SceneManager::Get();
+            pScene->SetPaused(true);
+            if (pScene->IsPaused()) // Not when nothing is playing.
+                m_PendingSteps += count;
+        });
+}
+
+void RSE::Editor::Stop()
+{
+    Defer([this]() { StopPlay(); });
+}
+
+void RSE::Editor::StartPlay()
+{
+    RS::SceneManager* pScene = RS::SceneManager::Get();
+    if (m_PendingLevelChange || !GetLevel())
+        return;
+    m_PendingSteps = 0;
+    if (pScene->IsPlaying())
+    {
+        pScene->SetPaused(false);
+        return;
+    }
+    m_History.BeginPlay();
+    m_PlayedLevelPath = pScene->GetActiveLevelPath();
+    pScene->StartPlaying();
+}
+
+void RSE::Editor::StopPlay()
+{
+    RS::SceneManager* pScene = RS::SceneManager::Get();
+    if (!pScene->IsPlaying())
+        return;
+    const bool otherLevel = pScene->GetActiveLevelPath() != m_PlayedLevelPath;
+    m_PendingSteps = 0;
+    pScene->StopPlaying();
+    m_History.EndPlay(otherLevel);
+    UpdateMouseLock();
+}
+
+void RSE::Editor::UpdateMouseLock()
+{
+    const RS::SceneManager* pScene = RS::SceneManager::Get();
+    std::shared_ptr<RS::Input> pInput = RS::Input::Get();
+    if (!pScene->IsPlaying())
+        m_RelockMouse = false;
+
+    const bool isRunning = pScene->IsPlaying() && !pScene->IsPaused();
+    if (!isRunning && pInput->IsMouseLocked())
+    {
+        pInput->UnlockMouse();
+        m_RelockMouse = pScene->IsPlaying();
+    }
+    else if (isRunning && m_RelockMouse)
+    {
+        pInput->LockMouse();
+        m_RelockMouse = false;
+    }
+}
+
 void RSE::Editor::Undo()
 {
     Defer([this]() { m_History.Undo(); });
@@ -937,7 +1133,8 @@ void RSE::Editor::FocusSelection()
 
 namespace
 {
-    const char* s_EditorCommandNames[] = { "editor.select", "editor.get_selection", "editor.undo", "editor.redo", "editor.history" };
+    const char* s_EditorCommandNames[] = { "editor.select", "editor.get_selection", "editor.undo", "editor.redo", "editor.history",
+        "editor.play", "editor.pause", "editor.step", "editor.stop", "editor.play_state" };
 }
 
 void RSE::Editor::RegisterRemoteCommands()
@@ -1024,6 +1221,78 @@ void RSE::Editor::RegisterRemoteCommands()
             const size_t index = params["jump"].get<size_t>();
             Defer([this, historyJson, index, reply]() mutable { reply.Ok(historyJson(m_History.JumpTo(index))); });
         });
+
+    // What the play commands answer.
+    const auto playJson = []()
+        {
+            RS::SceneManager* pScene = RS::SceneManager::Get();
+            const RS::Level* pLevel = pScene->GetActiveLevel();
+            return json{ {"state", !pScene->IsPlaying() ? "editing" : pScene->IsPaused() ? "paused" : "playing"},
+                {"level", pLevel ? json(pLevel->GetName()) : json()}, {"path", pScene->GetActiveLevelPath()} };
+        };
+    const auto requirePlaying = []()
+        {
+            if (!RS::SceneManager::Get()->IsPlaying())
+                throw std::runtime_error("The level is not playing: call editor_play first.");
+        };
+
+    RS::RemoteControl::RegisterCommand({ "editor.play",
+        "Plays the open level in the editor (its game systems run), or resumes it when paused. The running level can be read "
+        "and changed with the scene commands, but not saved, and editor_stop brings back the level as it was. The answer is "
+        "the state (editing, playing or paused), the active level and its file.",
+        R"({"type":"object","properties":{}})" },
+        [this, playJson](const json&, RS::RemoteControl::Reply reply)
+        {
+            if (m_PendingLevelChange)
+                throw std::runtime_error("The editor is asking the user about unsaved changes.");
+            Defer([this, playJson, reply]() mutable { StartPlay(); reply.Ok(playJson()); });
+        });
+
+    RS::RemoteControl::RegisterCommand({ "editor.pause",
+        "Pauses the level that is playing, or resumes it with 'paused': false. Answers as editor_play does.",
+        R"({"type":"object","properties":{"paused":{"type":"boolean"}}})" },
+        [this, playJson, requirePlaying](const json& params, RS::RemoteControl::Reply reply)
+        {
+            requirePlaying();
+            m_PendingSteps = 0;
+            RS::SceneManager::Get()->SetPaused(params.value("paused", true));
+            reply.Ok(playJson());
+        });
+
+    RS::RemoteControl::RegisterCommand({ "editor.step",
+        "Pauses the level that is playing and runs 'frames' frames of it (default 1), each one fixed update and one update "
+        "of the same length. Answers as editor_play does, when they have run.",
+        R"({"type":"object","properties":{"frames":{"type":"integer","minimum":1}}})" },
+        [this, playJson, requirePlaying](const json& params, RS::RemoteControl::Reply reply)
+        {
+            requirePlaying();
+            const int64 frames = params.value("frames", (int64)1);
+            if (frames < 1 || frames > 100000)
+                throw std::runtime_error("'frames' must be 1 to 100000.");
+            RS::SceneManager::Get()->SetPaused(true);
+            m_PendingSteps = (uint32)frames;
+            RS::RemoteControl::AddFrameTask([this, playJson, reply]() mutable
+                {
+                    if (m_PendingSteps > 0)
+                        return false;
+                    reply.Ok(playJson());
+                    return true;
+                });
+        });
+
+    RS::RemoteControl::RegisterCommand({ "editor.stop",
+        "Stops the level that is playing and brings it back as it was when play started, with its file and its unsaved "
+        "changes. Entity ids may change. Answers as editor_play does.",
+        R"({"type":"object","properties":{}})" },
+        [this, playJson](const json&, RS::RemoteControl::Reply reply)
+        {
+            Defer([this, playJson, reply]() mutable { StopPlay(); reply.Ok(playJson()); });
+        });
+
+    RS::RemoteControl::RegisterCommand({ "editor.play_state",
+        "Whether the editor is editing, playing or paused, with the active level and its file.",
+        R"({"type":"object","properties":{}})" },
+        [playJson](const json&, RS::RemoteControl::Reply reply) { reply.Ok(playJson()); });
 #endif
 }
 

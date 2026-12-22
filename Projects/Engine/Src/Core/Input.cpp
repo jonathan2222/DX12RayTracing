@@ -493,7 +493,9 @@ void Input::KeyCallback(GLFWwindow* wnd, int key, int scancode, int action, int 
         RS_LOG_INFO("[Input] Key {} ({}) {} mods={}{} -> {}", ToString(rsKey, false), key, ActionToStr(action), ModsToStr(mods), wnd ? "" : " (simulated)", pRoute);
     }
 
-    if (alwaysListen || !imguiWants)
+    // The game always hears the release of a key it saw go down, or the key would stay down for it.
+    const bool releasesHeldKey = action == GLFW_RELEASE && Input::Get()->InternalIsKeyPressed(s_KeyMap[rsKey], ModFlag::IGNORED);
+    if (alwaysListen || !imguiWants || releasesHeldKey)
     {
         if (action == GLFW_PRESS)
             s_KeyMap[rsKey].State = KeyState::FIRST_PRESSED;
@@ -525,9 +527,10 @@ void Input::MouseButtonCallback(GLFWwindow* window, int button, int action, int 
             : (ImGuiRenderer::Get()->WantKeyInput() ? std::string("blocked, ImGui wants input") : std::string("game"));
         RS_LOG_INFO("[Input] Mouse {} ({}) {} mods={} at ({:.1f}, {:.1f}){} -> {}", MouseButtonToStr(button), button, ActionToStr(action), ModsToStr(mods), s_RealMousePos.x, s_RealMousePos.y, window ? "" : " (simulated)", route);
     }
-    if (s_CaptureOwner.empty() && !ImGuiRenderer::Get()->WantKeyInput())
+    MB ymButton = (MB)button;
+    const bool releasesHeldButton = action == GLFW_RELEASE && Input::Get()->InternalIsKeyPressed(s_MBMap[ymButton], ModFlag::IGNORED);
+    if (s_CaptureOwner.empty() && (!ImGuiRenderer::Get()->WantKeyInput() || releasesHeldButton))
     {
-        MB ymButton = (MB)button;
         if (action == GLFW_PRESS)
             s_MBMap[ymButton].State = KeyState::FIRST_PRESSED;
         if (action == GLFW_RELEASE)

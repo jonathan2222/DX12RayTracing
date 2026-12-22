@@ -4,8 +4,11 @@
 #include "Project/GameModule.h"
 #include "Scene/ComponentReflection.h"
 #include "Scene/SceneRemote.h"
+#include "Scene/SystemRegistry.h"
 
 #include <nlohmann/json.hpp>
+
+#include <filesystem>
 
 RS::SceneManager* RS::SceneManager::Get()
 {
@@ -21,7 +24,10 @@ void RS::SceneManager::Init(GameModule* pModule)
 
 	ComponentReflection::RegisterBuiltIns();
 	if (pModule)
+	{
 		pModule->RegisterComponents();
+		pModule->RegisterSystems();
+	}
 	SceneRemote::RegisterCommands();
 }
 
@@ -29,8 +35,11 @@ void RS::SceneManager::Release()
 {
 	if (!m_Initialized)
 		return;
+	EndPlay();
 	SceneRemote::UnregisterCommands();
 	m_pActiveLevel.reset();
+	m_RequestedLevel.reset();
+	SystemRegistry::Reset();
 	m_ActiveLevelPath.clear();
 	m_SavedState.clear();
 	m_SavedStatesByPath.clear();
@@ -49,6 +58,14 @@ RS::Level& RS::SceneManager::NewLevel(const std::string& name, bool addDefaultLa
 bool RS::SceneManager::LoadLevel(const std::string& path, std::string* pError, std::vector<std::string>* pWarnings)
 {
 	const std::string resolved = LevelSerializer::ResolvePath(path);
+	if (m_IsRunningSystems)
+	{
+		const std::string error = "A system cannot load a level while it runs: use RequestLevel.";
+		RS_LOG_ERROR("Failed to load the level '{}': {}", resolved, error);
+		if (pError)
+			*pError = error;
+		return false;
+	}
 	LevelLoadResult result = LevelSerializer::LoadFromFile(resolved);
 	if (pWarnings)
 		*pWarnings = result.warnings;
@@ -75,6 +92,12 @@ bool RS::SceneManager::SaveActiveLevel(const std::string& path, std::string* pEr
 	{
 		if (pError)
 			*pError = "No level is open.";
+		return false;
+	}
+	if (m_IsPlaying)
+	{
+		if (pError)
+			*pError = "The level cannot be saved while it is playing.";
 		return false;
 	}
 
@@ -109,16 +132,26 @@ bool RS::SceneManager::HasUnsavedChanges()
 {
 	if (!m_pActiveLevel)
 		return false;
+	if (m_IsPlaying)
+		return m_PlayedLevel.document != m_PlayedLevel.savedState;
 	return LevelSerializer::ToJson(*m_pActiveLevel).dump() != m_SavedState;
 }
 
 void RS::SceneManager::SetActiveLevel(std::unique_ptr<Level> pLevel, const std::string& path)
 {
-	m_pActiveLevel = std::move(pLevel);
+	ReplaceLevel(std::move(pLevel));
 	m_ActiveLevelPath = path;
 	m_SavedState = LevelSerializer::ToJson(*m_pActiveLevel).dump();
 	if (!path.empty())
 		m_SavedStatesByPath[path] = m_SavedState;
+}
+
+void RS::SceneManager::ReplaceLevel(std::unique_ptr<Level> pLevel)
+{
+	RS_ASSERT(!m_IsRunningSystems, "A system cannot replace the level while it runs: use SceneManager::RequestLevel.");
+	if (m_pActiveLevel && m_pActiveLevel->IsPlaying())
+		RunSystems([this]() { m_pActiveLevel->Stop(); });
+	m_pActiveLevel = std::move(pLevel);
 	++m_LevelGeneration;
 }
 
@@ -130,16 +163,136 @@ bool RS::SceneManager::RestoreLevel(const nlohmann::json& document, const std::s
 		RS_LOG_ERROR("Failed to restore the level: {}", result.error);
 		return false;
 	}
-	m_pActiveLevel = std::move(result.pLevel);
+	ReplaceLevel(std::move(result.pLevel));
 	m_ActiveLevelPath = path;
 	const auto it = path.empty() ? m_SavedStatesByPath.end() : m_SavedStatesByPath.find(path);
 	m_SavedState = it != m_SavedStatesByPath.end() ? it->second : savedState;
-	++m_LevelGeneration;
 	return true;
 }
 
-void RS::SceneManager::Update(float deltaTime, bool isPlaying)
+void RS::SceneManager::StartPlaying()
 {
+	if (m_IsPlaying || !m_pActiveLevel)
+		return;
+	m_PlayedLevel = { LevelSerializer::ToJson(*m_pActiveLevel).dump(), m_ActiveLevelPath, m_SavedState };
+	m_IsPlaying = true;
+	m_IsPaused = false;
+	m_RequestedLevel.reset();
+	m_GameState.Clear();
+	StartActiveLevel();
+}
+
+void RS::SceneManager::StopPlaying()
+{
+	if (!m_IsPlaying)
+		return;
+	EndPlay();
+	RestorePlayedLevel();
+	m_PlayedLevel = {};
+}
+
+void RS::SceneManager::EndPlay()
+{
+	if (!m_IsPlaying)
+		return;
+	RS_ASSERT(!m_IsRunningSystems, "A system cannot stop playing while it runs.");
 	if (m_pActiveLevel)
-		m_pActiveLevel->Update(deltaTime, isPlaying);
+		RunSystems([this]() { m_pActiveLevel->Stop(); });
+	m_IsPlaying = false;
+	m_IsPaused = false;
+	m_RequestedLevel.reset();
+	m_GameState.Clear();
+}
+
+void RS::SceneManager::RestorePlayedLevel()
+{
+	RestoreLevel(nlohmann::json::parse(m_PlayedLevel.document, nullptr, false), m_PlayedLevel.path, m_PlayedLevel.savedState);
+}
+
+void RS::SceneManager::RunSystems(const std::function<void()>& fn)
+{
+	m_IsRunningSystems = true;
+	try
+	{
+		fn();
+	}
+	catch (const std::exception& e)
+	{
+		m_IsRunningSystems = false;
+		if (!m_IsPlaying)
+			throw;
+		RS_LOG_ERROR("A system of the level '{}' failed, so the game is paused: {}", m_pActiveLevel->GetName(), e.what());
+		m_IsPaused = true;
+	}
+	m_IsRunningSystems = false;
+}
+
+void RS::SceneManager::StartActiveLevel()
+{
+	if (!m_IsPlaying || !m_pActiveLevel || m_pActiveLevel->IsPlaying())
+		return;
+	RunSystems([this]() { m_pActiveLevel->Start(); });
+}
+
+void RS::SceneManager::FixedUpdate(float fixedDeltaTime)
+{
+	if (!m_IsPlaying || m_IsPaused || !m_pActiveLevel)
+		return;
+	StartActiveLevel(); // A level opened since the last update.
+	if (!m_IsPaused)
+		RunSystems([&]() { m_pActiveLevel->FixedUpdate(fixedDeltaTime); });
+}
+
+bool RS::SceneManager::Step(float fixedDeltaTime)
+{
+	if (!m_IsPaused)
+		return false;
+	m_IsPaused = false;
+	FixedUpdate(fixedDeltaTime);
+	if (!m_IsPaused) // A system that fails pauses the game.
+		Update(fixedDeltaTime);
+	const bool succeeded = !m_IsPaused;
+	m_IsPaused = true;
+	return succeeded;
+}
+
+void RS::SceneManager::Update(float deltaTime)
+{
+	if (m_pActiveLevel && !m_IsPaused)
+		StartActiveLevel();
+	if (m_pActiveLevel)
+		RunSystems([&]()
+			{
+				if (m_IsPaused)
+					m_pActiveLevel->UpdatePaused();
+				else
+					m_pActiveLevel->Update(deltaTime);
+			});
+
+	if (m_RequestedLevel && !m_IsPaused)
+	{
+		const std::string path = std::move(*m_RequestedLevel);
+		m_RequestedLevel.reset();
+		LoadRequestedLevel(path);
+		StartActiveLevel(); // Now, so what it spawns at the start is there the first time it is drawn.
+	}
+}
+
+void RS::SceneManager::LoadRequestedLevel(const std::string& path)
+{
+	if (m_IsPlaying && IsPlayedLevel(path))
+		RestorePlayedLevel();
+	else if (path.empty())
+		RS_LOG_ERROR("Failed to load the requested level: it has no file.");
+	else
+		LoadLevel(path);
+}
+
+bool RS::SceneManager::IsPlayedLevel(const std::string& path) const
+{
+	if (path.empty() || m_PlayedLevel.path.empty())
+		return path.empty() && m_PlayedLevel.path.empty();
+	const std::string resolved = LevelSerializer::ResolvePath(path);
+	std::error_code ec; // Set when a file does not exist: then they are not equivalent.
+	return resolved == m_PlayedLevel.path || std::filesystem::equivalent(resolved, m_PlayedLevel.path, ec);
 }

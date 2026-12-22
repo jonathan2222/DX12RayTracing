@@ -28,20 +28,16 @@ void FrameTimer::Begin()
 {
     m_FrameTime = m_Timer.CalcDelta();
     m_pFrameStats->frame.currentDT = m_FrameTime.GetDeltaTimeSec();
-    m_Accumulator += m_pFrameStats->frame.currentDT;
+    m_FixedTimestep.AddTime(m_pFrameStats->frame.currentDT);
 }
 
 void FrameTimer::FixedTick(std::function<void(void)> fixedTickFunction)
 {
     m_FixedDT = 1.f / m_pFrameStats->fixedUpdate.fixedFPS;
 
-    m_UpdateCalls = 0;
-    while (m_Accumulator > m_FixedDT && m_UpdateCalls < m_pFrameStats->fixedUpdate.maxUpdateCalls)
-    {
+    m_UpdateCalls = m_FixedTimestep.TakeSteps(m_FixedDT, m_pFrameStats->fixedUpdate.maxUpdateCalls);
+    for (uint32 i = 0; i < m_UpdateCalls; ++i)
         fixedTickFunction();
-        m_Accumulator -= m_FixedDT;
-        m_UpdateCalls++;
-    }
     m_AccUpdateCalls += m_UpdateCalls;
 }
 

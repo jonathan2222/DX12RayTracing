@@ -16,5 +16,8 @@ namespace RS
 		virtual const char* GetName() const = 0;
 		// Describes the game's components (ComponentReflection::Register). Called once, after the built-in ones.
 		virtual void RegisterComponents() = 0;
+		// Registers the game's systems (SystemRegistry::Register), which every level then gets. Called once, after
+		// RegisterComponents.
+		virtual void RegisterSystems() {}
 	};
 }

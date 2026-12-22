@@ -244,6 +244,10 @@ bool RS::ImGuiRenderer::WantKeyInput()
 	if (!m_IsInitialized)
 		return false;
 
+	// ImGui gets no input while the game has locked the mouse, whatever window was focused or hovered before that.
+	if (!ImGuiAdapter::IsInputActive())
+		return false;
+
 	ImGuiIO& io = ImGui::GetIO();
 	return io.WantCaptureKeyboard || io.WantCaptureMouse;
 }

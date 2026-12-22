@@ -24,6 +24,7 @@ namespace RS
 
 		static void DisableInput();
 		static void EnableInput();
+		static bool IsInputActive() { return s_IsInputActive; }
 
 	private:
 		static void UpdateMousePosAndButtons();

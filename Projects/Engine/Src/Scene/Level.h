@@ -3,6 +3,7 @@
 #include "ECS/Registry.h"
 #include "ECS/System.h"
 #include "Scene/Components.h"
+#include "Scene/LevelCommands.h"
 
 #include <functional>
 #include <string>
@@ -44,10 +45,12 @@ namespace RS
 	};
 
 	/*
-		A level: the entities (in an ECS registry), the layers that order them, and the systems that update them.
+		A level: the entities (in an ECS registry), the layers that order them, and the systems that update them. Every level
+		has the systems in SystemRegistry.
 
 		Create and destroy entities and change the hierarchy through the Level, not the registry directly, so the
 		HierarchyComponent and the layers stay in step. Adding and removing other components on the registry is fine.
+		Systems make these changes through GetCommands() instead, since they are not allowed while iterating.
 
 			Level level("Main");
 			LayerId layer = level.CreateLayer("Background");
@@ -71,8 +74,20 @@ namespace RS
 		const ECS::Registry& GetRegistry() const { return m_Registry; }
 		ECS::SystemScheduler& GetSystems() { return m_Systems; }
 
-		// Runs the systems. While editing (isPlaying false) only the systems that run while editing are updated.
-		void Update(float deltaTime, bool isPlaying);
+		// Changes that are applied after each phase of an update (Scene/LevelCommands.h).
+		LevelCommands& GetCommands() { return m_Commands; }
+
+		// ------------------------------------------------- Running -------------------------------------------------
+		// Starts and stops the systems. Until started, the level is being edited. Destroying a level does not stop it.
+		void Start();
+		void Stop();
+		bool IsPlaying() const { return m_IsPlaying; }
+		// One step of game rules. Does nothing while editing.
+		void FixedUpdate(float fixedDeltaTime);
+		// Once per frame. While editing only the systems that run while editing are updated.
+		void Update(float deltaTime);
+		// Instead of Update while the game is paused: updates the systems that run while editing.
+		void UpdatePaused();
 
 		// -------------------------------------------------- Layers --------------------------------------------------
 		// 'index' -1 adds the layer last (on top).
@@ -122,6 +137,11 @@ namespace RS
 		void ForEachInDrawOrder(const std::function<void(ECS::Entity, const Layer&, uint32 depth)>& fn) const;
 
 	private:
+		friend class LevelCommands;
+
+		// Makes an entity of the registry part of the level. False, changing nothing, if the layer or parent does not exist.
+		bool InitEntity(ECS::Entity entity, const std::string& name, LayerId layer, ECS::Entity parent);
+		void UpdateSystems(float deltaTime, bool isPlaying);
 		std::vector<ECS::Entity>* GetSiblingList(ECS::Entity entity);
 		void Detach(ECS::Entity entity);
 		void SetLayerRecursive(ECS::Entity entity, LayerId layer);
@@ -134,6 +154,8 @@ namespace RS
 		LevelSettings			m_Settings;
 		ECS::Registry			m_Registry;
 		ECS::SystemScheduler	m_Systems;
+		LevelCommands			m_Commands{ *this };
+		bool					m_IsPlaying = false;
 		std::vector<Layer>		m_Layers;
 		LayerId					m_NextLayerId = 1;
 	};

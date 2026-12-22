@@ -120,7 +120,7 @@ TEST_CASE("Transforms are updated in parallel", "[jobs][Scene]")
 		registry.Get<TransformComponent>(child).position = glm::vec3(0.f, 1.f, 0.f);
 		children.push_back(child);
 	}
-	level.Update(0.f, false);
+	level.Update(0.f);
 	bool correct = true;
 	for (uint32 i = 0; i < 2000; ++i)
 		correct &= registry.Get<WorldTransformComponent>(children[i]).matrix[3] == glm::vec4((float)i, 1.f, 0.f, 1.f);
@@ -130,7 +130,7 @@ TEST_CASE("Transforms are updated in parallel", "[jobs][Scene]")
 	const ECS::Entity late = level.CreateEntity("Late", layer, children[5]);
 	registry.Get<TransformComponent>(late).position = glm::vec3(0.f, 0.f, 2.f);
 	registry.Remove<WorldTransformComponent>(late);
-	level.Update(0.f, false);
+	level.Update(0.f);
 	REQUIRE(registry.TryGet<WorldTransformComponent>(late));
 	CHECK(registry.Get<WorldTransformComponent>(late).matrix[3] == glm::vec4(5.f, 1.f, 2.f, 1.f));
 }

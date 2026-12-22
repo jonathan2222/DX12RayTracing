@@ -79,7 +79,7 @@ void SandboxApp::Tick(const RS::FrameStats& frameStats)
         m_Level.GetRegistry().Get<TransformComponent>(m_Suzanne).position.x = g_TranslationX;
     if (g_MeshGrid != m_GridSize)
         UpdateMeshGrid(std::clamp(g_MeshGrid, 0, 1000));
-    m_Level.Update(frameStats.frame.currentDT, true);
+    m_Level.Update(frameStats.frame.currentDT);
 
     RS::Renderer* pRenderer = RS::Renderer::Get();
     RS::RenderGraph& graph = pRenderer->GetGraph();

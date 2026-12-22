@@ -205,7 +205,7 @@ TEST_CASE("Mesh renderer draws a MeshComponent once its mesh is uploaded", "[gpu
 		const ECS::Entity entity = level.CreateEntity("Cube", layer);
 		level.GetRegistry().Get<TransformComponent>(entity).scale = glm::vec3(4.f, 4.f, 1.f);
 		level.GetRegistry().Add<MeshComponent>(entity).color = glm::vec4(0.f, 1.f, 0.f, 1.f);
-		level.Update(0.f, false);
+		level.Update(0.f);
 
 		RHI::Ref<RHI::Texture> pTarget = pDevice->CreateTexture(RHI::TextureDesc::RenderTarget("Mesh Test Target", 4, 4,
 			Format::RGBA8_UNORM, RHI::ClearValue::Color(1.f, 0.f, 0.f, 1.f)));
@@ -291,7 +291,7 @@ TEST_CASE("Mesh renderer culls instances outside the view on the GPU", "[gpu][me
 			level.GetRegistry().Get<TransformComponent>(entity).scale = glm::vec3(0.25f);
 			level.GetRegistry().Add<MeshComponent>(entity);
 		}
-		level.Update(0.f, false);
+		level.Update(0.f);
 
 		RHI::Ref<RHI::Texture> pTarget = pDevice->CreateTexture(RHI::TextureDesc::RenderTarget("Cull Test Target", 4, 4, Format::RGBA8_UNORM));
 		RHI::Ref<RHI::Buffer> pReadback = pDevice->CreateBuffer(RHI::BufferDesc::ReadbackBuffer("Cull Test Readback", 16));
@@ -375,7 +375,7 @@ TEST_CASE("Mesh renderer groups many meshes into batches in parallel", "[gpu][me
 			mesh.mesh = (i % 5 < 2 && i < 5000) ? "@Sphere" : "@Cube";
 		}
 		level.GetLayer(hidden)->visible = false;
-		level.Update(0.f, false);
+		level.Update(0.f);
 
 		std::shared_ptr<const MeshDrawList> pList = meshRenderer.Extract(Renderer::Get()->GetGraph(), level, glm::mat4(1.f));
 		CHECK(pList->meshCount == 5000);

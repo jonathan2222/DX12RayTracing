@@ -65,6 +65,7 @@ Engine commands (tool name = command name with `_` for `.`):
 | `scene.update_level` | The level's name and settings: `dimension` "2D" or "3D" (`LevelSettings`), which the editor canvas follows. |
 | `scene.save_level` / `scene.load_level` / `scene.list_levels` | JSON level files (`Assets/Levels/*.level.json` by default; see `Scene/LevelSerializer.h`). `scene.get_tree` reports the level's file and whether it has unsaved changes. |
 | `editor.select` / `editor.get_selection` | The editor's selection: an entity, a layer or the level (Editor only). |
+| `editor.play` / `editor.pause` / `editor.step` / `editor.stop` / `editor.play_state` | Play the open level in the editor, pause or resume it, run it frame by frame, and stop, which brings the level back as it was. Each answers with the state (`editing`, `playing`, `paused`), the active level and its file. `editor.step` answers when its `frames` have run. A level cannot be saved while it is playing (Editor only). |
 | `editor.canvas_view` | The editor canvas camera: 2D or 3D mode, the 2D center and zoom, the 3D target, distance, yaw and pitch (Editor only). |
 | `editor.frame` | Fits an entity (with its children), or the whole level, in the canvas view, like the F key (Editor only). |
 | `editor.gizmo` | The gizmo on the selected entity: operation, world or local axes, snapping (Editor only). |

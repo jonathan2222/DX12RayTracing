@@ -1,9 +1,12 @@
 #pragma once
 
+#include "Scene/GameState.h"
 #include "Scene/Level.h"
 #include "Scene/LevelSerializer.h"
 
+#include <functional>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <string>
 
@@ -14,12 +17,16 @@ namespace RS
 	/*
 		Owns the level that is open. The editor edits it and a game plays it.
 
-		Init registers the built-in components (ComponentReflection), those of the game's module if there is one, and the
-		scene.* remote commands, which act on the active level.
+		Init registers the built-in components (ComponentReflection), the components and systems of the game's module if
+		there is one, and the scene.* remote commands, which act on the active level.
 
 		Levels are saved to and loaded from JSON files (Scene/LevelSerializer.h). The manager remembers the file of the
 		active level and what was last saved, so callers can save again without asking for a path and warn before
 		unsaved changes are lost.
+
+		While playing, a level that replaces the active one is started before its first update, and the old one is
+		stopped. Systems must not replace the level themselves: that would destroy them while they run. They call
+		RequestLevel.
 	*/
 	class SceneManager
 	{
@@ -37,13 +44,15 @@ namespace RS
 		// 'pWarnings' gets what was unknown or did not fit (LevelSerializer). 'path' goes through LevelSerializer::ResolvePath.
 		bool LoadLevel(const std::string& path, std::string* pError = nullptr, std::vector<std::string>* pWarnings = nullptr);
 		// Saves the active level to 'path' (LevelSerializer::ResolvePath), which becomes its file. An empty path saves
-		// to the level's current file. A level named "Untitled" takes the file's name.
+		// to the level's current file. A level named "Untitled" takes the file's name. Fails while playing: the file would
+		// get the running game.
 		bool SaveActiveLevel(const std::string& path = "", std::string* pError = nullptr);
 
 		// The file the active level was loaded from or last saved to. Empty for a new level never saved.
 		const std::string& GetActiveLevelPath() const { return m_ActiveLevelPath; }
 		// True when the active level differs from what was last loaded or saved (or from the new, empty level).
-		// Serializes the level to compare, so call it when needed rather than every frame.
+		// Serializes the level to compare, so call it when needed rather than every frame. While playing it answers for the
+		// level that StopPlaying returns to.
 		bool HasUnsavedChanges();
 		// The active level as last loaded or saved (LevelSerializer::ToJson, dumped). HasUnsavedChanges compares to it.
 		const std::string& GetSavedState() const { return m_SavedState; }
@@ -57,19 +66,64 @@ namespace RS
 		// meaningless in the new one: compare this to drop them.
 		uint64 GetLevelGeneration() const { return m_LevelGeneration; }
 
-		// Runs the systems of the active level.
-		void Update(float deltaTime, bool isPlaying);
+		// ------------------------------------------------- Playing -------------------------------------------------
+		// Starts the systems of the active level, with a new game state. Does nothing without a level.
+		void StartPlaying();
+		// Stops the systems and brings back the level, its file and its unsaved changes as they were when play started,
+		// whatever level is active now. Entity handles change, as with RestoreLevel.
+		void StopPlaying();
+		bool IsPlaying() const { return m_IsPlaying; }	// Also while paused.
+		// While paused only the systems that run while editing are updated. A system that throws an exception while playing
+		// also pauses the game.
+		void SetPaused(bool paused) { m_IsPaused = paused && m_IsPlaying; }
+		bool IsPaused() const { return m_IsPaused; }
+		// Runs one fixed update and one update of a paused game. False if a system failed or the game is not paused.
+		bool Step(float fixedDeltaTime);
+
+		// Loads the level (path as for LoadLevel) at the end of the next Update. The last request wins. If it cannot be
+		// loaded, that is logged and the active level goes on. Request GetActiveLevelPath() to start a level over: the one
+		// that play started with then starts as it was, with its unsaved changes, even if it has no file (an empty path).
+		void RequestLevel(const std::string& path) { m_RequestedLevel = path; }
+		// What the game remembers outside its entities, across levels.
+		GameState& GetGameState() { return m_GameState; }
+
+		// Once per fixed tick (EngineLoop::GetFixedDeltaTime). Does nothing unless playing.
+		void FixedUpdate(float fixedDeltaTime);
+		// Once per frame, after the fixed ticks. May replace the active level (RequestLevel).
+		void Update(float deltaTime);
 
 	private:
 		SceneManager() = default;
 
 		void SetActiveLevel(std::unique_ptr<Level> pLevel, const std::string& path);
+		// Every change of the active level goes through this.
+		void ReplaceLevel(std::unique_ptr<Level> pLevel);
+		void StartActiveLevel();
+		void LoadRequestedLevel(const std::string& path);
+		bool IsPlayedLevel(const std::string& path) const;
+		void RestorePlayedLevel();
+		// Stops playing without restoring the level.
+		void EndPlay();
+		// Calls 'fn', which runs systems of the active level. While playing, an exception is logged and pauses the game.
+		void RunSystems(const std::function<void()>& fn);
 
 		std::unique_ptr<Level> m_pActiveLevel;
 		std::string m_ActiveLevelPath;
 		std::string m_SavedState;	// The active level as last loaded or saved (dumped JSON).
 		std::unordered_map<std::string, std::string> m_SavedStatesByPath;	// The same, for every file this session.
 		uint64 m_LevelGeneration = 0;
+		GameState m_GameState;
+		std::optional<std::string> m_RequestedLevel;
+		// The level when play started.
+		struct PlayedLevel
+		{
+			std::string document;	// LevelSerializer::ToJson, dumped.
+			std::string path;
+			std::string savedState;
+		} m_PlayedLevel;
+		bool m_IsPlaying = false;
+		bool m_IsPaused = false;
+		bool m_IsRunningSystems = false;	// The active level cannot be replaced now.
 		bool m_Initialized = false;
 	};
 }

@@ -2,6 +2,7 @@
 #include "Canvas.h"
 
 #include "../Editor.h"
+#include "EditorWidgets.h"
 #include "Core/Display.h"
 #include "Core/Remote/RemoteControl.h"
 #include "GUI/IconsFontAwesome6.h"
@@ -319,6 +320,11 @@ void RSE::Canvas::Render()
 		const ImVec2 textSize = ImGui::CalcTextSize(pHint);
 		pDrawList->AddText(ImVec2(imageMin.x + (imageSize.x - textSize.x) * 0.5f, imageMin.y + imageSize.y * 0.5f - textSize.y),
 			IM_COL32(200, 200, 200, 160), pHint);
+	}
+	if (SceneManager::Get()->IsPlaying())
+	{
+		const ImU32 color = ImGui::GetColorU32(Widgets::PlayColor(SceneManager::Get()->IsPaused()));
+		pDrawList->AddRect(imageMin, ImVec2(imageMin.x + imageSize.x, imageMin.y + imageSize.y), color, 0.f, 0, 4.f);
 	}
 	pDrawList->PopClipRect();
 
@@ -1050,12 +1056,15 @@ void RSE::Canvas::FollowLevel()
 	if (!pLevel || m_ImageSize.x < 1.f || m_ImageSize.y < 1.f)
 		return;
 
-	const uint64 generation = SceneManager::Get()->GetLevelGeneration();
+	SceneManager* pScenes = SceneManager::Get();
+	const uint64 generation = pScenes->GetLevelGeneration();
 	const LevelDimension dimension = pLevel->GetSettings().dimension;
-	const bool newLevel = generation != m_LevelGeneration;
+	// A game that starts its level over does not move the view.
+	const bool newLevel = generation != m_LevelGeneration && !(pScenes->IsPlaying() && pScenes->GetActiveLevelPath() == m_LevelPath);
+	m_LevelGeneration = generation;
+	m_LevelPath = pScenes->GetActiveLevelPath();
 	if (!newLevel && dimension == m_LevelDimension)
 		return;
-	m_LevelGeneration = generation;
 	m_LevelDimension = dimension;
 
 	// A new level gets a fresh view; a changed setting keeps the view's angle but shows the level the other way.
@@ -1130,6 +1139,7 @@ void RSE::Canvas::SetHistoryState(const nlohmann::json& state)
 	if (Level* pLevel = Editor::Get()->GetLevel())
 	{
 		m_LevelGeneration = SceneManager::Get()->GetLevelGeneration();
+		m_LevelPath = SceneManager::Get()->GetActiveLevelPath();
 		m_LevelDimension = pLevel->GetSettings().dimension;
 	}
 }

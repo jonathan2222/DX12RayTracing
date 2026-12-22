@@ -98,6 +98,14 @@ namespace RSE
 		bool SaveLevel();
 		bool SaveLevelAs();
 
+		// ------------------------------------------------- Playing -------------------------------------------------
+		// Runs the level that is open (SceneManager::StartPlaying). It can be edited meanwhile, but not saved, and Stop
+		// brings it back as it was. These run after the windows are drawn (Defer).
+		void Play();						// Also resumes a paused level.
+		void SetPaused(bool paused);
+		void StepFrames(uint32 count);		// Pauses, and then runs this many frames, one per frame of the editor.
+		void Stop();
+
 		// ----------------------------------------------- Undo history ----------------------------------------------
 		// Everything the user changes in the editor can be undone (EditorHistory.h). These run after the windows are
 		// drawn (Defer).
@@ -111,15 +119,24 @@ namespace RSE
 
 		Editor() = default;
 
+		void StartPlay();
+		void StopPlay();
+		void RenderPlayControls();
+		// Gives the mouse back when the game is paused or stopped, and to the game when it goes on.
+		void UpdateMouseLock();
 		void RenderMenuBar();
 		void RenderLevelStatus();
 		void RenderUnsavedChangesPopup();
-		// Ctrl+N/O/S, Ctrl+Shift+S and F, whichever window has focus.
+		// Ctrl+N/O/S, Ctrl+Shift+S, F and F5-F7, whichever window has focus.
 		void HandleGlobalShortcuts();
 		// Runs 'action' now if the level has no unsaved changes, otherwise after the user chose to save or discard them.
+		// Stops a level that is playing first.
 		void RequestLevelChange(std::function<void()> action);
-		// Keeps the editor open if the window is closing with unsaved changes, and asks the user instead.
+		// Keeps the editor open if the window is closing with unsaved changes, and asks the user instead. Escape stops a
+		// level that is playing and does not close the editor.
 		void InterceptClose();
+		// Closes the editor, after asking about unsaved changes.
+		void RequestClose();
 		void OnLevelFileChanged();	// After a load or save: recent list and persistent data.
 		void LoadRecentLevels();
 		void SaveRecentLevels();
@@ -159,6 +176,10 @@ namespace RSE
 		std::function<void()> m_PendingLevelChange;	// Waits for the answer of the unsaved changes popup.
 		bool m_OpenUnsavedChangesPopup = false;
 		bool m_CloseConfirmed = false;				// The user chose to close without saving.
+		std::string m_PlayedLevelPath;				// The file of the level when play started.
+		uint32 m_PendingSteps = 0;					// StepFrames: frames still to run.
+		bool m_RelockMouse = false;					// The game had locked the mouse when it was paused.
+		bool m_EscapeStoppedPlay = false;			// Until the key is released: it must not also close the editor.
 		bool m_HasUnsavedChanges = false;			// The history checks it when it looks at the level.
 		EditorHistory m_History;
 		std::vector<std::string> m_RecentLevels;	// Most recent first.

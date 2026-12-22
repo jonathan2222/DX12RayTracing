@@ -169,6 +169,45 @@ void RSE::EditorHistory::AdoptLiveState()
 	m_Entries[m_Current].state = Capture(true);
 }
 
+void RSE::EditorHistory::BeginPlay()
+{
+	Commit();
+}
+
+void RSE::EditorHistory::EndPlay(bool restoreViews)
+{
+	if (m_Entries.empty())
+		return;
+
+	// The level is the one from before play, restored: keep the selection and the windows' views of it.
+	Editor* pEditor = Editor::Get();
+	pEditor->m_LevelGeneration = RS::SceneManager::Get()->GetLevelGeneration();
+	const State& before = m_Entries[m_Current].state;
+	ApplySelection(before.selection);
+	const nlohmann::json& savedStates = Member(before.windows, "state");
+	for (EditorWindow* pWindow : pEditor->m_EditorWindows)
+	{
+		const nlohmann::json state = restoreViews ? Member(savedStates, pWindow->GetName().c_str()) : pWindow->GetHistoryState();
+		if (!state.is_null())
+			pWindow->SetHistoryState(state);
+	}
+
+	AdoptLiveState();
+	m_PendingInput = false;
+	m_FramesSinceStep = s_JoinFrames + 1;
+	m_LevelCheckTimer = s_LevelCheckInterval;
+}
+
+bool RSE::EditorHistory::CanUndo() const
+{
+	return m_Current > 0 && !RS::SceneManager::Get()->IsPlaying();
+}
+
+bool RSE::EditorHistory::CanRedo() const
+{
+	return m_Current + 1 < m_Entries.size() && !RS::SceneManager::Get()->IsPlaying();
+}
+
 void RSE::EditorHistory::Push(State state, std::string label)
 {
 	// A new step drops the steps that were undone.
@@ -227,7 +266,7 @@ bool RSE::EditorHistory::IsBusy() const
 {
 	if (ImGui::IsAnyMouseDown() || m_TimeSinceWheel < s_WheelSettleTime)
 		return true;
-	if (Editor::Get()->m_PendingLevelChange)
+	if (Editor::Get()->m_PendingLevelChange || RS::SceneManager::Get()->IsPlaying())
 		return true;
 
 	// A widget being dragged or typed in. The console's input line keeps the keyboard whenever the console is open,
@@ -358,42 +397,7 @@ void RSE::EditorHistory::Apply(const State& target)
 		pEditor->m_LevelGeneration = pScene->GetLevelGeneration();
 	}
 
-	// The selection.
-	RS::Level* pLevel = pEditor->GetLevel();
-	EditorSelection& selection = pEditor->m_Selection;
-	switch ((EditorSelection::Kind)target.selection.kind)
-	{
-	case EditorSelection::Kind::Entity:
-	{
-		RS::ECS::Entity found = RS::ECS::NullEntity;
-		if (pLevel && target.selection.entityIndex >= 0)
-		{
-			int64 index = 0;
-			pLevel->ForEachInDrawOrder([&](RS::ECS::Entity entity, const RS::Layer&, uint32)
-				{
-					if (index++ == target.selection.entityIndex)
-						found = entity;
-				});
-		}
-		if (found)
-			selection.SelectEntity(found);
-		else
-			selection.Clear();
-		break;
-	}
-	case EditorSelection::Kind::Layer:
-		if (pLevel && target.selection.layerIndex >= 0 && target.selection.layerIndex < (int32)pLevel->GetLayers().size())
-			selection.SelectLayer(pLevel->GetLayers()[target.selection.layerIndex].id);
-		else
-			selection.Clear();
-		break;
-	case EditorSelection::Kind::Level:
-		selection.SelectLevel();
-		break;
-	default:
-		selection.Clear();
-		break;
-	}
+	ApplySelection(target.selection);
 
 	// Windows.
 	const nlohmann::json& open = Member(target.windows, "open");
@@ -432,6 +436,45 @@ void RSE::EditorHistory::Apply(const State& target)
 			if (pVariable && pVariable->pVar && RS::Console::VarValueToString(pVariable->type, pVariable->pVar) != value)
 				RS::Console::StringToVarValue(pVariable->type, value, pVariable->pVar);
 		}
+	}
+}
+
+void RSE::EditorHistory::ApplySelection(const SelectionState& target)
+{
+	RS::Level* pLevel = Editor::Get()->GetLevel();
+	EditorSelection& selection = Editor::Get()->m_Selection;
+	switch ((EditorSelection::Kind)target.kind)
+	{
+	case EditorSelection::Kind::Entity:
+	{
+		RS::ECS::Entity found = RS::ECS::NullEntity;
+		if (pLevel && target.entityIndex >= 0)
+		{
+			int64 index = 0;
+			pLevel->ForEachInDrawOrder([&](RS::ECS::Entity entity, const RS::Layer&, uint32)
+				{
+					if (index++ == target.entityIndex)
+						found = entity;
+				});
+		}
+		if (found)
+			selection.SelectEntity(found);
+		else
+			selection.Clear();
+		break;
+	}
+	case EditorSelection::Kind::Layer:
+		if (pLevel && target.layerIndex >= 0 && target.layerIndex < (int32)pLevel->GetLayers().size())
+			selection.SelectLayer(pLevel->GetLayers()[target.layerIndex].id);
+		else
+			selection.Clear();
+		break;
+	case EditorSelection::Kind::Level:
+		selection.SelectLevel();
+		break;
+	default:
+		selection.Clear();
+		break;
 	}
 }
 

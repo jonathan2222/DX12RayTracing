@@ -1,6 +1,7 @@
 #include "PreCompiled.h"
 #include "Scene/Level.h"
 
+#include "Scene/SystemRegistry.h"
 #include "Scene/Systems.h"
 
 #include <algorithm>
@@ -37,12 +38,57 @@ namespace RS
 	Level::Level(const std::string& name)
 		: m_Name(name)
 	{
-		m_Systems.Add<TransformSystem>();
+		SystemRegistry::AddSystems(m_Systems);
 	}
 
-	void Level::Update(float deltaTime, bool isPlaying)
+	void Level::Start()
 	{
-		m_Systems.Update(ECS::SystemContext{ m_Registry, deltaTime, isPlaying });
+		if (m_IsPlaying)
+			return;
+		m_IsPlaying = true;
+		m_Systems.Start(ECS::SystemContext{ m_Registry, 0.f, true, this });
+		m_Commands.Apply();
+	}
+
+	void Level::Stop()
+	{
+		if (!m_IsPlaying)
+			return;
+		m_IsPlaying = false;	// First: a system that throws is not stopped twice.
+		m_Systems.Stop(ECS::SystemContext{ m_Registry, 0.f, true, this });
+		m_Commands.Apply();
+	}
+
+	void Level::FixedUpdate(float fixedDeltaTime)
+	{
+		if (!m_IsPlaying)
+			return;
+		const ECS::SystemContext context{ m_Registry, fixedDeltaTime, true, this };
+		for (uint8 phase = 0; phase < (uint8)ECS::SystemPhase::Count; ++phase)
+		{
+			m_Systems.FixedUpdate(context, (ECS::SystemPhase)phase);
+			m_Commands.Apply();
+		}
+	}
+
+	void Level::Update(float deltaTime)
+	{
+		UpdateSystems(deltaTime, m_IsPlaying);
+	}
+
+	void Level::UpdatePaused()
+	{
+		UpdateSystems(0.f, false);
+	}
+
+	void Level::UpdateSystems(float deltaTime, bool isPlaying)
+	{
+		const ECS::SystemContext context{ m_Registry, deltaTime, isPlaying, this };
+		for (uint8 phase = 0; phase < (uint8)ECS::SystemPhase::Count; ++phase)
+		{
+			m_Systems.Update(context, (ECS::SystemPhase)phase);
+			m_Commands.Apply();
+		}
 	}
 
 	// ------------------------------------------------------ Layers ------------------------------------------------------
@@ -118,17 +164,25 @@ namespace RS
 
 	ECS::Entity Level::CreateEntity(const std::string& name, LayerId layerId, ECS::Entity parent)
 	{
+		const ECS::Entity entity = m_Registry.Create();
+		if (InitEntity(entity, name, layerId, parent))
+			return entity;
+		m_Registry.Destroy(entity);
+		return ECS::NullEntity;
+	}
+
+	bool Level::InitEntity(ECS::Entity entity, const std::string& name, LayerId layerId, ECS::Entity parent)
+	{
 		if (!parent.IsNull())
 		{
 			if (!IsValid(parent))
-				return ECS::NullEntity;
+				return false;
 			layerId = GetLayerOf(parent);
 		}
 		Layer* pLayer = GetLayer(layerId);
 		if (!pLayer)
-			return ECS::NullEntity;
+			return false;
 
-		ECS::Entity entity = m_Registry.Create();
 		m_Registry.Add<NameComponent>(entity, NameComponent{ name });
 		m_Registry.Add<TransformComponent>(entity);
 		m_Registry.Add<WorldTransformComponent>(entity);
@@ -142,7 +196,7 @@ namespace RS
 			m_Registry.Get<HierarchyComponent>(parent).children.push_back(entity);
 
 		TransformSystem::UpdateSubtree(m_Registry, entity);
-		return entity;
+		return true;
 	}
 
 	void Level::DestroyEntity(ECS::Entity entity)

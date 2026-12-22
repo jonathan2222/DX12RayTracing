@@ -219,7 +219,7 @@ TEST_CASE("Level transforms and duplication", "[Scene]")
 	registry.Get<TransformComponent>(child).position = glm::vec3(10.f, 0.f, 0.f);
 	registry.Add<SpriteComponent>(child).color = glm::vec4(1.f, 0.f, 0.f, 1.f);
 
-	level.Update(0.016f, false); // The transform system runs while editing.
+	level.Update(0.016f); // The transform system runs while editing.
 	const glm::vec3 childWorld = glm::vec3(registry.Get<WorldTransformComponent>(child).matrix[3]);
 	CHECK(childWorld.x == Catch::Approx(100.f).margin(1e-4));
 	CHECK(childWorld.y == Catch::Approx(10.f).margin(1e-4));
