@@ -12,6 +12,7 @@
 
 namespace RS
 {
+	class AssetRenames;
 	class GameModule;
 	struct PrefabChange;
 
@@ -69,6 +70,13 @@ namespace RS
 		// They fail while playing.
 		bool CreatePrefab(ECS::Entity entity, const std::string& path, std::string* pError = nullptr);
 		bool ApplyPrefab(ECS::Entity root, const PrefabChange& change, std::string* pError = nullptr);
+
+		// ------------------------------------------------- Files ---------------------------------------------------
+		// After asset files were renamed (AssetFiles::Move, which calls it): the active level, with its unsaved changes, and
+		// what counts as saved name them by their new names. Entity handles change. Does nothing while playing.
+		void RenameAssets(const AssetRenames& renames);
+		// Whether the file of the active level has something else than what was loaded or saved last.
+		bool IsActiveFileChanged() const;
 
 		// Undo: replaces the active level with 'document' (LevelSerializer::ToJson), as the file 'path' (empty: never
 		// saved). The saved state is the last one this session loaded or saved for 'path', else 'savedState'. It is not

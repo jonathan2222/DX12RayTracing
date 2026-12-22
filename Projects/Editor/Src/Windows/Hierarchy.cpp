@@ -2,6 +2,7 @@
 #include "Hierarchy.h"
 
 #include "../Editor.h"
+#include "AssetWidgets.h"
 #include "EditorWidgets.h"
 #include "FieldWidgets.h"
 #include "GUI/IconsFontAwesome6.h"
@@ -94,6 +95,8 @@ void RSE::Hierarchy::Render()
 			ImGui::TextDisabled("The level has no layers. Right-click to add one.");
 
 		// Empty space: clear the selection, or add things.
+		if (const auto dropped = AssetWidgets::WindowDropTarget([](const AssetWidgets::Dragged& dragged) { return !dragged.isFolder && dragged.asset.kind != AssetKind::Material; }))
+			pEditor->Defer([pEditor, asset = dropped->asset]() { pEditor->PlaceAsset(asset); });
 		if (ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered())
 			selection.Clear();
 		if (ImGui::BeginPopupContextWindow("TreesContext", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems))
@@ -172,6 +175,13 @@ void RSE::Hierarchy::DrawLayer(Level& level, const Layer& layer, int32 layerInde
 				pEditor->Defer([&level, dragged, layerId]() { level.MoveToLayer(dragged, layerId); });
 		}
 		ImGui::EndDragDropTarget();
+	}
+
+	if (const auto dropped = AssetWidgets::DropTarget([](const AssetWidgets::Dragged& dragged) { return !dragged.isFolder && dragged.asset.kind != AssetKind::Material && dragged.asset.kind != AssetKind::Level; }))
+	{
+		Editor::Placement placement;
+		placement.layer = layerId;
+		pEditor->Defer([pEditor, asset = dropped->asset, placement]() { pEditor->PlaceAsset(asset, placement); });
 	}
 
 	if (ImGui::BeginPopupContextItem("LayerContext"))
@@ -289,6 +299,16 @@ void RSE::Hierarchy::DrawEntity(Level& level, ECS::Entity entity)
 				pEditor->Defer([&level, dragged, entity]() { level.SetParent(dragged, entity); });
 		}
 		ImGui::EndDragDropTarget();
+	}
+
+	if (const auto dropped = AssetWidgets::DropTarget([&](const AssetWidgets::Dragged& dragged)
+		{
+			return !dragged.isFolder && dragged.asset.kind != AssetKind::Level && (dragged.asset.kind != AssetKind::Material || components.Has<MeshComponent>(entity));
+		}))
+	{
+		Editor::Placement placement;
+		placement.parent = entity;
+		pEditor->Defer([pEditor, asset = dropped->asset, placement]() { pEditor->PlaceAsset(asset, placement); });
 	}
 
 	if (ImGui::BeginPopupContextItem("EntityContext"))

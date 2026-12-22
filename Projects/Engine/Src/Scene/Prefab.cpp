@@ -8,7 +8,9 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
 #include <functional>
+#include <sstream>
 #include <stdexcept>
 
 namespace RS
@@ -30,6 +32,16 @@ namespace RS
 		{
 			static std::vector<std::string> s_Loading;
 			return s_Loading;
+		}
+
+		size_t HashFile(const std::string& path)
+		{
+			std::ifstream file(path, std::ios::binary);
+			if (!file)
+				return 0;
+			std::ostringstream text;
+			text << file.rdbuf();
+			return std::hash<std::string>()(text.str()) | 1;
 		}
 
 		// object[key], which must be of the type. An empty one if it is not there.
@@ -657,6 +669,7 @@ namespace RS
 
 		auto pPrefab = std::make_shared<Prefab>();
 		pPrefab->path = resolved;
+		pPrefab->fileHash = HashFile(resolved);
 		std::vector<std::string>& loading = GetLoading();
 		const bool isCycle = std::find(loading.begin(), loading.end(), resolved) != loading.end();
 		LevelLoadResult result;
@@ -708,6 +721,12 @@ namespace RS
 	void Prefabs::ClearCache()
 	{
 		GetCache().clear();
+	}
+
+	bool Prefabs::IsOutdated(const std::string& path)
+	{
+		const auto it = GetCache().find(ResolvePath(path));
+		return it != GetCache().end() && it->second->fileHash != HashFile(it->first);
 	}
 
 	// ----------------------------------------------------- Instances -----------------------------------------------------

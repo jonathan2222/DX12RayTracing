@@ -3,6 +3,7 @@
 
 #include "RSEngine.h"
 #include "Editor.h"
+#include "Core/CorePlatform.h"
 #include "Project/Project.h"
 
 #include <filesystem>
@@ -10,6 +11,8 @@
 
 int RSE::RunEditor(int argc, char* argv[], const EditorAppDesc& desc)
 {
+    RS::CorePlatform::UseUtf8Paths();
+
     // Absolute, so the editor can be started from any folder.
     const std::string engineRoot = RS_ENGINE_ROOT "/";
     RS::Engine::SetInternalDataFilePath(engineRoot + "Assets/");

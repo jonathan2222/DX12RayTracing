@@ -63,6 +63,13 @@ Engine commands (tool name = command name with `_` for `.`):
 | `scene.move_entity` | Reparent, move to a layer, or reorder among siblings. |
 | `scene.create_layer` / `scene.update_layer` / `scene.destroy_layer` / `scene.new_level` | Layers (name, visible, locked, draw order) and a fresh level (2D or 3D). |
 | `scene.update_level` | The level's name and settings: `dimension` "2D" or "3D" (`LevelSettings`), which the editor canvas follows, `gravity`, and `lighting` (sky and ground color, ambient intensity and exposure). |
+| `asset.list` | The asset files of the project and the engine, by kind, and the project's folders (Editor only). |
+| `asset.uses` | What names an asset: files, and the entities and fields in them (Editor only). |
+| `asset.move` | Renames or moves an asset or a folder, and updates everything that names it (Editor only). |
+| `asset.delete` | Moves an asset or a folder to the recycle bin. Answers with what still used it (Editor only). |
+| `asset.import` | Copies files or folders into the project (Editor only). |
+| `editor.place_asset` | Adds an asset to the open level, as dropping it on the Canvas does (Editor only). |
+| `editor.show_asset` | Shows an asset in the Assets window (Editor only). |
 | `material.list` | The material files of the application and the engine. |
 | `material.get` | A material's fields, and its file. |
 | `material.set` | Changes fields of a material, or makes a new one. It is saved, and every mesh that uses it changes at once. |

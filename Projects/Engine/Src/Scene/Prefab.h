@@ -55,6 +55,7 @@ namespace RS
 	struct Prefab
 	{
 		std::string						path;			// Resolved.
+		size_t							fileHash = 0;	// Of the text of its file. 0: there was none.
 		bool							isMissing = false;	// Not loaded: an empty entity stands in for it.
 		std::unique_ptr<Level>			pLevel;			// Its entities, with those of the prefabs in it.
 		ECS::Entity						root;
@@ -108,6 +109,8 @@ namespace RS
 		static std::shared_ptr<const Prefab> Get(const std::string& path);
 		// Prefabs are loaded again the next time. Levels that are open must be loaded again too: SceneManager::ReloadPrefabs.
 		static void ClearCache();
+		// Whether the prefab was loaded, and its file is not the same any more.
+		static bool IsOutdated(const std::string& path);
 
 		// ------------------------------------------------ Instances ------------------------------------------------
 		// Places the prefab last in 'layer', or last below 'parent', at the prefab's own position unless one is given.

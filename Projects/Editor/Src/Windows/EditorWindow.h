@@ -9,6 +9,7 @@
 
 namespace RS
 {
+	class AssetRenames;
 	struct SceneTarget;
 }
 
@@ -50,6 +51,11 @@ namespace RSE
 		virtual bool IsHistoryStateOfLevel() const { return true; }
 		// A few words for the History window on what changed between two states, such as "Move camera".
 		virtual std::string DescribeHistoryChange(const nlohmann::json& /*before*/, const nlohmann::json& /*after*/) const { return m_Name + " settings"; }
+
+		// ---------------------------------------------------- Assets ----------------------------------------------------
+		// Asset files were renamed: change the names that the window keeps, and those in a state of GetHistoryState.
+		virtual void RenameAssets(const RS::AssetRenames& /*renames*/) {}
+		virtual void RenameInHistoryState(nlohmann::json& /*state*/, const RS::AssetRenames& /*renames*/) const {}
 
 		// These are the functions that are called by the editor.
 		void SuperUpdate() { if (!CanProcess()) return; Update(); }

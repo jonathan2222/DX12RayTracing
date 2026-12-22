@@ -131,4 +131,10 @@ namespace RS
 	{
 		return s_ActiveProject ? &*s_ActiveProject : nullptr;
 	}
+
+	void Project::SetActiveStartLevel(const std::string& startLevel)
+	{
+		if (s_ActiveProject)
+			s_ActiveProject->startLevel = startLevel;
+	}
 }

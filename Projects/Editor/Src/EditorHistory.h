@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Assets/AssetReferences.h"
 #include "Scene/EntityRef.h"
 
 #include <nlohmann/json.hpp>
@@ -88,6 +89,8 @@ namespace RSE
 		void Commit();
 		// Makes the current step match the editor without taking a step: after saving (which can rename the level).
 		void AdoptLiveState();
+		// Asset files were renamed: every step names them by their new names.
+		void RenameAssets(const RS::AssetRenames& renames);
 
 		// Right before play starts: takes a step of what is not in one yet.
 		void BeginPlay();

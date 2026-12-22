@@ -24,6 +24,8 @@ namespace RS
 		// Registers (or replaces, or with null removes) a texture made by the application. 'name' starts with '@'.
 		void SetNamed(const std::string& name, const RHI::Ref<RHI::Texture>& pTexture);
 		const RHI::Ref<RHI::Texture>& GetWhite();
+		// Reads the file again the next time.
+		void Reload(const std::string& name);
 		void Clear();
 
 	private:

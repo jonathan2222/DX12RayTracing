@@ -13,6 +13,10 @@ namespace RS
 
 		static std::shared_ptr<CorePlatform> Get();
 
+		// From here on every path in a std::string is UTF-8, as the text of ImGui and JSON is. Else a file with a letter such
+		// as 'å' in its name cannot be shown or saved. Call it first in main.
+		static void UseUtf8Paths();
+
 		std::string GetComputerNameStr() const;
 		std::string GetUserNameStr() const;
 

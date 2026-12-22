@@ -2,6 +2,8 @@
 #include "MaterialsWindow.h"
 
 #include "../Editor.h"
+#include "AssetWidgets.h"
+#include "Assets/AssetReferences.h"
 #include "EditorWidgets.h"
 #include "FieldWidgets.h"
 #include "GUI/IconsFontAwesome6.h"
@@ -68,16 +70,49 @@ std::string RSE::MaterialsWindow::DescribeHistoryChange(const nlohmann::json& be
 	return "Change a material";
 }
 
+void RSE::MaterialsWindow::SaveEdit()
+{
+	if (!m_Unsaved.empty())
+		Materials::Save(m_Unsaved); // On failure it is logged, so shown as a toast.
+	m_Unsaved.clear();
+}
+
+void RSE::MaterialsWindow::RenameAssets(const AssetRenames& renames)
+{
+	const auto rename = [&](const std::string& name) { return renames.Find(AssetKind::Material, name).value_or(name); };
+	m_Selected = rename(m_Selected);
+	std::map<std::string, Material> originals;
+	for (auto& [name, original] : m_Originals)
+	{
+		nlohmann::json document = Materials::ToJson(original);
+		if (AssetReferences::Rename(document, { AssetKind::Material, name }, renames))
+			Materials::FromJson(document, original);
+		originals.emplace(rename(name), original);
+	}
+	m_Originals = std::move(originals);
+	Refresh();
+}
+
+void RSE::MaterialsWindow::RenameInHistoryState(nlohmann::json& state, const AssetRenames& renames) const
+{
+	if (!state.is_object())
+		return;
+	nlohmann::json renamed = nlohmann::json::object();
+	for (auto& [name, material] : state.items())
+	{
+		AssetReferences::Rename(material, { AssetKind::Material, name }, renames);
+		renamed[renames.Find(AssetKind::Material, name).value_or(name)] = std::move(material);
+	}
+	state = std::move(renamed);
+}
+
 void RSE::MaterialsWindow::Render()
 {
-	if (!m_Unsaved.empty() && !ImGui::IsAnyItemActive())
+	if (!ImGui::IsAnyItemActive())
+		SaveEdit();
+	if (const uint64 version = Editor::Get()->GetAssetLibrary().GetVersion(); version != m_SeenAssets)
 	{
-		Materials::Save(m_Unsaved); // On failure it is logged, so shown as a toast.
-		m_Unsaved.clear();
-	}
-	if (!m_IsFilled)
-	{
-		m_IsFilled = true;
+		m_SeenAssets = version;
 		Refresh();
 	}
 
@@ -157,6 +192,7 @@ void RSE::MaterialsWindow::DrawList()
 		ImGui::SameLine();
 		if (ImGui::Selectable(GetLabel(name).c_str(), name == m_Selected))
 			m_Selected = name;
+		AssetWidgets::DragSource({ { AssetKind::Material, name } });
 		ImGui::PopID();
 	}
 	if (m_Names.empty())

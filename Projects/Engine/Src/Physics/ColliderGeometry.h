@@ -9,13 +9,15 @@ namespace RS
 	namespace ECS { class Registry; }
 	struct MeshAsset;
 
-	// The meshes of colliders, on the CPU. Each is loaded once.
+	// The meshes of colliders, on the CPU. Each is loaded once. Tools use them too.
 	namespace ColliderMeshes
 	{
 		// The mesh of a convex hull or mesh collider: its own, or the one the entity shows. Empty if there is none.
 		std::string GetName(const ECS::Registry& registry, ECS::Entity entity, const ColliderComponent& collider);
 		// Null, and logged once, if it cannot be loaded.
 		std::shared_ptr<const MeshAsset> Get(const std::string& name);
+		// Reads the file again the next time.
+		void Reload(const std::string& name);
 	}
 
 	// A collider that fits what the entity shows: its mesh or its sprite. Else a box of one unit.

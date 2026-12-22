@@ -157,9 +157,9 @@ namespace RS::Utils
 		// s2ws code from: https://stackoverflow.com/questions/27220/how-to-convert-stdstring-to-lpcwstr-in-c-unicode
 		int len;
 		int slength = (int)s.length() + 1;
-		len = MultiByteToWideChar(CP_ACP, 0, s.c_str(), slength, 0, 0);
+		len = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), slength, 0, 0);
 		wchar_t* pBuf = new wchar_t[len];
-		MultiByteToWideChar(CP_ACP, 0, s.c_str(), slength, pBuf, len);
+		MultiByteToWideChar(CP_UTF8, 0, s.c_str(), slength, pBuf, len);
 		std::wstring res(pBuf);
 		delete[] pBuf;
 		return res;
@@ -170,9 +170,9 @@ namespace RS::Utils
 		// From https://codereview.stackexchange.com/questions/419/converting-between-stdwstring-and-stdstring
 		int len;
 		int slength = (int)s.length() + 1;
-		len = WideCharToMultiByte(CP_ACP, 0, s.c_str(), slength, 0, 0, 0, 0);
+		len = WideCharToMultiByte(CP_UTF8, 0, s.c_str(), slength, 0, 0, 0, 0);
 		char* buf = new char[len];
-		WideCharToMultiByte(CP_ACP, 0, s.c_str(), slength, buf, len, 0, 0);
+		WideCharToMultiByte(CP_UTF8, 0, s.c_str(), slength, buf, len, 0, 0);
 		std::string r(buf);
 		delete[] buf;
 		return r;

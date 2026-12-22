@@ -144,6 +144,13 @@ namespace RS
 		m_PendingFrees.push_back({ pInfo->vertexOffset, pInfo->vertexCount, pInfo->indexOffset, pInfo->indexCount, m_BuildingFrame });
 	}
 
+	void MeshRegistry::Reload(const std::string& path)
+	{
+		m_FailedPaths.erase(path);
+		if (const auto it = m_ByPath.find(path); it != m_ByPath.end())
+			Destroy(MeshHandle(it->second));
+	}
+
 	const MeshRegistry::Slot* MeshRegistry::GetSlot(MeshHandle handle) const
 	{
 		if (handle.index >= m_Slots.size())

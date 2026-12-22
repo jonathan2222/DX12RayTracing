@@ -7,6 +7,7 @@
 #include "Core/EngineLoop.h"
 #include "GUI/ImGuiNotify.h"
 
+#include "Windows/AssetsWindow.h"
 #include "Windows/ConsoleInspector.h"
 #include "Windows/LifetimeTracker.h"
 #include "Windows/Canvas.h"
@@ -18,8 +19,10 @@
 #include "Windows/MaterialsWindow.h"
 #include "Windows/PhysicsWindow.h"
 #include "Windows/EditorWidgets.h"
+#include "Audio/AudioSystem.h"
 #include "Core/Input.h"
 #include "GUI/IconsFontAwesome6.h"
+#include "Physics/ColliderGeometry.h"
 #include "Profiler/Profiler.h"
 #include "Project/Project.h"
 #include "Render/Renderer.h"
@@ -105,9 +108,11 @@ void RSE::Editor::Init(RS::GameModule* pModule)
     if (!opened)
         pScene->NewLevel("Untitled");
     m_LevelGeneration = pScene->GetLevelGeneration();
+    RS::Display::Get()->TakeDroppedFiles();
     RegisterRemoteCommands();
 
     m_SceneRenderer.Init(SceneColorFormat, SceneDepthFormat);
+    m_AssetLibrary.Refresh();
     RegisterEditorWindows();
 
     for (EditorWindow* pWindow : m_EditorWindows)
@@ -139,6 +144,10 @@ void RSE::Editor::Release()
     m_EditorWindows.clear();
     m_pCanvas = nullptr;
     m_pGameView = nullptr;
+    m_pMaterials = nullptr;
+    m_pAssets = nullptr;
+    m_Thumbnails.Release();
+    m_AssetLibrary.Release();
     m_SceneRenderer.Release();
 
     UnregisterRemoteCommands();
@@ -171,6 +180,7 @@ void RSE::Editor::Update()
     if (pScene->TakeQuitRequest())
         StopPlay();
     UpdateGameInput();
+    UpdateAssets();
 
     // A new or loaded level (from the menu, the console or a remote command) has other entities, and an old handle
     // could name one of them: drop the selection.
@@ -237,6 +247,7 @@ void RSE::Editor::Render()
         ImGuiID dockspace_id = ImGui::GetID("MyDockSpace");
         SaveSelectedDockTabs();
         SetupDefaultLayout(dockspace_id);
+        DockAssetsWindow(dockspace_id);
         ImGui::DockSpace(dockspace_id, ImVec2(0.0f, 0.0f), m_DockspaceFlags);
     }
 
@@ -246,6 +257,8 @@ void RSE::Editor::Render()
 
     HandleGlobalShortcuts();
     RenderUnsavedChangesPopup();
+    if (const RS::Display::DroppedFiles dropped = RS::Display::Get()->TakeDroppedFiles(); !dropped.paths.empty() && m_pAssets && !m_PendingLevelChange)
+        m_pAssets->DropFiles(dropped.paths, dropped.position);
 
     for (EditorWindow* pWindow : m_EditorWindows)
         pWindow->SuperRender();
@@ -264,6 +277,7 @@ void RSE::Editor::Render()
         if (pWindow->GetEnable())
             pWindow->AddSceneTargets(sceneTargets);
     m_SceneRenderer.Render(RS::Renderer::Get()->GetGraph(), GetLevel(), sceneTargets);
+    m_Thumbnails.Render(RS::Renderer::Get()->GetGraph());
 
     // Debug stuff
     if (m_ShowImGuiDemoWindow)
@@ -280,6 +294,9 @@ void RSE::Editor::Render()
     ImGui::RenderNotifications();
     ImGui::PopStyleVar(1);
     ImGui::PopStyleColor(1);
+
+    const ImGuiContext& context = *GImGui;
+    m_IsEscapeForImGui = context.OpenPopupStack.Size > 0 || context.ActiveId != 0 || context.DragDropActive || io.WantTextInput;
 
     // Last: a step of what the user changed this frame, once they are done.
     m_History.Update(!actions.empty());
@@ -739,6 +756,12 @@ void RSE::Editor::InterceptClose()
         pDisplay->CancelClose();
         return;
     }
+    if (escape && m_IsEscapeForImGui)
+    {
+        m_EscapeHandled = true;
+        pDisplay->CancelClose();
+        return;
+    }
     if (isPlaying)
         StopPlay();
 
@@ -870,6 +893,7 @@ void RSE::Editor::RegisterEditorWindows()
     RegisterEditorWindow<InputWindow>(InputWindow::Name);
     RegisterEditorWindow<PhysicsWindow>(PhysicsWindow::Name);
     m_pMaterials = static_cast<MaterialsWindow*>(RegisterEditorWindow<MaterialsWindow>(MaterialsWindow::Name));
+    m_pAssets = static_cast<AssetsWindow*>(RegisterEditorWindow<AssetsWindow>(AssetsWindow::Name, true));
 
     for (EditorWindow* pWindow : m_EditorWindows)
         pWindow->GetEnable() = m_PersistentData["Windows"][pWindow->GetName()].Fetch("Active", pWindow->GetEnable());
@@ -885,7 +909,10 @@ void RSE::Editor::SetupDefaultLayout(ImGuiID dockspaceId)
     s_Checked = true;
 
     if (ImGui::FindWindowSettingsByID(ImHashStr(Hierarchy::Name)) || ImGui::FindWindowSettingsByID(ImHashStr(Properties::Name)))
+    {
+        m_DockAssets = !ImGui::FindWindowSettingsByID(ImHashStr(AssetsWindow::Name));
         return;
+    }
 
     // Rebuild the dock space: the saved layout is not built yet on the first frame, so its nodes cannot be split.
     // Windows that were docked elsewhere float until the user docks them again.
@@ -894,13 +921,31 @@ void RSE::Editor::SetupDefaultLayout(ImGuiID dockspaceId)
     ImGui::DockBuilderSetNodeSize(dockspaceId, ImGui::GetMainViewport()->WorkSize);
 
     ImGuiID centerId = dockspaceId;
-    ImGuiID leftId = 0, rightId = 0;
+    ImGuiID leftId = 0, rightId = 0, bottomId = 0;
     ImGui::DockBuilderSplitNode(centerId, ImGuiDir_Left, 0.18f, &leftId, &centerId);
     ImGui::DockBuilderSplitNode(centerId, ImGuiDir_Right, 0.25f, &rightId, &centerId);
+    ImGui::DockBuilderSplitNode(centerId, ImGuiDir_Down, 0.3f, &bottomId, &centerId);
+    ImGui::DockBuilderDockWindow(AssetsWindow::Name, bottomId);
     ImGui::DockBuilderDockWindow(Hierarchy::Name, leftId);
     ImGui::DockBuilderDockWindow(Properties::Name, rightId);
     ImGui::DockBuilderDockWindow("Canvas", centerId);
     ImGui::DockBuilderDockWindow(GameView::Name, centerId);
+    ImGui::DockBuilderFinish(dockspaceId);
+}
+
+void RSE::Editor::DockAssetsWindow(ImGuiID dockspaceId)
+{
+    // After the first frames, when the windows are in their nodes.
+    if (!m_DockAssets || m_DockTabRestoreFrames > 0)
+        return;
+    m_DockAssets = false;
+    const ImGuiWindow* pCanvas = ImGui::FindWindowByName("Canvas");
+    const ImGuiDockNode* pNode = pCanvas ? pCanvas->DockNode : nullptr;
+    if (!pNode || ImGui::DockNodeGetRootNode(const_cast<ImGuiDockNode*>(pNode))->ID != dockspaceId)
+        return; // It floats, and can be docked by hand.
+    ImGuiID bottomId = 0, topId = 0;
+    ImGui::DockBuilderSplitNode(pNode->ID, ImGuiDir_Down, 0.3f, &bottomId, &topId);
+    ImGui::DockBuilderDockWindow(AssetsWindow::Name, bottomId);
     ImGui::DockBuilderFinish(dockspaceId);
 }
 
@@ -1026,7 +1071,7 @@ void RSE::Editor::DrawAddPrefabMenu(RS::ECS::Entity parent, std::optional<glm::v
     ImGui::EndMenu();
 }
 
-void RSE::Editor::KeepSelection(const std::function<void()>& fn)
+void RSE::Editor::KeepSelection(const std::function<void()>& fn, const RS::AssetRenames* pRenames)
 {
     const RS::EntityId id = GetLevel() && m_Selection.kind == EditorSelection::Kind::Entity ? GetLevel()->GetId(m_Selection.entity) : RS::InvalidEntityId;
     const int32 layerIndex = GetLevel() && m_Selection.kind == EditorSelection::Kind::Layer ? GetLevel()->GetLayerIndex(m_Selection.layer) : -1;
@@ -1034,6 +1079,14 @@ void RSE::Editor::KeepSelection(const std::function<void()>& fn)
     for (const EditorWindow* pWindow : m_EditorWindows)
         windowStates.push_back(pWindow->GetHistoryState());
     fn();
+    if (pRenames && !pRenames->IsEmpty())
+    {
+        for (size_t i = 0; i < m_EditorWindows.size(); ++i)
+        {
+            m_EditorWindows[i]->RenameAssets(*pRenames);
+            m_EditorWindows[i]->RenameInHistoryState(windowStates[i], *pRenames);
+        }
+    }
     RS::Level* pLevel = GetLevel();
     if (m_LevelGeneration != RS::SceneManager::Get()->GetLevelGeneration())
     {
@@ -1064,16 +1117,217 @@ void RSE::Editor::CreatePrefab(RS::ECS::Entity entity)
     std::filesystem::create_directories(folder, ec);
     const std::string path = RS::CorePlatform::SaveFileDialog("Create Prefab", "Prefab files", std::string("*") + RS::Prefabs::FileExtension,
         folder, pLevel->GetEntityName(entity) + RS::Prefabs::FileExtension);
-    if (path.empty())
-        return;
+    if (!path.empty())
+        CreatePrefab(entity, path);
+}
+
+bool RSE::Editor::CreatePrefab(RS::ECS::Entity entity, const std::string& path)
+{
+    bool isCreated = false;
     KeepSelection([&]()
         {
             std::string error;
-            if (RS::SceneManager::Get()->CreatePrefab(entity, path, &error))
+            isCreated = RS::SceneManager::Get()->CreatePrefab(entity, path, &error);
+            if (isCreated)
                 ImGui::InsertNotification({ ImGuiToastType_Success, "Created the prefab '{}'.", RS::Prefabs::GetReference(path) });
             else
                 ImGui::InsertNotification({ ImGuiToastType_Error, "{}", error.c_str() });
         });
+    m_AssetLibrary.Refresh();
+    return isCreated;
+}
+
+void RSE::Editor::UpdateAssets()
+{
+    m_AssetLibrary.Update();
+    RS::SceneManager* pScene = RS::SceneManager::Get();
+    for (const RS::AssetLibrary::Change& change : m_AssetLibrary.TakeChanges())
+    {
+        RS::Assets::Reload(change.asset);
+        m_Thumbnails.Invalidate(change.asset);
+        m_CheckPrefabs |= change.asset.kind == RS::AssetKind::Prefab;
+        if (change.asset.kind == RS::AssetKind::Level || change.asset.kind == RS::AssetKind::Prefab)
+        {
+            const std::string& path = pScene->GetActiveLevelPath();
+            m_CheckLevelFile |= !path.empty() && RS::Assets::GetKindOfFile(path) == change.asset.kind &&
+                RS::Assets::NormalizeName(change.asset.kind, path) == RS::Assets::NormalizeName(change.asset.kind, change.asset.name);
+        }
+    }
+    if ((!m_CheckPrefabs && !m_CheckLevelFile) || m_History.IsBusy() || ImGui::GetDragDropPayload())
+        return;
+
+    if (std::exchange(m_CheckPrefabs, false))
+    {
+        // Those that the editor saved itself are loaded as they are.
+        bool isOutdated = false;
+        for (const std::string& prefab : RS::Prefabs::ListFiles())
+            isOutdated |= RS::Prefabs::IsOutdated(prefab);
+        if (isOutdated)
+            KeepSelection([pScene]() { pScene->ReloadPrefabs(); });
+    }
+    if (!std::exchange(m_CheckLevelFile, false) || !pScene->IsActiveFileChanged())
+        return;
+    const std::string path = pScene->GetActiveLevelPath();
+    const std::string name = RS::LevelSerializer::GetLevelNameFromPath(path);
+    if (pScene->HasUnsavedChanges())
+    {
+        ImGui::InsertNotification({ ImGuiToastType_Warning, "The file of '{}' was changed outside the editor. Saving replaces it with the level as it is here.", name });
+        return;
+    }
+    bool isLoaded = false;
+    KeepSelection([&]() { isLoaded = pScene->LoadLevel(path); });
+    if (isLoaded)
+        ImGui::InsertNotification({ ImGuiToastType_Info, "'{}' was changed outside the editor, and is loaded again.", name });
+}
+
+void RSE::Editor::ShowAsset(const RS::AssetId& asset)
+{
+    if (m_pAssets)
+        m_pAssets->Show(asset);
+}
+
+RS::ECS::Entity RSE::Editor::PlaceAsset(const RS::AssetId& asset, const Placement& placement)
+{
+    RS::Level* pLevel = GetLevel();
+    if (asset.kind == RS::AssetKind::Level)
+    {
+        OpenLevel(RS::Assets::FindFile(asset));
+        return RS::ECS::NullEntity;
+    }
+    if (!pLevel || (!placement.parent.IsNull() && !pLevel->IsValid(placement.parent)))
+        return RS::ECS::NullEntity;
+    if (asset.kind == RS::AssetKind::Material)
+    {
+        if (!AssignMaterial(placement.parent, asset.name))
+            ImGui::InsertNotification({ ImGuiToastType_Info, "A material needs an entity with a mesh. Drop it on one." });
+        return RS::ECS::NullEntity;
+    }
+
+    const RS::ECS::Entity parent = placement.parent;
+    if (parent.IsNull() && placement.layer != RS::InvalidLayerId)
+        m_Selection.SelectLayer(placement.layer);
+    std::optional<glm::vec3> world = placement.world;
+    if (!world && parent.IsNull() && !placement.ui && m_pCanvas)
+        world = m_pCanvas->GetCamera().GetFocus();
+    const bool isUI = placement.ui || (!parent.IsNull() && pLevel->GetRegistry().Has<RS::UIElementComponent>(parent));
+    const std::string label = RS::Assets::GetLabel(asset);
+    RS::ECS::Registry& registry = pLevel->GetRegistry();
+    RS::ECS::Entity entity;
+    switch (asset.kind)
+    {
+    case RS::AssetKind::Texture:
+    {
+        glm::vec2 size(100.f);
+        const bool isEngine = !RS::Assets::FindFile(asset).starts_with(RS::Assets::GetFolder(asset.kind));
+        if (const auto pImage = RS::CorePlatform::LoadImageData(asset.name, RS::Format::RGBA8_UNORM, RS::CorePlatform::ImageFlag::NONE, isEngine);
+            pImage && pImage->width > 0 && pImage->height > 0)
+            size = glm::vec2(pImage->width, pImage->height);
+        if (isUI)
+        {
+            // As large as the picture is, if that fits well on the screen.
+            size = glm::max(glm::round(size * std::min(600.f / std::max(size.x, size.y), 1.f)), glm::vec2(1.f));
+            entity = AddUI(UIKind::Image, parent, placement.ui, size);
+            if (entity)
+                registry.Get<RS::UIImageComponent>(entity).texture = asset.name;
+        }
+        else
+        {
+            entity = AddEntity(label, true, parent, world);
+            if (entity)
+            {
+                RS::SpriteComponent& sprite = registry.Get<RS::SpriteComponent>(entity);
+                sprite.size = size * (100.f / std::max(size.x, size.y));
+                sprite.color = glm::vec4(1.f);
+                sprite.texture = asset.name;
+            }
+        }
+        break;
+    }
+    case RS::AssetKind::Mesh:
+        entity = AddMeshEntity(label, asset.name, parent, world);
+        if (entity)
+            registry.Get<RS::MeshComponent>(entity).color = glm::vec4(1.f);
+        break;
+    case RS::AssetKind::Prefab:
+        entity = AddPrefab(asset.name, parent, world);
+        break;
+    case RS::AssetKind::Sound:
+        entity = AddEntity(label, false, parent, world);
+        if (entity)
+        {
+            RS::SoundComponent sound = MakeDefaultSound();
+            sound.file = asset.name;
+            registry.Add<RS::SoundComponent>(entity) = sound;
+        }
+        break;
+    case RS::AssetKind::Font:
+        entity = isUI ? AddUI(UIKind::Text, parent, placement.ui) : AddText(parent, world);
+        if (entity)
+            registry.Get<RS::TextComponent>(entity).font = asset.name;
+        break;
+    default:
+        break;
+    }
+    if (entity && asset.kind != RS::AssetKind::Prefab)
+        pLevel->SetEntityName(entity, label);
+    return entity;
+}
+
+bool RSE::Editor::AssignMaterial(RS::ECS::Entity entity, const std::string& material)
+{
+    RS::Level* pLevel = GetLevel();
+    RS::MeshComponent* pMesh = pLevel && pLevel->IsValid(entity) ? pLevel->GetRegistry().TryGet<RS::MeshComponent>(entity) : nullptr;
+    if (!pMesh)
+        return false;
+    pMesh->materials = { material };
+    m_Selection.SelectEntity(entity);
+    return true;
+}
+
+bool RSE::Editor::MoveAsset(const RS::AssetId& asset, const std::string& newName, std::string* pError)
+{
+    if (m_pMaterials)
+        m_pMaterials->SaveEdit();
+    if (!RS::SceneManager::Get()->IsPlaying())
+        m_History.Commit();
+    RS::AssetRenames renames;
+    bool isMoved = false;
+    KeepSelection([&]() { isMoved = RS::AssetFiles::Move(asset, newName, pError, &renames); }, &renames);
+    m_AssetLibrary.Refresh();
+    if (!isMoved || renames.IsEmpty())
+        return isMoved;
+
+    m_Thumbnails.Clear();
+    const auto renamePath = [&](std::string& path) { path = ToAbsolutePath(renames.FindPath(path).value_or(path)); };
+    for (std::string& path : m_RecentLevels)
+        renamePath(path);
+    renamePath(m_LevelBeforePrefab);
+    std::string lastLevel = m_PersistentData["Level"].Fetch("LastPath", "");
+    renamePath(lastLevel);
+    m_PersistentData["Level"]["LastPath"] = lastLevel;
+    SaveRecentLevels();
+    SavePersistentData();
+
+    m_History.RenameAssets(renames);
+    m_History.AdoptLiveState();
+    return true;
+}
+
+bool RSE::Editor::DeleteAsset(const RS::AssetId& asset, std::string* pError)
+{
+    if (m_pMaterials)
+        m_pMaterials->SaveEdit();
+    const bool isDeleted = RS::AssetFiles::Delete(asset, pError);
+    m_AssetLibrary.Refresh();
+    return isDeleted;
+}
+
+std::vector<RS::AssetId> RSE::Editor::ImportAssets(const RS::AssetFiles::ImportPlan& plan, RS::AssetFiles::ExistingFiles existing,
+    std::vector<std::string>* pErrors)
+{
+    std::vector<RS::AssetId> imported = RS::AssetFiles::Import(plan, existing, pErrors);
+    m_AssetLibrary.Refresh();
+    return imported;
 }
 
 void RSE::Editor::OpenPrefab(const std::string& path)
@@ -1155,8 +1409,16 @@ RS::ECS::Entity RSE::Editor::AddMeshEntity(const std::string& name, const std::s
         return entity;
 
     RS::ECS::Registry& registry = GetLevel()->GetRegistry();
-    // Built-in meshes are 1 unit across; a new sprite is 100. Same hue spread as new sprites.
-    registry.Get<RS::TransformComponent>(entity).scale = glm::vec3(100.f);
+    // As large as a new sprite, 100. Built-in meshes are 1 unit across, and files are in any unit. Same hue spread as new
+    // sprites.
+    float extent = 1.f;
+    if (const std::shared_ptr<const RS::MeshAsset> pMesh = mesh.starts_with('@') ? nullptr : RS::ColliderMeshes::Get(mesh))
+    {
+        const glm::vec3 size = pMesh->boundsMax - pMesh->boundsMin;
+        if (const float largest = std::max({ size.x, size.y, size.z }); largest > 0.f)
+            extent = largest;
+    }
+    registry.Get<RS::TransformComponent>(entity).scale = glm::vec3(100.f / extent);
     const float hue = std::fmod(0.61803398875f * (float)m_CreatedEntityCount, 1.f);
     ImVec4 color(1.f, 1.f, 1.f, 1.f);
     ImGui::ColorConvertHSVtoRGB(hue, 0.45f, 0.95f, color.x, color.y, color.z);
@@ -1269,7 +1531,7 @@ RS::ECS::Entity RSE::Editor::AddText(RS::ECS::Entity parent, std::optional<glm::
     return entity;
 }
 
-RS::ECS::Entity RSE::Editor::AddUI(UIKind kind, RS::ECS::Entity parent, std::optional<glm::vec2> point)
+RS::ECS::Entity RSE::Editor::AddUI(UIKind kind, RS::ECS::Entity parent, std::optional<glm::vec2> point, std::optional<glm::vec2> size)
 {
     const char* pName = kind == UIKind::Panel ? "Panel" : kind == UIKind::Image ? "Image" : kind == UIKind::Text ? "Text" : kind == UIKind::Button ? "Button"
         : kind == UIKind::ProgressBar ? "Progress Bar" : "Group";
@@ -1321,6 +1583,8 @@ RS::ECS::Entity RSE::Editor::AddUI(UIKind kind, RS::ECS::Entity parent, std::opt
         element.size = glm::vec2(400.f);
         break;
     }
+    if (size)
+        element.size = *size;
     registry.Add<RS::UIElementComponent>(entity) = element;
 
     if (point && kind != UIKind::Panel)
@@ -1599,7 +1863,8 @@ void RSE::Editor::FocusSelection()
 namespace
 {
     const char* s_EditorCommandNames[] = { "editor.select", "editor.get_selection", "editor.undo", "editor.redo", "editor.history",
-        "editor.play", "editor.pause", "editor.step", "editor.stop", "editor.play_state" };
+        "editor.play", "editor.pause", "editor.step", "editor.stop", "editor.play_state",
+        "asset.list", "asset.uses", "asset.move", "asset.delete", "asset.import", "editor.place_asset", "editor.show_asset" };
 }
 
 void RSE::Editor::RegisterRemoteCommands()
@@ -1762,6 +2027,159 @@ void RSE::Editor::RegisterRemoteCommands()
         "Whether the editor is editing, playing or paused, with the active level and its file.",
         R"({"type":"object","properties":{}})" },
         [playJson](const json&, RS::RemoteControl::Reply reply) { reply.Ok(playJson()); });
+
+    // Assets.
+    const auto readKind = [](const json& params)
+        {
+            const std::string name = params.at("kind").get<std::string>();
+            const std::optional<RS::AssetKind> kind = RS::Assets::FindKind(name);
+            if (!kind)
+                throw std::runtime_error("'" + name + "' is no kind of asset: Texture, Mesh, Level, Sound, Prefab, Material or Font.");
+            return *kind;
+        };
+    const auto readAsset = [readKind](const json& params) { return RS::AssetId{ readKind(params), params.at("name").get<std::string>() }; };
+    const auto assetJson = [](const RS::AssetId& asset) { return json{ {"kind", RS::Assets::GetInfo(asset.kind).name}, {"name", asset.name} }; };
+    RS::RemoteControl::RegisterCommand({ "asset.list",
+        "The asset files of the project and of the engine, and their folders. A name is the path in the folder of its kind, as "
+        "components give it. Filter with 'kind' (Texture, Mesh, Level, Sound, Prefab, Material, Font) and 'filter' (a part of the name).",
+        R"({"type":"object","properties":{"kind":{"type":"string"},"filter":{"type":"string"}}})" },
+        [this, readKind, assetJson](const json& params, RS::RemoteControl::Reply reply)
+        {
+            const std::optional<RS::AssetKind> kind = params.contains("kind") ? std::optional(readKind(params)) : std::nullopt;
+            const std::string filter = RS::Utils::ToLower(params.value("filter", std::string()));
+            const auto fits = [&](const RS::AssetId& asset)
+                {
+                    return (!kind || asset.kind == *kind) && RS::Utils::ToLower(asset.name).find(filter) != std::string::npos;
+                };
+            m_AssetLibrary.Refresh();
+            json files = json::array(), folders = json::array();
+            for (const RS::AssetFile& file : m_AssetLibrary.GetList().files)
+            {
+                if (!fits(file.id))
+                    continue;
+                json entry = assetJson(file.id);
+                entry["engine"] = file.isEngine;
+                entry["bytes"] = file.size;
+                files.push_back(std::move(entry));
+            }
+            for (const RS::AssetFolder& folder : m_AssetLibrary.GetList().folders)
+            {
+                if (!fits(folder.id))
+                    continue;
+                json entry = assetJson(folder.id);
+                entry["engine"] = folder.isEngine;
+                folders.push_back(std::move(entry));
+            }
+            reply.Ok({ {"assets", std::move(files)}, {"folders", std::move(folders)} });
+        });
+    RS::RemoteControl::RegisterCommand({ "asset.uses",
+        "Where an asset, or what is in a folder of assets, is used: the levels, prefabs and materials of the project, and where in them.",
+        R"({"type":"object","properties":{"kind":{"type":"string"},"name":{"type":"string"}},"required":["kind","name"]})" },
+        [readAsset](const json& params, RS::RemoteControl::Reply reply)
+        {
+            json uses = json::array();
+            for (const RS::AssetUse& use : RS::AssetFiles::FindUses(readAsset(params)))
+                uses.push_back({ {"file", use.file}, {"where", use.where} });
+            reply.Ok({ {"uses", std::move(uses)} });
+        });
+    RS::RemoteControl::RegisterCommand({ "asset.move",
+        "Renames an asset of the project or a folder of them, or moves it to another folder, and changes everything that uses it: "
+        "levels, prefabs, materials, the project and the open level. 'to' is the new name with its folder. Not while a level plays. "
+        "Entity handles change.",
+        R"({"type":"object","properties":{"kind":{"type":"string"},"name":{"type":"string"},"to":{"type":"string"}},"required":["kind","name","to"]})" },
+        [this, readAsset](const json& params, RS::RemoteControl::Reply reply)
+        {
+            Defer([this, asset = readAsset(params), to = params.at("to").get<std::string>(), reply]() mutable
+                {
+                    std::string error;
+                    if (MoveAsset(asset, to, &error))
+                        reply.Ok({ {"moved", true} });
+                    else
+                        reply.Error(error);
+                });
+        });
+    RS::RemoteControl::RegisterCommand({ "asset.delete",
+        "Moves an asset of the project, or a folder of them, to the recycle bin. What uses it is not changed, and is in the answer.",
+        R"({"type":"object","properties":{"kind":{"type":"string"},"name":{"type":"string"}},"required":["kind","name"]})" },
+        [this, readAsset](const json& params, RS::RemoteControl::Reply reply)
+        {
+            Defer([this, asset = readAsset(params), reply]() mutable
+                {
+                    json uses = json::array();
+                    for (const RS::AssetUse& use : RS::AssetFiles::FindUses(asset))
+                        uses.push_back({ {"file", use.file}, {"where", use.where} });
+                    std::string error;
+                    if (DeleteAsset(asset, &error))
+                        reply.Ok({ {"deleted", true}, {"uses", std::move(uses)} });
+                    else
+                        reply.Error(error);
+                });
+        });
+    RS::RemoteControl::RegisterCommand({ "asset.import",
+        "Copies files or folders into the project's assets, each to the folder of its kind, as dropping them on the Assets window "
+        "does. 'folder' is a folder in that of 'kind', for files of that kind. 'existing' tells what to do with files that the project "
+        "has already: skip (default), replace or keep_both. Answers with the new assets.",
+        R"({"type":"object","properties":{"paths":{"type":"array","items":{"type":"string"}},"kind":{"type":"string"},"folder":{"type":"string"},"existing":{"type":"string","enum":["skip","replace","keep_both"]}},"required":["paths"]})" },
+        [this, readKind, assetJson](const json& params, RS::RemoteControl::Reply reply)
+        {
+            if (RS::SceneManager::Get()->IsPlaying())
+                throw std::runtime_error("Stop the game to import assets.");
+            const std::string existing = params.value("existing", std::string("skip"));
+            if (existing != "skip" && existing != "replace" && existing != "keep_both")
+                throw std::runtime_error("'existing' must be skip, replace or keep_both.");
+            RS::AssetId folder;
+            if (params.contains("kind"))
+                folder = { readKind(params), params.value("folder", std::string()) };
+            const RS::AssetFiles::ImportPlan plan = RS::AssetFiles::PlanImport(params.at("paths").get<std::vector<std::string>>(), folder);
+            Defer([this, plan, existing, assetJson, reply]() mutable
+                {
+                    std::vector<std::string> errors;
+                    json assets = json::array();
+                    for (const RS::AssetId& asset : ImportAssets(plan, existing == "replace" ? RS::AssetFiles::ExistingFiles::Replace
+                        : existing == "keep_both" ? RS::AssetFiles::ExistingFiles::KeepBoth : RS::AssetFiles::ExistingFiles::Skip, &errors))
+                        assets.push_back(assetJson(asset));
+                    reply.Ok({ {"assets", std::move(assets)}, {"unsupported", plan.unsupported}, {"errors", errors} });
+                });
+        });
+    RS::RemoteControl::RegisterCommand({ "editor.show_asset",
+        "Shows and selects an asset in the Assets window.",
+        R"({"type":"object","properties":{"kind":{"type":"string"},"name":{"type":"string"}},"required":["kind","name"]})" },
+        [this, readAsset](const json& params, RS::RemoteControl::Reply reply)
+        {
+            const RS::AssetId asset = readAsset(params);
+            if (RS::Assets::FindFile(asset).empty())
+                throw std::runtime_error("There is no '" + asset.name + "'.");
+            ShowAsset(asset);
+            reply.Ok({ {"shown", true} });
+        });
+    RS::RemoteControl::RegisterCommand({ "editor.place_asset",
+        "Puts an asset in the open level, as dragging it from the Assets window does: a texture becomes a sprite, a mesh, a prefab, a "
+        "sound or text with a font an entity, below 'parent' if given and at 'position' in the world. With 'uiPosition' textures and "
+        "fonts become UI. A material is given to 'parent', and a level is opened. Answers with the new entity, or null.",
+        R"({"type":"object","properties":{"kind":{"type":"string"},"name":{"type":"string"},"parent":{"type":"integer"},"layer":{"type":"integer"},"position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"uiPosition":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2}},"required":["kind","name"]})" },
+        [this, readAsset](const json& params, RS::RemoteControl::Reply reply)
+        {
+            RS::Level* pLevel = GetLevel();
+            const RS::AssetId asset = readAsset(params);
+            if (!pLevel)
+                throw std::runtime_error("No level is open.");
+            if (RS::Assets::FindFile(asset).empty())
+                throw std::runtime_error("There is no '" + asset.name + "'.");
+            Placement placement;
+            if (params.contains("parent"))
+                placement.parent = RS::SceneRemote::ReadEntity(*pLevel, params["parent"]);
+            if (params.contains("layer"))
+                placement.layer = RS::SceneRemote::ReadLayer(*pLevel, params["layer"]);
+            if (params.contains("position"))
+                placement.world = glm::vec3(params["position"].at(0).get<float>(), params["position"].at(1).get<float>(), params["position"].at(2).get<float>());
+            if (params.contains("uiPosition"))
+                placement.ui = glm::vec2(params["uiPosition"].at(0).get<float>(), params["uiPosition"].at(1).get<float>());
+            Defer([this, asset, placement, reply]() mutable
+                {
+                    const RS::ECS::Entity entity = PlaceAsset(asset, placement);
+                    reply.Ok({ {"entity", entity ? RS::SceneRemote::EntityToJson(*GetLevel(), entity, true) : json()} });
+                });
+        });
 #endif
 }
 

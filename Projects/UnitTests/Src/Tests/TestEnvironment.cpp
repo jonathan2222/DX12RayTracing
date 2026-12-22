@@ -1,5 +1,6 @@
 #include "TestEnvironment.h"
 #include "Catch2/catch_amalgamated.hpp"
+#include "Core/CorePlatform.h"
 
 #include <atomic>
 
@@ -18,6 +19,7 @@ namespace
 
 		void testRunStarting(Catch::TestRunInfo const&) override
 		{
+			RS::CorePlatform::UseUtf8Paths();
 			RS::Logger::Init();
 			RS::Logger::AddListener([](const std::string&, spdlog::level::level_enum level)
 				{

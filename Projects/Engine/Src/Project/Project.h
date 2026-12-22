@@ -51,5 +51,7 @@ namespace RS
 		void Apply() const;
 		// The project applied last, or nullptr.
 		static const Project* GetActive();
+		// After the level's file was renamed (AssetFiles::Move, which also changes the project's file).
+		static void SetActiveStartLevel(const std::string& startLevel);
 	};
 }

@@ -2,6 +2,7 @@
 #include "FieldWidgets.h"
 
 #include "../Editor.h"
+#include "AssetWidgets.h"
 #include "Audio/AudioSystem.h"
 #include "EditorWidgets.h"
 #include "GUI/IconsFontAwesome6.h"
@@ -14,7 +15,6 @@
 #include "Scene/Prefab.h"
 #include "Utils/Misc/StringUtils.h"
 
-#include <filesystem>
 
 using namespace RS;
 
@@ -28,70 +28,110 @@ namespace
 		size_t index;
 	};
 
-	// How an asset kind is shown and where its files are.
-	struct AssetSource
+	// What an empty field shows, and what it takes.
+	struct AssetHelp
 	{
-		const char* folder;
-		std::vector<std::string> extensions;
 		const char* hint;
 		const char* tooltip;
 	};
 
-	const AssetSource& GetAssetSource(AssetKind kind)
+	AssetHelp GetAssetHelp(AssetKind kind)
 	{
-		static const AssetSource s_Texture{ RS_TEXTURE_PATH, { ".png", ".jpg", ".jpeg", ".tga", ".bmp" }, "File in the Textures folder",
-			"A file in the Textures asset folder, for example test.png, or a texture the application made (@Name). Empty: no texture." };
-		static const AssetSource s_Mesh{ RS_MODEL_PATH, { ".fbx" }, "@Cube or a file in the Models folder",
-			"A built-in mesh (@Cube, @Sphere, @Plane) or an FBX file in the Models asset folder, for example Suzanne.fbx." };
-		static const AssetSource s_Level{ "Levels/", { LevelSerializer::FileExtension }, "File in the Levels folder",
-			"A file in the Levels asset folder, for example Main.level.json." };
-		static const AssetSource s_Sound{ RS_AUDIO_PATH, { ".mp3", ".wav", ".flac" }, "File in the Audio folder",
-			"A file in the Audio asset folder, for example Music/Theme.mp3." };
-		static const AssetSource s_Prefab{ "Prefabs/", { Prefabs::FileExtension }, "File in the Prefabs folder",
-			"A file in the Prefabs asset folder, for example Square.prefab.json." };
-		static const AssetSource s_Material{ Materials::Folder, { Materials::FileExtension }, "Texture and color only",
-			"A file in the Materials asset folder, for example Stone.material.json. Empty: the texture and the color of the component alone." };
-		static const AssetSource s_Font{ RS_FONT_PATH, { ".ttf", ".otf" }, "The default font",
-			"A file in the Fonts asset folder, for example arial.ttf. Empty: the default font. Letters that the font does not have come from the default font." };
 		switch (kind)
 		{
-		case AssetKind::Font:	return s_Font;
-		case AssetKind::Material: return s_Material;
-		case AssetKind::Prefab:	return s_Prefab;
-		case AssetKind::Mesh:	return s_Mesh;
-		case AssetKind::Level:	return s_Level;
-		case AssetKind::Sound:	return s_Sound;
-		default:				return s_Texture;
+		case AssetKind::Font:
+			return { "The default font", "A file in the Fonts asset folder, for example arial.ttf. Empty: the default font. Letters that the font does not have come from the default font." };
+		case AssetKind::Material:
+			return { "Texture and color only", "A file in the Materials asset folder, for example Stone.material.json. Empty: the texture and the color of the component alone." };
+		case AssetKind::Prefab:
+			return { "File in the Prefabs folder", "A file in the Prefabs asset folder, for example Square.prefab.json." };
+		case AssetKind::Mesh:
+			return { "@Cube or a file in the Models folder", "A built-in mesh (@Cube, @Sphere, @Plane) or an FBX file in the Models asset folder, for example Suzanne.fbx." };
+		case AssetKind::Level:
+			return { "File in the Levels folder", "A file in the Levels asset folder, for example Main.level.json." };
+		case AssetKind::Sound:
+			return { "File in the Audio folder", "A file in the Audio asset folder, for example Music/Theme.mp3." };
+		default:
+			return { "File in the Textures folder", "A file in the Textures asset folder, for example test.png, or a texture the application made (@Name). Empty: no texture." };
 		}
 	}
 
-	// What a field of this kind can name: what is built in, then the application's files, then the engine's.
-	std::vector<std::string> ListAssets(AssetKind kind)
+	// A list with pictures of what a field of this kind can name: what is built in, then the project's files, then the engine's.
+	bool PickAsset(AssetKind kind, std::string& value)
 	{
-		const AssetSource& source = GetAssetSource(kind);
-		std::vector<std::string> names;
-		if (kind == AssetKind::Mesh)
-			names = MeshAsset::GetBuiltInNames();
-		for (bool internal : { false, true })
+		const float width = ImGui::GetFontSize() * 22.f;
+		ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0.f), ImVec2(width, ImGui::GetFontSize() * 28.f));
+		if (!ImGui::BeginCombo("##pick", nullptr, ImGuiComboFlags_NoPreview | ImGuiComboFlags_PopupAlignLeft))
 		{
-			std::error_code error;
-			const std::filesystem::path folder = Engine::GetDataFilePath(internal) + source.folder;
-			std::vector<std::string> files;
-			for (auto it = std::filesystem::recursive_directory_iterator(folder, error); !error && it != std::filesystem::recursive_directory_iterator(); it.increment(error))
-			{
-				std::error_code fileError;
-				if (!it->is_regular_file(fileError))
-					continue;
-				const std::string fileName = Utils::ToLower(it->path().filename().string());
-				const bool fits = std::any_of(source.extensions.begin(), source.extensions.end(), [&](const std::string& extension) { return fileName.ends_with(extension); });
-				const std::string name = it->path().lexically_relative(folder).generic_string();
-				if (fits && std::find(names.begin(), names.end(), name) == names.end())
-					files.push_back(name);
-			}
-			std::sort(files.begin(), files.end());
-			names.insert(names.end(), files.begin(), files.end());
+			ImGui::SetItemTooltip("Choose one");
+			return false;
 		}
-		return names;
+		static std::string s_Filter;	// Of the one list that is open.
+		static std::vector<std::string> s_Names;
+		bool changed = ImGui::IsWindowAppearing();
+		if (changed)
+		{
+			s_Filter.clear();
+			ImGui::SetKeyboardFocusHere();
+		}
+		ImGui::SetNextItemWidth(-FLT_MIN);
+		changed |= RSE::Widgets::InputString("##Filter", s_Filter, 0, ICON_FA_MAGNIFYING_GLASS " Filter by name");
+		if (changed)
+		{
+			s_Names.clear();
+			const std::string filter = Utils::ToLower(s_Filter);
+			const auto add = [&](const std::string& name)
+				{
+					if (Utils::ToLower(name).find(filter) != std::string::npos)
+						s_Names.push_back(name);
+				};
+			if (kind == AssetKind::Mesh)
+			{
+				for (const std::string& name : MeshAsset::GetBuiltInNames())
+					add(name);
+			}
+			for (const AssetFile& file : RSE::Editor::Get()->GetAssetLibrary().GetList().files)
+			{
+				if (file.id.kind == kind)
+					add(file.id.name);
+			}
+		}
+
+		bool picked = false;
+		const float height = ImGui::GetFontSize() * 2.2f;
+		if (ImGui::BeginChild("Names", ImVec2(0.f, std::min((float)std::max(s_Names.size(), (size_t)1) * (height + ImGui::GetStyle().ItemSpacing.y), ImGui::GetFontSize() * 22.f))))
+		{
+			ImGuiListClipper clipper;
+			clipper.Begin((int)s_Names.size(), height + ImGui::GetStyle().ItemSpacing.y);
+			while (clipper.Step())
+			{
+				for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
+				{
+					const std::string& name = s_Names[i];
+					const ImVec2 position = ImGui::GetCursorScreenPos();
+					if (ImGui::Selectable(("##" + name).c_str(), name == value, 0, ImVec2(0.f, height)))
+					{
+						picked = name != value;
+						value = name;
+						ImGui::CloseCurrentPopup();
+					}
+					RSE::AssetWidgets::DrawThumbnail(ImGui::GetWindowDrawList(), { kind, name }, position, ImVec2(position.x + height, position.y + height));
+					ImGui::GetWindowDrawList()->AddText(ImVec2(position.x + height + ImGui::GetStyle().ItemSpacing.x, position.y + (height - ImGui::GetFontSize()) * 0.5f),
+						ImGui::GetColorU32(ImGuiCol_Text), name.c_str());
+				}
+			}
+			if (s_Names.empty())
+				ImGui::TextDisabled(s_Filter.empty() ? "No files." : "Nothing found.");
+		}
+		ImGui::EndChild();
+		if (!value.empty() && value[0] != '@')
+		{
+			ImGui::Separator();
+			if (ImGui::MenuItem("Show in the Assets Window"))
+				RSE::Editor::Get()->ShowAsset({ kind, value });
+		}
+		ImGui::EndCombo();
+		return picked;
 	}
 
 	float GetLabelColumnWidth()
@@ -248,7 +288,7 @@ namespace
 
 	bool DrawAsset(const FieldInfo& field, std::string& value)
 	{
-		const AssetSource& source = GetAssetSource(field.assetKind);
+		const AssetHelp help = GetAssetHelp(field.assetKind);
 
 		// The value changes only when the edit is done, so a half typed name is not loaded.
 		static ImGuiID s_EditingId = 0;
@@ -260,7 +300,7 @@ namespace
 		const bool canPlay = field.assetKind == AssetKind::Sound;
 		const float buttonSpace = canEdit || canPlay ? ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x : 0.f;
 		ImGui::SetNextItemWidth(std::max(WidthBeforeButton() - buttonSpace, 20.f));
-		RSE::Widgets::InputString("##v", text, 0, source.hint);
+		RSE::Widgets::InputString("##v", text, 0, help.hint);
 		if (ImGui::IsItemActivated())
 		{
 			s_EditingId = id;
@@ -276,26 +316,15 @@ namespace
 			}
 			s_EditingId = 0;
 		}
-		ImGui::SetItemTooltip("%s", source.tooltip);
+		if (const std::optional<std::string> dropped = RSE::AssetWidgets::DropTarget(field.assetKind); dropped && *dropped != value)
+		{
+			value = *dropped;
+			changed = true;
+		}
+		ImGui::SetItemTooltip("%s\nDrag one here from the Assets window.", help.tooltip);
 
 		ImGui::SameLine();
-		if (ImGui::BeginCombo("##pick", nullptr, ImGuiComboFlags_NoPreview | ImGuiComboFlags_PopupAlignLeft))
-		{
-			static std::vector<std::string> s_Names;	// Read each time a list is opened.
-			if (ImGui::IsWindowAppearing())
-				s_Names = ListAssets(field.assetKind);
-			for (const std::string& name : s_Names)
-			{
-				if (ImGui::Selectable(name.c_str(), name == value) && name != value)
-				{
-					value = name;
-					changed = true;
-				}
-			}
-			if (s_Names.empty())
-				ImGui::TextDisabled("No files.");
-			ImGui::EndCombo();
-		}
+		changed |= PickAsset(field.assetKind, value);
 		if (canEdit)
 		{
 			ImGui::SameLine();
@@ -363,10 +392,13 @@ namespace
 			ImGui::TextDisabled("Empty");
 		else
 			ImGui::Text(count == 1 ? "%d element" : "%d elements", (int)count);
+		std::optional<std::string> dropped = list.element.type == FieldType::Asset ? RSE::AssetWidgets::DropTarget(list.element.assetKind) : std::nullopt;
 		ImGui::SameLine();
 		ImGui::SetCursorPosX(buttonX);
 		const bool add = ImGui::Button(ICON_FA_PLUS, ImVec2(buttonSize, 0));
-		ImGui::SetItemTooltip("Add an element");
+		if (list.element.type == FieldType::Asset && !dropped)
+			dropped = RSE::AssetWidgets::DropTarget(list.element.assetKind);
+		ImGui::SetItemTooltip(list.element.type == FieldType::Asset ? "Add an element, or drag one here from the Assets window" : "Add an element");
 
 		// Changes to the list wait until every element is drawn.
 		size_t removed = count, movedFrom = count, movedTo = count;
@@ -413,6 +445,11 @@ namespace
 
 		if (add)
 			list.resize(pValue, count + 1);
+		else if (dropped)
+		{
+			list.resize(pValue, count + 1);
+			*static_cast<std::string*>(list.at(pValue, count)) = *dropped;
+		}
 		else if (removed < count)
 			list.Remove(pValue, removed);
 		else if (movedFrom < count && movedFrom != movedTo)

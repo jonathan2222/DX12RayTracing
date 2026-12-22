@@ -122,6 +122,12 @@ namespace RS
 		return m_pMissing;
 	}
 
+	void TextureCache::Reload(const std::string& name)
+	{
+		m_Files.erase(name);
+		m_FilesWithMips.erase(name);
+	}
+
 	void TextureCache::Clear()
 	{
 		m_Files.clear();

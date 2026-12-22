@@ -1,6 +1,7 @@
 #include "PreCompiled.h"
 #include "Scene/SceneManager.h"
 
+#include "Assets/AssetReferences.h"
 #include "Audio/AudioRemote.h"
 #include "Audio/AudioSystem.h"
 #include "Core/InputActions.h"
@@ -245,6 +246,49 @@ bool RS::SceneManager::ApplyPrefab(ECS::Entity root, const PrefabChange& change,
 		return false;
 	ReloadPrefabs();
 	return true;
+}
+
+void RS::SceneManager::RenameAssets(const AssetRenames& renames)
+{
+	if (m_IsPlaying || renames.IsEmpty())
+		return;
+	const auto rename = [&](nlohmann::json& document, const std::string& path)
+		{
+			return AssetReferences::Rename(document, { Prefabs::IsPrefabFile(path) ? AssetKind::Prefab : AssetKind::Level, path }, renames);
+		};
+	const auto renameState = [&](const std::string& state, const std::string& path)
+		{
+			nlohmann::json document = nlohmann::json::parse(state, nullptr, false);
+			return !document.is_discarded() && rename(document, path) ? document.dump() : state;
+		};
+
+	std::unordered_map<std::string, std::string> savedStates;
+	for (const auto& [path, state] : m_SavedStatesByPath)
+		savedStates[renames.FindPath(path).value_or(path)] = renameState(state, path);
+	m_SavedStatesByPath = std::move(savedStates);
+	if (!m_pActiveLevel)
+	{
+		Prefabs::ClearCache();
+		return;
+	}
+	// The prefabs that are loaded still have the old names, as the level has: only real overrides differ.
+	nlohmann::json document = LevelSerializer::ToJson(*m_pActiveLevel);
+	rename(document, m_ActiveLevelPath);
+	const std::string savedState = renameState(m_SavedState, m_ActiveLevelPath);
+	Prefabs::ClearCache();
+	RestoreLevel(document, renames.FindPath(m_ActiveLevelPath).value_or(m_ActiveLevelPath), savedState);
+}
+
+
+bool RS::SceneManager::IsActiveFileChanged() const
+{
+	if (m_ActiveLevelPath.empty() || !m_pActiveLevel || m_IsPlaying)
+		return false;
+	std::error_code ec;
+	if (!std::filesystem::exists(m_ActiveLevelPath, ec))
+		return false;
+	const LevelLoadResult result = IsEditingPrefab() ? Prefabs::LoadFile(m_ActiveLevelPath) : LevelSerializer::LoadFromFile(m_ActiveLevelPath);
+	return !result || LevelSerializer::ToJson(*result.pLevel).dump() != m_SavedState;
 }
 
 bool RS::SceneManager::RestoreLevel(const nlohmann::json& document, const std::string& path, const std::string& savedState)

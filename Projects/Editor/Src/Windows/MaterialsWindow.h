@@ -29,6 +29,11 @@ namespace RSE
 		virtual std::string DescribeHistoryChange(const nlohmann::json& before, const nlohmann::json& after) const override;
 		virtual bool IsHistoryStateOfLevel() const override { return false; }
 
+		virtual void RenameAssets(const RS::AssetRenames& renames) override;
+		virtual void RenameInHistoryState(nlohmann::json& state, const RS::AssetRenames& renames) const override;
+		// Saves an edit that is not done yet.
+		void SaveEdit();
+
 	protected:
 		virtual void Render() override;
 
@@ -43,7 +48,7 @@ namespace RSE
 		std::string	m_Selected;
 		std::string	m_NewName;
 		bool		m_CopySelected = false;	// The new material starts as the selected one.
-		bool		m_IsFilled = false;
+		uint64		m_SeenAssets = ~0ull;	// AssetLibrary::GetVersion.
 		bool		m_TakeFocus = false;
 		std::string	m_Unsaved;				// Being edited: saved when the mouse or the keyboard is done.
 		std::map<std::string, RS::Material> m_Originals;	// Of those changed, before the first change.

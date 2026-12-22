@@ -82,6 +82,8 @@ namespace RS
 		// A mesh made in code. Not cached.
 		MeshHandle Create(std::shared_ptr<const MeshAsset> pAsset);
 		void Destroy(MeshHandle handle);
+		// Reads the file again the next time. Handles to the mesh are not valid any more.
+		void Reload(const std::string& path);
 
 		bool IsValid(MeshHandle handle) const;
 		State GetState(MeshHandle handle) const;

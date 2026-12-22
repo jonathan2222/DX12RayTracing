@@ -60,6 +60,13 @@ std::string RS::CorePlatform::GetConfigurationAsStr() const
 #endif
 }
 
+void RS::CorePlatform::UseUtf8Paths()
+{
+	// The C runtime and std::filesystem follow it. Only for characters: numbers are written as before.
+	if (!setlocale(LC_CTYPE, ".UTF-8"))
+		RS_LOG_WARNING("UTF-8 paths are not supported. Files with letters outside of ASCII in their names cannot be used.");
+}
+
 std::unique_ptr<RS::CorePlatform::Image> RS::CorePlatform::LoadImageData(const std::string& path, Format requestedFormat, ImageFlags flags, bool isInternalPath)
 {
 	RS_PROFILE_SCOPE_G("Assets", "Load Image", 0);

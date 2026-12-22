@@ -103,11 +103,13 @@ namespace RS
 			return edges;
 		}
 
+		std::unordered_map<std::string, std::shared_ptr<const MeshAsset>> s_Meshes;
+		std::unordered_map<std::string, Edges> s_MeshEdges;
+		std::unordered_map<std::string, Edges> s_HullEdges;
+
 		const Edges& GetEdges(const std::string& mesh, bool isHull)
 		{
-			static std::unordered_map<std::string, Edges> s_Meshes;
-			static std::unordered_map<std::string, Edges> s_Hulls;
-			std::unordered_map<std::string, Edges>& cache = isHull ? s_Hulls : s_Meshes;
+			std::unordered_map<std::string, Edges>& cache = isHull ? s_HullEdges : s_MeshEdges;
 			const auto it = cache.find(mesh);
 			if (it != cache.end())
 				return it->second;
@@ -143,11 +145,17 @@ namespace RS
 
 	std::shared_ptr<const MeshAsset> ColliderMeshes::Get(const std::string& name)
 	{
-		static std::unordered_map<std::string, std::shared_ptr<const MeshAsset>> s_Meshes;
 		if (name.empty())
 			return nullptr;
 		const auto it = s_Meshes.find(name);
 		return it != s_Meshes.end() ? it->second : s_Meshes[name] = MeshAsset::Load(name);
+	}
+
+	void ColliderMeshes::Reload(const std::string& name)
+	{
+		s_Meshes.erase(name);
+		s_MeshEdges.erase(name);
+		s_HullEdges.erase(name);
 	}
 
 	ColliderComponent MakeDefaultCollider(const ECS::Registry& registry, ECS::Entity entity)

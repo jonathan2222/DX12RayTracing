@@ -2,6 +2,7 @@
 #include "EditorHistory.h"
 
 #include "Editor.h"
+#include "Assets/AssetReferences.h"
 #include "Core/Console.h"
 #include "Scene/LevelSerializer.h"
 #include "Scene/Prefab.h"
@@ -169,6 +170,52 @@ void RSE::EditorHistory::AdoptLiveState()
 		return;
 	m_SeenLevelGeneration = RS::SceneManager::Get()->GetLevelGeneration();
 	m_Entries[m_Current].state = Capture(true);
+}
+
+void RSE::EditorHistory::RenameAssets(const RS::AssetRenames& renames)
+{
+	std::vector<std::string> oldNames;
+	for (const auto& [from, to] : renames.GetAll())
+		oldNames.push_back(RS::Utils::ToLower(RS::Assets::GetLabel(from)));
+	const auto renameLevel = [&](std::string& text, const std::string& path)
+		{
+			// Most levels do not name it: searching is much faster than reading them.
+			const std::string lower = RS::Utils::ToLower(text);
+			if (std::none_of(oldNames.begin(), oldNames.end(), [&](const std::string& name) { return lower.find(name) != std::string::npos; }))
+				return;
+			nlohmann::json document = nlohmann::json::parse(text, nullptr, false);
+			const RS::AssetKind kind = RS::Prefabs::IsPrefabFile(path) ? RS::AssetKind::Prefab : RS::AssetKind::Level;
+			if (!document.is_discarded() && RS::AssetReferences::Rename(document, { kind, path }, renames))
+				text = document.dump();
+		};
+
+	// Steps share their levels.
+	std::map<const LevelState*, std::shared_ptr<const LevelState>> levels;
+	for (Entry& entry : m_Entries)
+	{
+		if (entry.state.pLevel)
+		{
+			std::shared_ptr<const LevelState>& pRenamed = levels[entry.state.pLevel.get()];
+			if (!pRenamed)
+			{
+				auto pLevel = std::make_shared<LevelState>(*entry.state.pLevel);
+				renameLevel(pLevel->document, pLevel->path);
+				renameLevel(pLevel->savedState, pLevel->path);
+				pLevel->path = renames.FindPath(pLevel->path).value_or(pLevel->path);
+				pRenamed = std::move(pLevel);
+			}
+		}
+		for (const EditorWindow* pWindow : Editor::Get()->m_EditorWindows)
+		{
+			if (nlohmann::json& states = entry.state.windows["state"]; states.contains(pWindow->GetName()))
+				pWindow->RenameInHistoryState(states[pWindow->GetName()], renames);
+		}
+	}
+	for (Entry& entry : m_Entries)
+	{
+		if (entry.state.pLevel)
+			entry.state.pLevel = levels[entry.state.pLevel.get()];
+	}
 }
 
 void RSE::EditorHistory::BeginPlay()

@@ -2,11 +2,13 @@
 #include "Canvas.h"
 
 #include "../Editor.h"
+#include "AssetWidgets.h"
 #include "LightOverlay.h"
 #include "EditorWidgets.h"
 #include "Core/Display.h"
 #include "Core/Remote/RemoteControl.h"
 #include "GUI/IconsFontAwesome6.h"
+#include "Physics/ColliderGeometry.h"
 #include "Profiler/Profiler.h"
 #include "Render/Renderer.h"
 #include "Scene/Camera.h"
@@ -247,13 +249,14 @@ void RSE::Canvas::Render()
 	// mouse is over the gizmo (unless a drag that started on it is going on): the gizmo only takes a click when no
 	// other item is hovered.
 	const ImGuiID inputId = ImGui::GetID("CanvasInput");
-	const bool submitInput = !m_GizmoHot || ImGui::GetActiveID() == inputId;
+	const bool submitInput = !m_GizmoHot || ImGui::GetActiveID() == inputId || ImGui::GetDragDropPayload();
 	bool active = false;
 	if (submitInput)
 	{
 		ImGui::SetCursorScreenPos(imageMin);
 		ImGui::InvisibleButton("CanvasInput", imageSize, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
 		active = ImGui::IsItemActive();
+		HandleAssetDrop(ImGui::GetIO().MousePos);
 	}
 	const ImVec2 mouse = ImGui::GetIO().MousePos;
 	const bool mouseInImage = mouse.x >= imageMin.x && mouse.y >= imageMin.y && mouse.x < imageMin.x + imageSize.x && mouse.y < imageMin.y + imageSize.y;
@@ -594,6 +597,35 @@ void RSE::Canvas::HandleShortcuts()
 		m_GizmoOperation = GizmoOperation::Scale;
 }
 
+void RSE::Canvas::HandleAssetDrop(const ImVec2& mouse)
+{
+	Editor* pEditor = Editor::Get();
+	const Level* pLevel = pEditor->GetLevel();
+	const auto getEntity = [&]() { return m_IsUI ? ECS::NullEntity : PickEntity(ScreenToViewport(mouse)).entity; };
+	const std::optional<AssetWidgets::Dragged> dropped = AssetWidgets::DropTarget([&](const AssetWidgets::Dragged& dragged)
+		{
+			if (dragged.isFolder || (!pLevel && dragged.asset.kind != AssetKind::Level))
+				return false;
+			if (dragged.asset.kind == AssetKind::Material)
+			{
+				const ECS::Entity entity = getEntity();
+				return !entity.IsNull() && pLevel->GetRegistry().Has<MeshComponent>(entity);
+			}
+			return !m_IsUI || dragged.asset.kind != AssetKind::Mesh; // Meshes are not seen here.
+		});
+	if (!dropped)
+		return;
+	Editor::Placement placement;
+	if (dropped->asset.kind == AssetKind::Material)
+		placement.parent = getEntity();
+	else if (m_IsUI)
+		placement.ui = UIEditing::View{ m_ImageMin, m_Camera }.ToUI(mouse);
+	else
+		placement.world = GetPointOnGround(ScreenToViewport(mouse));
+	ImGui::SetWindowFocus();
+	pEditor->Defer([pEditor, asset = dropped->asset, placement]() { pEditor->PlaceAsset(asset, placement); });
+}
+
 void RSE::Canvas::DrawContextMenu()
 {
 	if (!ImGui::BeginPopup("CanvasContext"))
@@ -845,7 +877,7 @@ void RSE::Canvas::DrawSelection(ImDrawList* pDrawList) const
 		return;
 
 	glm::vec3 corners[4];
-	if (GetFlatCorners(selection.entity, corners))
+	if (GetFlatCorners(Editor::Get()->GetLevel()->GetRegistry(), selection.entity, corners))
 	{
 		const glm::mat4 viewProjection = m_Camera.GetViewProjection();
 		for (int i = 0; i < 4; ++i)
@@ -860,7 +892,7 @@ void RSE::Canvas::DrawSelection(ImDrawList* pDrawList) const
 	const WorldTransformComponent* pMeshWorld = registry.TryGet<WorldTransformComponent>(selection.entity);
 	if (pMesh && pMesh->visible && pMeshWorld)
 	{
-		if (const MeshAsset* pAsset = GetPickMesh(pMesh->mesh))
+		if (const std::shared_ptr<const MeshAsset> pAsset = ColliderMeshes::Get(pMesh->mesh))
 		{
 			const glm::mat4 viewProjection = m_Camera.GetViewProjection();
 			glm::vec3 boxCorners[8];
@@ -994,52 +1026,6 @@ glm::vec3 RSE::Canvas::GetPointOnGround(const glm::vec2& viewportPixel) const
 	return m_Camera.GetFocus();
 }
 
-bool RSE::Canvas::GetFlatBounds(const ECS::Registry& registry, ECS::Entity entity, glm::vec2& outMin, glm::vec2& outMax)
-{
-	const SpriteComponent* pSprite = registry.TryGet<SpriteComponent>(entity);
-	const TextComponent* pText = registry.TryGet<TextComponent>(entity);
-	if (registry.Has<UIElementComponent>(entity) || (!pSprite && !pText))
-		return false;
-	outMin = glm::vec2(FLT_MAX);
-	outMax = glm::vec2(-FLT_MAX);
-	if (pSprite)
-	{
-		outMax = glm::abs(pSprite->size) * 0.5f;
-		outMin = -outMax;
-	}
-	if (pText)
-	{
-		const WorldText text = MakeWorldText(*pText);
-		outMin = glm::min(outMin, text.topLeft - glm::vec2(0.f, text.layout.size.y));
-		outMax = glm::max(outMax, text.topLeft + glm::vec2(text.layout.size.x, 0.f));
-	}
-	return true;
-}
-
-bool RSE::Canvas::GetFlatCorners(ECS::Entity entity, glm::vec3 outCorners[4]) const
-{
-	const ECS::Registry& registry = Editor::Get()->GetLevel()->GetRegistry();
-	const WorldTransformComponent* pWorld = registry.TryGet<WorldTransformComponent>(entity);
-	glm::vec2 min, max;
-	if (!pWorld || !GetFlatBounds(registry, entity, min, max))
-		return false;
-
-	const glm::vec2 corners[4] = { min, { max.x, min.y }, max, { min.x, max.y } };
-	for (int i = 0; i < 4; ++i)
-		outCorners[i] = glm::vec3(pWorld->matrix * glm::vec4(corners[i], 0.f, 1.f));
-	return true;
-}
-
-const MeshAsset* RSE::Canvas::GetPickMesh(const std::string& name) const
-{
-	if (name.empty())
-		return nullptr;
-	auto it = m_PickMeshes.find(name);
-	if (it == m_PickMeshes.end())
-		it = m_PickMeshes.emplace(name, MeshAsset::Load(name)).first;
-	return it->second.get();
-}
-
 bool RSE::Canvas::IsEntityEditable(ECS::Entity entity) const
 {
 	Level* pLevel = Editor::Get()->GetLevel();
@@ -1078,7 +1064,7 @@ RSE::Canvas::PickResult RSE::Canvas::PickEntity(const glm::vec2& viewportPixel) 
 			bool hasMesh = false;
 			if (pMesh && pMesh->visible && std::abs(glm::determinant(pWorld->matrix)) >= 1e-12f)
 			{
-				if (const MeshAsset* pAsset = GetPickMesh(pMesh->mesh))
+				if (const std::shared_ptr<const MeshAsset> pAsset = ColliderMeshes::Get(pMesh->mesh))
 				{
 					hasMesh = true;
 					const glm::mat4 toLocal = glm::inverse(pWorld->matrix);
@@ -1204,45 +1190,6 @@ void RSE::Canvas::FrameLevel()
 			m_Camera.SetDefaultAngle();
 			m_Camera.FitBox(glm::vec3(-200.f), glm::vec3(200.f));
 		}
-	}
-}
-
-void RSE::Canvas::AddEntityBounds(const Level& level, ECS::Entity entity, Bounds& bounds, bool withChildren) const
-{
-	const ECS::Registry& registry = level.GetRegistry();
-	if (const WorldTransformComponent* pWorld = registry.TryGet<WorldTransformComponent>(entity); pWorld && !registry.Has<UIElementComponent>(entity))
-	{
-		bool hasVisual = false;
-		glm::vec3 corners[4];
-		if (GetFlatCorners(entity, corners))
-		{
-			for (const glm::vec3& corner : corners)
-				bounds.Add(corner);
-			hasVisual = true;
-		}
-
-		if (const MeshComponent* pMesh = registry.TryGet<MeshComponent>(entity))
-		{
-			if (const MeshAsset* pAsset = GetPickMesh(pMesh->mesh))
-			{
-				for (int i = 0; i < 8; ++i)
-				{
-					const glm::vec3 local((i & 1) ? pAsset->boundsMax.x : pAsset->boundsMin.x, (i & 2) ? pAsset->boundsMax.y : pAsset->boundsMin.y,
-						(i & 4) ? pAsset->boundsMax.z : pAsset->boundsMin.z);
-					bounds.Add(glm::vec3(pWorld->matrix * glm::vec4(local, 1.f)));
-				}
-				hasVisual = true;
-			}
-		}
-
-		if (!hasVisual)
-			bounds.Add(glm::vec3(pWorld->matrix[3]));
-	}
-
-	if (withChildren)
-	{
-		for (ECS::Entity child : level.GetChildren(entity))
-			AddEntityBounds(level, child, bounds, true);
 	}
 }
 

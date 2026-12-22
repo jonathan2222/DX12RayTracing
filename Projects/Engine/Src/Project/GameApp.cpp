@@ -3,6 +3,7 @@
 
 #include "RSEngine.h"
 #include "Core/Console.h"
+#include "Core/CorePlatform.h"
 #include "GUI/LogNotifier.h"
 #include "Profiler/Profiler.h"
 #include "Project/GamePlayer.h"
@@ -159,6 +160,7 @@ namespace
 
 int RS::RunGame(int argc, char* argv[], const GameAppDesc& desc)
 {
+	CorePlatform::UseUtf8Paths();
 	const std::string engineRoot = desc.engineRoot + "/";
 	Engine::SetInternalDataFilePath(engineRoot + "Assets/");
 	Engine::SetDataFilePath(engineRoot + "Assets/");

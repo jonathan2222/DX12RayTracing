@@ -83,8 +83,17 @@ void RS::Display::Init(const DisplayDescription& description)
 
 	glfwSetFramebufferSizeCallback(m_pWindow, Display::FrameBufferResizeCallback);
 	glfwSetWindowFocusCallback(m_pWindow, Display::WindowFocusCallback);
+	glfwSetDropCallback(m_pWindow, Display::DropCallback);
 	glfwSetInputMode(m_pWindow, GLFW_STICKY_KEYS, 1);
 	//glfwSetKeyCallback(m_pWindow, KeyCallback);
+}
+
+void RS::Display::DropCallback(GLFWwindow* window, int count, const char** pPaths)
+{
+	double x = 0.0, y = 0.0;
+	glfwGetCursorPos(window, &x, &y);
+	m_pSelf->m_DroppedFiles.position = glm::vec2((float)x, (float)y);
+	m_pSelf->m_DroppedFiles.paths.insert(m_pSelf->m_DroppedFiles.paths.end(), pPaths, pPaths + count);
 }
 
 void RS::Display::Release()

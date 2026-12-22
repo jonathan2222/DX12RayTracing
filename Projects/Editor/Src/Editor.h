@@ -4,8 +4,11 @@
 #include "Render/ImGuiRenderer.h"
 #include "Graphics/RHI/RHI.h"
 
+#include "AssetThumbnails.h"
 #include "EditorHistory.h"
 #include "Windows/EditorWindow.h"
+#include "Assets/AssetFiles.h"
+#include "Assets/AssetLibrary.h"
 #include "Scene/Level.h"
 #include "Scene/Prefab.h"
 #include "Scene/SceneRenderer.h"
@@ -40,6 +43,7 @@ namespace RSE
 		bool IsLevel() const { return kind == Kind::Level; }
 	};
 
+	class AssetsWindow;
 	class Canvas;
 	class GameView;
 	class MaterialsWindow;
@@ -108,7 +112,8 @@ namespace RSE
 		RS::TextComponent MakeDefaultText() const;
 		// UI (Scene/UI.h). Its center is at 'point' of the layout, or in the middle of its parent. The Canvas goes to its UI view.
 		enum class UIKind { Panel, Image, Text, Button, ProgressBar, Group };
-		RS::ECS::Entity AddUI(UIKind kind, RS::ECS::Entity parent = RS::ECS::NullEntity, std::optional<glm::vec2> point = std::nullopt);
+		RS::ECS::Entity AddUI(UIKind kind, RS::ECS::Entity parent = RS::ECS::NullEntity, std::optional<glm::vec2> point = std::nullopt,
+			std::optional<glm::vec2> size = std::nullopt);
 		// Items of a menu for each kind.
 		void DrawAddUIItems(RS::ECS::Entity parent, std::optional<glm::vec2> point = std::nullopt);
 		// A menu with them, and with text in the world.
@@ -141,12 +146,39 @@ namespace RSE
 		// ------------------------------------------------- Prefabs -------------------------------------------------
 		// Asks for a file and makes the entity a prefab (SceneManager::CreatePrefab).
 		void CreatePrefab(RS::ECS::Entity entity);
+		bool CreatePrefab(RS::ECS::Entity entity, const std::string& path);
 		// Opens a prefab instead of the level, after asking about unsaved changes. LeavePrefab goes back to that level.
 		void OpenPrefab(const std::string& path);
 		void LeavePrefab();
 		bool CanLeavePrefab() const { return !m_LevelBeforePrefab.empty(); }
 		// Applies or reverts overrides of an instance, after the windows are drawn.
 		void ChangeOverrides(RS::ECS::Entity root, const RS::PrefabChange& change, bool apply);
+
+		// -------------------------------------------------- Assets --------------------------------------------------
+		RS::AssetLibrary& GetAssetLibrary() { return m_AssetLibrary; }
+		AssetThumbnails& GetThumbnails() { return m_Thumbnails; }
+		// Opens the Assets window with it.
+		void ShowAsset(const RS::AssetId& asset);
+
+		struct Placement
+		{
+			RS::ECS::Entity				parent;
+			RS::LayerId					layer = RS::InvalidLayerId;	// For a root. None: GetTargetLayer().
+			std::optional<glm::vec3>	world;		// Else at the parent, or in the middle of the Canvas.
+			std::optional<glm::vec2>	ui;			// A point of the UI layout: what can be UI becomes UI.
+		};
+		// Makes an entity that shows, plays or is the asset, and selects it. A material is given to 'parent', and a level is
+		// opened. Returns null if there is no new entity.
+		RS::ECS::Entity PlaceAsset(const RS::AssetId& asset, const Placement& placement = {});
+		// Gives the entity's whole mesh the material. False if it has no mesh.
+		bool AssignMaterial(RS::ECS::Entity entity, const std::string& material);
+
+		// Change the files (AssetFiles), and everything in the editor that knows them. Not while a level plays, and only
+		// after the windows are drawn (Defer). Renaming is not a step to undo: every step gets the new names.
+		bool MoveAsset(const RS::AssetId& asset, const std::string& newName, std::string* pError = nullptr);
+		bool DeleteAsset(const RS::AssetId& asset, std::string* pError = nullptr);
+		std::vector<RS::AssetId> ImportAssets(const RS::AssetFiles::ImportPlan& plan, RS::AssetFiles::ExistingFiles existing,
+			std::vector<std::string>* pErrors = nullptr);
 
 		// ------------------------------------------------- Playing -------------------------------------------------
 		// Runs the level that is open (SceneManager::StartPlaying). It can be edited meanwhile, but not saved, and Stop
@@ -207,12 +239,17 @@ namespace RSE
 		// New entities without a parent go below the root of a prefab that is open, since it has only one.
 		RS::ECS::Entity GetDefaultParent();
 		// Calls 'fn', which may replace the level or make entities anew, and selects the same entity again by its id.
-		void KeepSelection(const std::function<void()>& fn);
+		// 'pRenames' is filled in by 'fn' if it renames assets.
+		void KeepSelection(const std::function<void()>& fn, const RS::AssetRenames* pRenames = nullptr);
+		// Shows files that changed on the disk. The open level and its prefabs wait until the user is done with an edit.
+		void UpdateAssets();
 		void LoadRecentLevels();
 		void SaveRecentLevels();
 
 		void RegisterEditorWindows();
 		void SetupDefaultLayout(ImGuiID dockspaceId);
+		// A layout from before the Assets window gets it below the Canvas.
+		void DockAssetsWindow(ImGuiID dockspaceId);
 		void SaveSelectedDockTabs();
 		void RestoreSelectedDockTabs();
 		void RegisterRemoteCommands();
@@ -234,6 +271,12 @@ namespace RSE
 		Canvas* m_pCanvas = nullptr;				// Two of them.
 		GameView* m_pGameView = nullptr;
 		MaterialsWindow* m_pMaterials = nullptr;
+		AssetsWindow* m_pAssets = nullptr;
+		RS::AssetLibrary m_AssetLibrary;
+		AssetThumbnails m_Thumbnails;
+		bool m_CheckPrefabs = false;				// The files of some changed.
+		bool m_CheckLevelFile = false;				// That of the open level changed.
+		bool m_DockAssets = false;
 		RS::SceneRenderer m_SceneRenderer;
 
 		bool m_ShowImGuiDemoWindow;
@@ -259,6 +302,7 @@ namespace RSE
 		bool m_ShowCanvasOnStop = false;			// Play brought the Game view in front of it.
 		bool m_RelockMouse = false;					// The game had locked the mouse when it lost the input.
 		bool m_EscapeHandled = false;				// Until the key is released: it must not also close the editor.
+		bool m_IsEscapeForImGui = false;			// A popup was open, or something was being dragged or typed in.
 		bool m_HasUnsavedChanges = false;			// The history checks it when it looks at the level.
 		EditorHistory m_History;
 		std::vector<std::string> m_RecentLevels;	// Most recent first.

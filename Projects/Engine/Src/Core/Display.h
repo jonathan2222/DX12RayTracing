@@ -44,6 +44,14 @@ namespace RS
 
 		void PollEvents();
 
+		// Files and folders that the user dropped on the window since the last call, and where, in pixels of the window.
+		struct DroppedFiles
+		{
+			std::vector<std::string>	paths;
+			glm::vec2					position = glm::vec2(0.f);
+		};
+		DroppedFiles TakeDroppedFiles() { return std::exchange(m_DroppedFiles, {}); }
+
 		GLFWwindow* GetGLFWWindow();
 		HWND GetHWND();
 
@@ -66,6 +74,7 @@ namespace RS
 		static void ErrorCallback(int error, const char* description);
 		static void FrameBufferResizeCallback(GLFWwindow* window, int width, int height);
 		static void WindowFocusCallback(GLFWwindow* window, int focus);
+		static void DropCallback(GLFWwindow* window, int count, const char** pPaths);
 
 	private:
 		inline static Display* m_pSelf		= nullptr;
@@ -78,6 +87,7 @@ namespace RS
 		HWND					m_HWND			= nullptr;
 
 		bool					m_HasFocus		= false;
+		DroppedFiles			m_DroppedFiles;
 
 		std::unordered_map<std::string, IDisplaySizeChange*> m_pCallbacks;
 	};

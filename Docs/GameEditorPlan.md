@@ -63,7 +63,7 @@ These are the defaults this roadmap uses. Change them here if needed.
 | 12 | [Audio components](#12-audio-components) | 4, 7 | M | [Done](Plans/12-audio-components.md) |
 | 13 | [Game UI and text](#13-game-ui-and-text) | 4, 7, 9 | L | [Done](Plans/13-game-ui-and-text.md) |
 | | **Part C: a comfortable editor, and shipping** | | | |
-| 14 | [Asset browser](#14-asset-browser) | 1 | L | Not started |
+| 14 | [Asset browser](#14-asset-browser) | 1 | L | [Done](Plans/14-asset-browser.md) |
 | 15 | [Multi-select, copy and paste](#15-multi-select-copy-and-paste) | 7 | M | Not started |
 | 16 | [Project settings and Build Game](#16-project-settings-and-build-game) | 5 | M | Not started |
 | 17 | [Milestone: Game1 finished and packaged](#17-milestone-game1-finished-and-packaged) | 7–9, 12, 13, 16 | M | Not started |
@@ -344,7 +344,7 @@ Do Part A in order. In Part B, step 7 comes first and the rest follow what the g
 
 ### 14. Asset browser
 
-> Plan this step more thoroughly before implementing it.
+> Detailed plan: [Plans/14-asset-browser.md](Plans/14-asset-browser.md).
 
 **Goal:** see and use the project's assets instead of typing file names.
 
@@ -595,3 +595,17 @@ Not needed for a first game. Each needs its own place in the roadmap, and its ow
 **Left out**
 - Sliders, check boxes, text fields, scrolling, lists that place their elements, and animation.
 - Images whose corners keep their size, outlines and shadows, several styles in one text, and scripts that are written from right to left or join their letters.
+
+### Step 14: Asset browser (December 2026)
+
+**Built:** as [planned](Plans/14-asset-browser.md). The Assets window shows the project's and the engine's files as folders with thumbnails, with a filter by name and kind. Assets are dragged onto the Canvas, the Hierarchy or a field, and an entity dragged into the window becomes a prefab. The lists of asset fields have a filter and thumbnails too. Files are imported from a dialog or by dropping them from Explorer. Renaming or moving an asset updates the levels, prefabs, materials and project file that name it, and the open level with its undo history. Deleting shows what uses the asset and moves it to the recycle bin. Files that are changed outside the editor are loaded again within about a second. The remote control can do the same with `asset.*`, `editor.place_asset` and `editor.show_asset`.
+
+**Changed along the way**
+- Paths are UTF-8 everywhere. Before, a file name with a letter such as å did not work in every place.
+- A mesh from a file is placed at the size of a new sprite, whatever unit the file uses.
+- Escape in a popup, a text field or a drag no longer closes the editor.
+
+**Left out**
+- Names in C++ code are not found when an asset is renamed, and renaming a file in Explorer still breaks what uses it.
+- Undoing a rename, selecting several assets, settings for each imported file, and conversion to faster formats.
+- Thumbnails on disk, and pictures of sounds.

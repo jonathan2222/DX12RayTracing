@@ -5,6 +5,7 @@
 
 #include "EditorCamera.h"
 #include "EditorWindow.h"
+#include "EntityBounds.h"
 #include "Scene/Level.h"
 #include "UIEditing.h"
 
@@ -82,16 +83,6 @@ namespace RSE
 		virtual void Render() override;
 
 	private:
-		// A world space box that grows to hold points.
-		struct Bounds
-		{
-			glm::vec3 min = glm::vec3(FLT_MAX);
-			glm::vec3 max = glm::vec3(-FLT_MAX);
-
-			bool IsValid() const { return min.x <= max.x; }
-			void Add(const glm::vec3& point) { min = glm::min(min, point); max = glm::max(max, point); }
-		};
-
 		struct PickResult
 		{
 			RS::ECS::Entity	entity;
@@ -109,6 +100,8 @@ namespace RSE
 		void DrawSelection(ImDrawList* pDrawList) const;
 		void DrawGizmo();
 		void DrawContextMenu();
+		// Puts an asset from the Assets window where it is dropped on the last item.
+		void HandleAssetDrop(const ImVec2& mouse);
 		void SetCameraMode(EditorCamera::Mode mode);	// Leaves the UI view.
 		void SetUI(bool ui);
 		void FrameUI();					// Fits the whole picture in the UI view.
@@ -123,16 +116,7 @@ namespace RSE
 		// misses it.
 		glm::vec3 GetPointOnGround(const glm::vec2& viewportPixel) const;
 		PickResult PickEntity(const glm::vec2& viewportPixel) const;
-		// What the entity shows in its local XY plane: its sprite and its text. False if it has neither, or is UI.
-		static bool GetFlatBounds(const RS::ECS::Registry& registry, RS::ECS::Entity entity, glm::vec2& outMin, glm::vec2& outMax);
-		// The four corners of that in world space.
-		bool GetFlatCorners(RS::ECS::Entity entity, glm::vec3 outCorners[4]) const;
-		// The CPU copy of a mesh for picking, loaded the first time it is asked for. Null if it cannot be loaded.
-		const RS::MeshAsset* GetPickMesh(const std::string& name) const;
 		bool IsEntityEditable(RS::ECS::Entity entity) const;
-		// Adds what the entity shows to 'bounds': its sprite, its mesh's bounding box, or just its position if it has
-		// neither. With 'withChildren', its descendants too.
-		void AddEntityBounds(const RS::Level& level, RS::ECS::Entity entity, Bounds& bounds, bool withChildren) const;
 		void FitBounds(const Bounds& bounds);
 		// Follows the level: a new or loaded level, or a changed 2D/3D setting, switches the view and frames it.
 		void FollowLevel();
@@ -175,10 +159,6 @@ namespace RSE
 
 		glm::vec3								m_ContextMenuWorld = glm::vec3(0.f);
 		glm::vec2								m_ContextMenuUI = glm::vec2(0.f);
-
-		// Meshes by MeshComponent name, on the CPU, for picking (the MeshRegistry keeps only the GPU copy). Null
-		// entries are meshes that could not be loaded, so they are not tried again.
-		mutable std::unordered_map<std::string, std::shared_ptr<const RS::MeshAsset>> m_PickMeshes;
 
 		// Gizmo of the selected entity.
 		GizmoOperation							m_GizmoOperation = GizmoOperation::Translate;

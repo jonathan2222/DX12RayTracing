@@ -22,6 +22,7 @@ namespace RS
 		{
 			std::shared_ptr<const Material> pMaterial;
 			std::string error;
+			std::shared_ptr<const Material> pSaved;	// What its file has.
 		};
 
 		std::unordered_map<std::string, Entry>& GetCache()
@@ -53,6 +54,7 @@ namespace RS
 				material.baseColor = glm::vec3(1.f, 0.f, 1.f);
 			}
 			entry.pMaterial = std::make_shared<const Material>(std::move(material));
+			entry.pSaved = entry.pMaterial;
 			return entry;
 		}
 
@@ -93,7 +95,10 @@ namespace RS
 			LevelSerializer::WriteJsonFile(ToJson(*entry.pMaterial), path, &error);
 		}
 		if (error.empty())
+		{
+			GetCache()[name].pSaved = entry.pMaterial;
 			return true;
+		}
 		RS_LOG_ERROR("Failed to save the material '{}': {}", name, error);
 		if (pError)
 			*pError = error;
@@ -116,7 +121,8 @@ namespace RS
 			error = "There is already a material '" + fileName + "'.";
 		if (error.empty() && LevelSerializer::WriteJsonFile(ToJson(material), Engine::GetDataFilePath(false) + Folder + fileName, &error))
 		{
-			GetCache()[fileName] = Entry{ std::make_shared<const Material>(material), {} };
+			const auto pMaterial = std::make_shared<const Material>(material);
+			GetCache()[fileName] = Entry{ pMaterial, {}, pMaterial };
 			return fileName;
 		}
 		if (pError)
@@ -155,6 +161,23 @@ namespace RS
 				return path;
 		}
 		return {};
+	}
+
+	void Materials::Reload(const std::string& name)
+	{
+		const auto it = GetCache().find(name);
+		if (it == GetCache().end())
+			return;
+		std::string error = it->second.error;
+		const std::string path = FindFile(name);
+		if (error.empty() && !path.empty())
+		{
+			Material material;
+			const json document = LevelSerializer::ReadJsonFile(path, error);
+			if (error.empty() && FromJson(document, material) && material == *it->second.pSaved)
+				return;
+		}
+		GetCache().erase(it);
 	}
 
 	void Materials::Clear()

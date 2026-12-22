@@ -62,6 +62,9 @@ namespace RS
 
 		static std::vector<std::string> ListFiles();		// The names of all, sorted.
 		static std::string FindFile(const std::string& name);	// The path of its file. Empty if there is none.
+		// If its file has something else than what was loaded or saved last, it is loaded again the next time, without what
+		// was not saved.
+		static void Reload(const std::string& name);
 		// All are loaded again the next time, without what was not saved.
 		static void Clear();
 
