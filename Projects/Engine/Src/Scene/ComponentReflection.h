@@ -18,6 +18,8 @@
 	A field can also be a list: a std::vector of any of these types, except bool.
 
 	The names of fields and enum values are what tools and files use, so renaming one breaks them.
+
+	What is not a component can be described too, with a ComponentInfo and a Builder of its own (Materials::GetInfo).
 */
 
 #include "ECS/Registry.h"
@@ -70,6 +72,7 @@ namespace RS
 		Level,		// A file in Levels, as SceneManager::RequestLevel takes it.
 		Sound,		// A file in Audio.
 		Prefab,		// A file in Prefabs, as LevelCommands::SpawnPrefab takes it.
+		Material,	// A file in Materials (Render/Material.h).
 	};
 
 	struct EnumValue
@@ -291,6 +294,8 @@ namespace RS
 		static nlohmann::json ComponentToJson(const ComponentInfo& info, void* pComponent);
 		// Sets the fields present in 'object'. Throws, changing nothing, if a name is unknown or a value does not fit.
 		static void ComponentFromJson(const ComponentInfo& info, void* pComponent, const nlohmann::json& object);
+		// Sets the fields that are known and fit. Returns what is wrong with the others.
+		static std::vector<std::string> ReadKnownFields(const ComponentInfo& info, void* pComponent, const nlohmann::json& object);
 		// The checks of ComponentFromJson without a component to write to.
 		static void ValidateComponentJson(const ComponentInfo& info, const nlohmann::json& object);
 

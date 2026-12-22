@@ -38,11 +38,21 @@ namespace RS
 	// "2D" or "3D" (case does not matter). False, changing nothing, for anything else.
 	bool LevelDimensionFromString(const std::string& text, LevelDimension& outDimension);
 
+	// The light that is everywhere, and how bright meshes are shown (Scene/Lighting.h). Colors are sRGB.
+	struct LightingSettings
+	{
+		glm::vec3	skyColor = glm::vec3(0.86f, 0.92f, 1.f);
+		glm::vec3	groundColor = glm::vec3(0.62f, 0.58f, 0.54f);
+		float		ambientIntensity = 0.25f;
+		float		exposure = 0.f;		// In stops: 1 more is twice as bright.
+	};
+
 	// Settings of a level as a whole, saved with it (Scene/LevelSerializer.h).
 	struct LevelSettings
 	{
 		LevelDimension dimension = LevelDimension::ThreeD;
 		glm::vec3 gravity = glm::vec3(0.f, -9.81f, 0.f);	// Units per second squared, for physics.
+		LightingSettings lighting;
 
 		bool Is2D() const { return dimension == LevelDimension::TwoD; }
 	};

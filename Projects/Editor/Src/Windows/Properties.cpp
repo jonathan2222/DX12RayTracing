@@ -8,6 +8,7 @@
 #include "Physics/ColliderGeometry.h"
 #include "Scene/Camera.h"
 #include "Scene/ComponentReflection.h"
+#include "Scene/Lighting.h"
 #include "Scene/SceneManager.h"
 #include "Scene/Systems.h"
 #include "Scene/UnknownData.h"
@@ -267,6 +268,8 @@ void RSE::Properties::DrawEntity(Level& level, ECS::Entity entity)
 				void* pComponent = info.add(registry, entity);
 				if (info.typeId == ECS::GetComponentTypeId<CameraComponent>())
 					*static_cast<CameraComponent*>(pComponent) = MakeDefaultCamera(level.GetSettings().dimension);
+				else if (info.typeId == ECS::GetComponentTypeId<LightComponent>())
+					*static_cast<LightComponent*>(pComponent) = Editor::Get()->MakeDefaultLight(LightType::Point);
 				else if (info.typeId == ECS::GetComponentTypeId<ColliderComponent>())
 					*static_cast<ColliderComponent*>(pComponent) = MakeDefaultCollider(registry, entity);
 			}
@@ -301,6 +304,8 @@ void RSE::Properties::DrawLevel(Level& level)
 		ImGui::SetNextItemWidth(-FLT_MIN);
 		ImGui::DragFloat3("##Gravity", &settings.gravity.x, 0.05f, 0.f, 0.f, "%.2f");
 		ImGui::SetItemTooltip("For physics, in units per second squared. On Earth it is 9.81 down, if a unit is a meter.");
+
+		FieldWidgets::DrawFields(level, GetLightingSettingsInfo(), &settings.lighting);
 
 		FieldWidgets::Label("File");
 		const std::string& path = SceneManager::Get()->GetActiveLevelPath();

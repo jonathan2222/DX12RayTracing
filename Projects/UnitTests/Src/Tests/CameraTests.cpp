@@ -311,8 +311,8 @@ TEST_CASE("Scene renderer draws several views of a level at once", "[gpu][Camera
 		SceneRenderer sceneRenderer;
 		sceneRenderer.Init(Format::RGBA8_UNORM, Format::D32_FLOAT);
 
-		// A green sprite in front of the first camera, with a red one behind it that is drawn later, and a cube (blue at
-		// least in part, as it is lit) in front of the second.
+		// A green sprite in front of the first camera, with a red one behind it that is drawn later, and a cube (mostly blue,
+		// as it is lit) in front of the second.
 		Level level("Views");
 		level.GetSettings().dimension = dimension;
 		const LayerId layer = level.CreateLayer("Layer");
@@ -387,8 +387,8 @@ TEST_CASE("Scene renderer draws several views of a level at once", "[gpu][Camera
 
 		// ABGR. A 2D level draws the red sprite last, a 3D level the green one, which is nearer.
 		CHECK(pixels[0] == (dimension == LevelDimension::TwoD ? 0xFF0000FF : 0xFF00FF00));
-		CHECK((pixels[1] & 0x00FFFFFF) != 0);
-		CHECK((pixels[1] & 0x0000FFFF) == 0);
+		CHECK((pixels[1] >> 16 & 0xFF) > 60);
+		CHECK((pixels[1] >> 16 & 0xFF) > 2 * (pixels[1] & 0xFF));
 		CHECK(pixels[2] == 0xFF00FFFF);
 		CHECK(pixels[3] == 0xFF000000);
 

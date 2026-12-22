@@ -5,6 +5,7 @@
 #include "Physics/CollisionLayers.h"
 #include "Physics/PhysicsRemote.h"
 #include "Project/GameModule.h"
+#include "Render/Material.h"
 #include "Scene/ComponentReflection.h"
 #include "Scene/Prefab.h"
 #include "Scene/SceneRemote.h"
@@ -37,6 +38,7 @@ void RS::SceneManager::Init(GameModule* pModule)
 	CollisionLayers::Load();
 	SceneRemote::RegisterCommands();
 	PhysicsRemote::RegisterCommands();
+	Materials::RegisterCommands();
 }
 
 void RS::SceneManager::Release()
@@ -46,6 +48,8 @@ void RS::SceneManager::Release()
 	EndPlay();
 	SceneRemote::UnregisterCommands();
 	PhysicsRemote::UnregisterCommands();
+	Materials::UnregisterCommands();
+	Materials::Clear();
 	m_pActiveLevel.reset();
 	Prefabs::ClearCache();
 	m_RequestedLevel.reset();

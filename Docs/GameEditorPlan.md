@@ -59,7 +59,7 @@ These are the defaults this roadmap uses. Change them here if needed.
 | 8 | [Prefabs](#8-prefabs) | 7 | L | [Done](Plans/08-prefabs.md) |
 | 9 | [Input actions and gamepad](#9-input-actions-and-gamepad) | 3 | S | [Done](Plans/09-input-actions.md) |
 | 10 | [Physics](#10-physics) | 2, 7 | L | [Done](Plans/10-physics.md) |
-| 11 | [Lights and materials](#11-lights-and-materials) | 4, 7 | L | Not started |
+| 11 | [Lights and materials](#11-lights-and-materials) | 4, 7 | L | [Done](Plans/11-lights-and-materials.md) |
 | 12 | [Audio components](#12-audio-components) | 4, 7 | M | Not started |
 | 13 | [Game UI and text](#13-game-ui-and-text) | 4, 7, 9 | L | Not started |
 | | **Part C: a comfortable editor, and shipping** | | | |
@@ -280,7 +280,7 @@ Do Part A in order. In Part B, step 7 comes first and the rest follow what the g
 
 ### 11. Lights and materials
 
-> Plan this step more thoroughly before implementing it.
+> Detailed plan: [Plans/11-lights-and-materials.md](Plans/11-lights-and-materials.md).
 
 **Goal:** a scene is lit and given its look in the editor.
 
@@ -553,3 +553,21 @@ Not needed for a first game. Each needs its own place in the roadmap, and its ow
 **Left out**
 - Joints, a character controller, shape sweeps and one-way platforms.
 - Physics in Game1. It keeps its own box tests, as decided.
+
+### Step 11: Lights and materials (December 2026)
+
+**Built:** as [planned](Plans/11-lights-and-materials.md). Light is a component: directional, point or spot, with ray-traced shadows. The level has its ambient light (sky and ground) and exposure. A material is a file in the Materials folder with color, metal, roughness, normal map and own light, and a mesh takes one for each of its material slots. The Materials window makes and edits them live, with undo, and the Canvas shows where lights are and how far they reach. `Assets/Levels/Lights.level.json` shows all of it, and looks the same in the Canvas, the Game window and the player.
+
+**Changed along the way**
+- Meshes are drawn in high dynamic range and tone mapped. Clear colors, sprites and text are not, so 2D games look exactly as before.
+- Every existing 3D level looks a little different: colors are now lit as linear light. A level without any Light gets a sun, so it is not dark.
+- FBX files now load all their meshes, with a material slot for each material in the file. Before, only the first mesh was loaded.
+- Textures on meshes have mip levels.
+- Material edits are saved when the mouse is let go, not with the level: other levels use the same file. Undo writes the file again.
+
+**Left out**
+- Shadows on GPUs without inline ray tracing: lights shine through things there.
+- More than 64 lights in one view: the nearest are used.
+- A sky and reflections. Metal therefore is dark where no light is mirrored in it.
+- Transparent meshes, bloom, soft shadows, compressed textures, and light on sprites.
+- Making materials from what an FBX file says about its own.

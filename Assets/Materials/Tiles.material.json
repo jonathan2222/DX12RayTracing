@@ -1,0 +1,10 @@
+{
+	"format": "RSMaterial",
+	"material": {
+		"Base Color Texture": "Tiles.png",
+		"Normal Texture": "TilesNormal.png",
+		"Roughness": 0.35,
+		"Tiling": [4.0, 4.0]
+	},
+	"version": 1
+}

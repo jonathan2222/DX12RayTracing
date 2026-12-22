@@ -16,6 +16,15 @@ namespace RS
 	public:
 		std::vector<Vertex> vertices;
 		std::vector<uint32> indices;
+
+		// The vertices of each material that is used, one after the other.
+		struct Part
+		{
+			std::string material;	// Its name in the file. Can be empty.
+			uint32 firstVertex = 0;
+			uint32 vertexCount = 0;
+		};
+		std::vector<Part> parts;
 	};
 
 	class FBXLoader

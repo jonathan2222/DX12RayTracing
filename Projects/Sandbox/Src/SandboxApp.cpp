@@ -40,7 +40,7 @@ SandboxApp::SandboxApp()
 SandboxApp::~SandboxApp()
 {
     // Resources are released when the GPU is done with them.
-    m_MeshRenderer.Release();
+    m_SceneRenderer.Release();
 }
 
 void SandboxApp::FixedTick()
@@ -59,8 +59,6 @@ void SandboxApp::OnSizeChange(uint32 width, uint32 height, bool isFullscreen, bo
 
 void SandboxApp::Tick(const RS::FrameStats& frameStats)
 {
-    if (!m_MeshRenderer.IsReady())
-        return;
 
     RS_PROFILE_FUNCTION();
 
@@ -107,29 +105,14 @@ void SandboxApp::Tick(const RS::FrameStats& frameStats)
             });
     }
 
-    // The meshes, collected now: they are drawn on the render thread while the next frame is updated. The depth
-    // buffer only lives during the pass, so it is a transient resource of the graph.
-    std::shared_ptr<const MeshDrawList> pMeshes = m_MeshRenderer.Extract(graph, m_Level, m_Camera.GetMatrix());
-    const RS::RGTexture color = graph.Import(m_pColorTarget);
-    struct MeshPassData { RS::RGTexture color, depth; };
-    graph.AddPass<MeshPassData>("Sandbox Meshes", RS::RGQueue::Graphics,
-        [&](RS::RGBuilder& builder, MeshPassData& data)
-        {
-            data.color = builder.WriteRenderTarget(color);
-            data.depth = builder.WriteDepth(builder.Create(RHI::TextureDesc::DepthStencil("Sandbox Depth",
-                m_pColorTarget->GetWidth(), m_pColorTarget->GetHeight(), RS::Format::D32_FLOAT)));
-            MeshRenderer::DeclareReads(builder, *pMeshes);
-        },
-        [pMeshes](const MeshPassData& data, RS::RGContext& ctx)
-        {
-            RHI::Texture* pColor = &ctx.Get(data.color);
-            RHI::Texture* pDepth = &ctx.Get(data.depth);
-            ctx->SetRenderTarget(pColor, pDepth);
-            ctx->ClearColor(*pColor);
-            ctx->ClearDepth(*pDepth);
-            ctx->SetViewportAndScissor(0, 0, pColor->GetWidth(), pColor->GetHeight());
-            MeshRenderer::Draw(ctx, *pMeshes);
-        });
+    // The meshes, collected now: they are drawn on the render thread while the next frame is updated.
+    RS::SceneView view;
+    view.view = m_Camera.GetView();
+    view.projection = m_Camera.GetProjection();
+    view.position = m_Camera.GetPosition();
+    view.forward = m_Camera.GetDirection();
+    view.clearColor = glm::vec3(0.2f, 0.5f, 0.1f);
+    m_SceneRenderer.Render(graph, &m_Level, { RS::SceneTarget{ "Sandbox", view, m_pColorTarget, m_pDepthTarget } });
 
     if (RS::Console::Get()->IsEnabled())
         RS::ImGuiRenderer::Get()->Draw([]() { RS::Console::Get()->Render(); });
@@ -145,8 +128,7 @@ void SandboxApp::Init()
     RHI::Device* pDevice = RHI::GetDevice();
     RS_ASSERT(pDevice != nullptr, "The sandbox needs the RHI device. Initialize the EngineLoop first.");
 
-    if (!m_MeshRenderer.Init(RS::Format::RGBA8_UNORM, RS::Format::D32_FLOAT))
-        RS_LOG_CRITICAL("Sandbox: failed to create the mesh renderer. Nothing will be rendered.");
+    m_SceneRenderer.Init(RS::Format::RGBA8_UNORM, RS::Format::D32_FLOAT);
     CreatePatternPass();
     CreateLevel();
 
@@ -256,5 +238,6 @@ void SandboxApp::CreateRenderTargets(uint32 width, uint32 height)
     RHI::Device* pDevice = RHI::GetDevice();
     m_pColorTarget = pDevice->CreateTexture(RHI::TextureDesc::RenderTarget("Sandbox Color", width, height, RS::Format::RGBA8_UNORM,
         RHI::ClearValue::Color(0.2f, 0.5f, 0.1f, 1.0f)));
-    RS_ASSERT(m_pColorTarget, "Sandbox: failed to create the render targets ({}x{}).", width, height);
+    m_pDepthTarget = pDevice->CreateTexture(RHI::TextureDesc::DepthStencil("Sandbox Depth", width, height, RS::Format::D32_FLOAT));
+    RS_ASSERT(m_pColorTarget && m_pDepthTarget, "Sandbox: failed to create the render targets ({}x{}).", width, height);
 }

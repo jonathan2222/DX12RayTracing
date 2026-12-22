@@ -1,0 +1,45 @@
+// Makes the HDR picture of the meshes the one that is shown (Scene/SceneRenderer.cpp). Pixels without a mesh (alpha 0)
+// are left as they are: the clear color is not tone mapped.
+// The value 'exposure' comes from TonemapBindings in SceneRenderer.cpp.
+
+bindings TonemapBindings
+{
+    Texture2D<float4> hdr;
+}
+
+float4 VertexMain(uint vertexId : SV_VertexID) : SV_POSITION
+{
+    // One triangle that covers the target.
+    const float2 uv = float2((vertexId << 1) & 2, vertexId & 2);
+    return float4(uv * 2.0 - 1.0, 0.0, 1.0);
+}
+
+// Khronos PBR Neutral: colors stay as they were picked, and only what is brighter than about 0.8 is compressed.
+float3 Tonemap(float3 color)
+{
+    const float startCompression = 0.8 - 0.04;
+    const float desaturation = 0.15;
+    const float low = min(color.r, min(color.g, color.b));
+    color -= low < 0.08 ? low - 6.25 * low * low : 0.04;
+    const float peak = max(color.r, max(color.g, color.b));
+    if (peak < startCompression)
+        return color;
+    const float d = 1.0 - startCompression;
+    const float newPeak = 1.0 - d * d / (peak + d - startCompression);
+    color *= newPeak / peak;
+    const float white = 1.0 - 1.0 / (desaturation * (peak - newPeak) + 1.0);
+    return lerp(color, newPeak, white);
+}
+
+float3 LinearToSRGB(float3 color)
+{
+    return color <= 0.0031308 ? color * 12.92 : 1.055 * pow(max(color, 0.0), 1.0 / 2.4) - 0.055;
+}
+
+float4 PixelMain(float4 position : SV_POSITION) : SV_TARGET
+{
+    const float4 color = hdr.Load(int3(position.xy, 0));
+    if (color.a == 0.0)
+        discard;
+    return float4(LinearToSRGB(saturate(Tonemap(color.rgb * exposure))), 1.0);
+}

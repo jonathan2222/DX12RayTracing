@@ -102,10 +102,23 @@ namespace RS
 
 		Register<MeshComponent>("Mesh")
 			.Asset("Mesh", &MeshComponent::mesh, AssetKind::Mesh)
-			.Asset("Texture", &MeshComponent::texture, AssetKind::Texture)
-			.Field("Color", &MeshComponent::color, FieldHint::Color).Tooltip("Multiplied with the texture.")
+			.Asset("Materials", &MeshComponent::materials, AssetKind::Material)
+				.Tooltip("One for each material of the mesh. If the mesh has more, the last one is used for the rest.")
+			.Asset("Texture", &MeshComponent::texture, AssetKind::Texture).Tooltip("Of what has no material.")
+			.Field("Color", &MeshComponent::color, FieldHint::Color).Tooltip("Multiplied with the material or the texture.")
 			.Field("Cast Shadows", &MeshComponent::castShadows)
 			.Field("Visible", &MeshComponent::visible);
+
+		Register<LightComponent>("Light")
+			.Enum("Type", &LightComponent::type, { {"Directional", LightType::Directional}, {"Point", LightType::Point}, {"Spot", LightType::Spot} })
+				.Tooltip("Directional: like the sun, the same everywhere.\nPoint: in every direction, like a bulb.\nSpot: a cone.\nIt shines away from the blue arrow, as a camera looks.")
+			.Field("Color", &LightComponent::color, FieldHint::Color)
+			.Field("Intensity", &LightComponent::intensity, FieldHint::None, 0.05f).Range(0.f).Tooltip("1 lights a white surface fully. For a point or a spot light that is right next to it.")
+			.Field("Range", &LightComponent::range, FieldHint::None, 1.f).Range(0.f).Tooltip("How far a point or a spot light reaches, in world units.")
+			.Field("Inner Angle", &LightComponent::innerAngle, FieldHint::Angle, 0.25f).Range(0.f, 179.f).Tooltip("Of a spot light: inside this cone it is brightest.")
+			.Field("Outer Angle", &LightComponent::outerAngle, FieldHint::Angle, 0.25f).Range(0.1f, 179.f).Tooltip("Of a spot light: outside this cone it is dark.")
+			.Field("Cast Shadows", &LightComponent::castShadows).Tooltip("Needs a GPU with ray tracing. Costs more.")
+			.Field("Enabled", &LightComponent::enabled);
 
 		Register<CameraComponent>("Camera")
 			.Field("Active", &CameraComponent::active)
@@ -363,6 +376,29 @@ namespace RS
 			FieldFromJson(*info.FindField(it.key()), pComponent, it.value());
 	}
 
+	std::vector<std::string> ComponentReflection::ReadKnownFields(const ComponentInfo& info, void* pComponent, const nlohmann::json& object)
+	{
+		std::vector<std::string> warnings;
+		for (auto it = object.begin(); it != object.end(); ++it)
+		{
+			const FieldInfo* pField = info.FindField(it.key());
+			if (!pField)
+			{
+				warnings.push_back("'" + info.name + "' has no field '" + it.key() + "'.");
+				continue;
+			}
+			try
+			{
+				FieldFromJson(*pField, pComponent, it.value());
+			}
+			catch (const std::exception& e)
+			{
+				warnings.push_back(e.what());
+			}
+		}
+		return warnings;
+	}
+
 	void ComponentReflection::RemapReferences(ECS::Registry& registry, ECS::Entity entity, const std::unordered_map<EntityId, EntityId>& ids)
 	{
 		const auto remap = [&ids](void* pField)
@@ -418,6 +454,7 @@ namespace RS
 		case AssetKind::Level:	return "level";
 		case AssetKind::Sound:	return "sound";
 		case AssetKind::Prefab:	return "prefab";
+		case AssetKind::Material: return "material";
 		}
 		return "unknown";
 	}

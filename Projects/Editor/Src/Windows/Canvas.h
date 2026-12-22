@@ -61,6 +61,7 @@ namespace RSE
 		// Puts an entity with a CameraComponent where the view is, so it sees the same: its position, its rotation and, if it
 		// is orthographic, its size.
 		void AlignCameraToView(RS::ECS::Entity camera);
+		const EditorCamera& GetCamera() const { return m_Camera; }
 		bool Is2D() const { return m_Camera.Is2D(); }
 		virtual void AddSceneTargets(std::vector<RS::SceneTarget>& targets) override;
 

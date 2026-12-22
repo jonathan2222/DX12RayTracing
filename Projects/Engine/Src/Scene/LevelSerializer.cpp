@@ -3,6 +3,7 @@
 
 #include "Core/Engine.h"
 #include "Scene/ComponentReflection.h"
+#include "Scene/Lighting.h"
 #include "Scene/Level.h"
 #include "Scene/Prefab.h"
 #include "Scene/Systems.h"
@@ -323,6 +324,7 @@ namespace RS
 			{"settings", {
 				{"dimension", LevelDimensionToString(level.GetSettings().dimension)},
 				{"gravity", { level.GetSettings().gravity.x, level.GetSettings().gravity.y, level.GetSettings().gravity.z }},
+				{"lighting", ComponentReflection::ComponentToJson(GetLightingSettingsInfo(), const_cast<LightingSettings*>(&level.GetSettings().lighting))},
 			}},
 			{"layers", std::move(layers)},
 		};
@@ -361,6 +363,17 @@ namespace RS
 						pLevel->GetSettings().gravity = { gravity[0].get<float>(), gravity[1].get<float>(), gravity[2].get<float>() };
 					else
 						result.warnings.push_back("settings.gravity must be three numbers; using the default.");
+				}
+				if (settings.is_object() && settings.contains("lighting"))
+				{
+					const json& lighting = settings["lighting"];
+					if (!lighting.is_object())
+						result.warnings.push_back("settings.lighting must be an object; using the default.");
+					else
+					{
+						for (const std::string& warning : ComponentReflection::ReadKnownFields(GetLightingSettingsInfo(), &pLevel->GetSettings().lighting, lighting))
+							result.warnings.push_back("settings.lighting: " + warning);
+					}
 				}
 				if (settings.is_object() && settings.contains("dimension"))
 				{

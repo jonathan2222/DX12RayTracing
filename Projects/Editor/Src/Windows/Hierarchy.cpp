@@ -106,6 +106,7 @@ void RSE::Hierarchy::Render()
 				pEditor->Defer([pEditor]() { pEditor->AddEntity("Entity", false); });
 			if (ImGui::MenuItem(ICON_FA_VIDEO " Add Camera"))
 				pEditor->Defer([pEditor]() { pEditor->AddCamera(); });
+			pEditor->DrawAddLightMenu();
 			pEditor->DrawAddPrefabMenu();
 			ImGui::EndPopup();
 		}
@@ -181,6 +182,7 @@ void RSE::Hierarchy::DrawLayer(Level& level, const Layer& layer, int32 layerInde
 			pEditor->Defer([pEditor, layerId]() { pEditor->GetSelection().SelectLayer(layerId); pEditor->AddEntity("Entity", false); });
 		if (ImGui::MenuItem(ICON_FA_VIDEO " Add Camera"))
 			pEditor->Defer([pEditor, layerId]() { pEditor->GetSelection().SelectLayer(layerId); pEditor->AddCamera(); });
+		pEditor->DrawAddLightMenu();
 		pEditor->DrawAddPrefabMenu();
 		ImGui::Separator();
 		if (ImGui::MenuItem("Move Up (drawn earlier)", nullptr, false, layerIndex > 0))
@@ -237,7 +239,8 @@ void RSE::Hierarchy::DrawEntity(Level& level, ECS::Entity entity)
 
 	const std::string& name = level.GetEntityName(entity);
 	const ECS::Registry& components = level.GetRegistry();
-	const char* pIcon = components.Has<CameraComponent>(entity) ? ICON_FA_VIDEO : components.Has<SpriteComponent>(entity) ? ICON_FA_IMAGE : ICON_FA_CUBE;
+	const char* pIcon = components.Has<CameraComponent>(entity) ? ICON_FA_VIDEO : components.Has<SpriteComponent>(entity) ? ICON_FA_IMAGE
+		: components.Has<LightComponent>(entity) ? ICON_FA_LIGHTBULB : ICON_FA_CUBE;
 	const PrefabInstanceComponent* pInstance = components.TryGet<PrefabInstanceComponent>(entity);
 	const bool isMissing = pInstance && Prefabs::Get(pInstance->prefab)->isMissing;
 	const bool isPrefab = pInstance || Prefabs::IsPartOfPrefab(level, entity);
@@ -304,6 +307,7 @@ void RSE::Hierarchy::DrawEntityContextMenu(Level& level, ECS::Entity entity)
 		pEditor->Defer([pEditor, entity]() { pEditor->AddEntity("Entity", false, entity); });
 	if (ImGui::MenuItem(ICON_FA_VIDEO " Add Child Camera"))
 		pEditor->Defer([pEditor, entity]() { pEditor->AddCamera(entity); });
+	pEditor->DrawAddLightMenu(entity);
 	pEditor->DrawAddPrefabMenu(entity);
 	ImGui::Separator();
 

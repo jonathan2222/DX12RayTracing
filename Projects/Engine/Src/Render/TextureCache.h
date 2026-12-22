@@ -18,6 +18,9 @@ namespace RS
 	{
 	public:
 		const RHI::Ref<RHI::Texture>& Get(const std::string& name);
+		// The same with mip levels, for surfaces seen from far away or at an angle (meshes). It is a texture of its own.
+		// Application textures are as they were made.
+		const RHI::Ref<RHI::Texture>& GetWithMips(const std::string& name);
 		// Registers (or replaces, or with null removes) a texture made by the application. 'name' starts with '@'.
 		void SetNamed(const std::string& name, const RHI::Ref<RHI::Texture>& pTexture);
 		const RHI::Ref<RHI::Texture>& GetWhite();
@@ -25,8 +28,10 @@ namespace RS
 
 	private:
 		const RHI::Ref<RHI::Texture>& GetMissing();
+		RHI::Ref<RHI::Texture> Load(const std::string& name, bool withMips);
 
 		std::unordered_map<std::string, RHI::Ref<RHI::Texture>> m_Files;
+		std::unordered_map<std::string, RHI::Ref<RHI::Texture>> m_FilesWithMips;
 		std::unordered_map<std::string, RHI::Ref<RHI::Texture>> m_Named;
 		RHI::Ref<RHI::Texture> m_pWhite;
 		RHI::Ref<RHI::Texture> m_pMissing;

@@ -42,6 +42,7 @@ namespace RSE
 
 	class Canvas;
 	class GameView;
+	class MaterialsWindow;
 
 	class Editor
 	{
@@ -92,6 +93,16 @@ namespace RSE
 		// An entity with a CameraComponent for the level's kind (MakeDefaultCamera). Without a parent it sees what the Canvas
 		// shows; otherwise it is at the parent's origin.
 		RS::ECS::Entity AddCamera(RS::ECS::Entity parent = RS::ECS::NullEntity);
+		// An entity with a light (MakeDefaultLight), in the middle of what the Canvas shows unless a place is given. A
+		// directional one shines down at an angle, a spot light straight down.
+		RS::ECS::Entity AddLight(RS::LightType type, RS::ECS::Entity parent = RS::ECS::NullEntity,
+			std::optional<glm::vec3> worldPosition = std::nullopt);
+		// Its range suits the size of what the Canvas shows.
+		RS::LightComponent MakeDefaultLight(RS::LightType type) const;
+		// A menu of the types of light, that adds the one that is clicked.
+		void DrawAddLightMenu(RS::ECS::Entity parent = RS::ECS::NullEntity, std::optional<glm::vec3> worldPosition = std::nullopt);
+		// Opens the Materials window with this material.
+		void ShowMaterial(const std::string& material);
 		RS::LayerId AddLayer();
 		// An instance of a prefab, placed as AddEntity does.
 		RS::ECS::Entity AddPrefab(const std::string& prefab, RS::ECS::Entity parent = RS::ECS::NullEntity,
@@ -210,6 +221,7 @@ namespace RSE
 		std::vector<EditorWindow*> m_EditorWindows;
 		Canvas* m_pCanvas = nullptr;				// Two of them.
 		GameView* m_pGameView = nullptr;
+		MaterialsWindow* m_pMaterials = nullptr;
 		RS::SceneRenderer m_SceneRenderer;
 
 		bool m_ShowImGuiDemoWindow;

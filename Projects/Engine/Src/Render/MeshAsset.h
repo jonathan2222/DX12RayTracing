@@ -21,14 +21,15 @@ namespace RS
 	{
 		glm::vec3 normal = glm::vec3(0.f, 1.f, 0.f);
 		glm::vec2 uv = glm::vec2(0.f);
+		glm::vec4 tangent = glm::vec4(1.f, 0.f, 0.f, 1.f);	// Where U grows. The bitangent is cross(normal, tangent) * w. Set by Finalize.
 	};
-	static_assert(sizeof(MeshAttribute) == 20, "Mesh.rshader reads attributes with a stride of 20 bytes.");
+	static_assert(sizeof(MeshAttribute) == 36, "Mesh.rshader reads attributes with a stride of 36 bytes.");
 
 	struct Submesh
 	{
 		uint32 indexOffset = 0;		// Into MeshAsset::indices.
 		uint32 indexCount = 0;
-		uint32 materialSlot = 0;
+		uint32 materialSlot = 0;	// Into MeshAsset::materialSlots and MeshComponent::materials.
 	};
 
 	struct MeshAsset
@@ -38,6 +39,7 @@ namespace RS
 		std::vector<MeshAttribute> attributes;	// Same count as positions.
 		std::vector<uint32> indices;
 		std::vector<Submesh> submeshes;			// At least one after Finalize.
+		std::vector<std::string> materialSlots;	// The names of the materials in the file, if it has any.
 		glm::vec3 boundsMin = glm::vec3(0.f);
 		glm::vec3 boundsMax = glm::vec3(0.f);
 
@@ -45,7 +47,7 @@ namespace RS
 		uint32 GetIndexCount() const { return (uint32)indices.size(); }
 		uint64 GetGpuSize() const;
 
-		// Checks the streams, adds a submesh covering every index if there is none, and computes the bounds.
+		// Checks the streams, adds a submesh covering every index if there is none, and computes the bounds and the tangents.
 		// Returns false (and logs why) if the mesh cannot be drawn.
 		bool Finalize();
 
@@ -61,5 +63,8 @@ namespace RS
 		static MeshAsset MakeCube();
 		static MeshAsset MakeSphere(uint32 rings = 16, uint32 segments = 32);
 		static MeshAsset MakePlane();
+
+	private:
+		void ComputeTangents();
 	};
 }

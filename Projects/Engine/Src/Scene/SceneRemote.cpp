@@ -3,6 +3,7 @@
 
 #include "Core/Remote/RemoteControl.h"
 #include "Scene/ComponentReflection.h"
+#include "Scene/Lighting.h"
 #include "Scene/LevelSerializer.h"
 #include "Scene/Prefab.h"
 #include "Scene/SceneManager.h"
@@ -40,7 +41,8 @@ namespace RS::SceneRemote
 		json SettingsToJson(const LevelSettings& settings)
 		{
 			return json{ {"dimension", LevelDimensionToString(settings.dimension)},
-				{"gravity", { settings.gravity.x, settings.gravity.y, settings.gravity.z }} };
+				{"gravity", { settings.gravity.x, settings.gravity.y, settings.gravity.z }},
+				{"lighting", ComponentReflection::ComponentToJson(GetLightingSettingsInfo(), const_cast<LightingSettings*>(&settings.lighting))} };
 		}
 
 		glm::vec3 ReadVec3(const json& value, const char* name)
@@ -306,8 +308,10 @@ namespace RS::SceneRemote
 
 		Register("scene.update_level",
 			"Changes the open level's name or settings. 'dimension' (\"2D\" or \"3D\") is the kind of game; the editor "
-			"switches its canvas to the matching view. 'gravity' is for physics, in units per second squared.",
-			R"({"type":"object","properties":{"name":{"type":"string"},"dimension":{"type":"string","enum":["2D","3D"]},"gravity":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3}}})",
+			"switches its canvas to the matching view. 'gravity' is for physics, in units per second squared. 'lighting' is the "
+			"ambient light and the exposure: an object with any of \"Sky Color\", \"Ground Color\" ([r, g, b]), \"Ambient Intensity\" and "
+			"\"Exposure\" (in stops). Lights are entities with a Light component.",
+			R"({"type":"object","properties":{"name":{"type":"string"},"dimension":{"type":"string","enum":["2D","3D"]},"gravity":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"lighting":{"type":"object"}}})",
 			[](const json& params) -> json
 			{
 				Level& level = RequireLevel();
@@ -315,9 +319,13 @@ namespace RS::SceneRemote
 				const bool hasDimension = params.contains("dimension");
 				const LevelDimension dimension = hasDimension ? ReadDimension(params["dimension"]) : level.GetSettings().dimension;
 				const glm::vec3 gravity = params.contains("gravity") ? ReadVec3(params["gravity"], "gravity") : level.GetSettings().gravity;
+				LightingSettings lighting = level.GetSettings().lighting;
+				if (params.contains("lighting"))
+					ComponentReflection::ComponentFromJson(GetLightingSettingsInfo(), &lighting, params["lighting"]);
 				if (params.contains("name") && (!params["name"].is_string() || params["name"].get<std::string>().empty()))
 					throw std::runtime_error("'name' must be a non-empty string.");
 
+				level.GetSettings().lighting = lighting;
 				if (params.contains("name"))
 					level.SetName(params["name"].get<std::string>());
 				level.GetSettings().dimension = dimension;

@@ -1,0 +1,9 @@
+{
+	"format": "RSMaterial",
+	"material": {
+		"Base Color": [0.1, 0.1, 0.1],
+		"Emissive Color": [0.3, 0.8, 1.0],
+		"Emissive Intensity": 3.0
+	},
+	"version": 1
+}

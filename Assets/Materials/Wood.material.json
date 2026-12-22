@@ -1,0 +1,28 @@
+{
+	"format": "RSMaterial",
+	"material": {
+		"Base Color": [
+			0.5,
+			0.33000001311302185,
+			0.20000000298023224
+		],
+		"Base Color Texture": "",
+		"Emissive Color": [
+			1.0,
+			1.0,
+			1.0
+		],
+		"Emissive Intensity": 0.0,
+		"Emissive Texture": "",
+		"Metal/Rough Texture": "",
+		"Metallic": 0.0,
+		"Normal Strength": 1.0,
+		"Normal Texture": "",
+		"Roughness": 0.800000011920929,
+		"Tiling": [
+			1.0,
+			1.0
+		]
+	},
+	"version": 1
+}

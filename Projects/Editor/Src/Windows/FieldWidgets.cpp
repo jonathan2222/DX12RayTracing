@@ -5,9 +5,11 @@
 #include "EditorWidgets.h"
 #include "GUI/IconsFontAwesome6.h"
 #include "Physics/CollisionLayers.h"
+#include "Render/Material.h"
 #include "Render/MeshAsset.h"
 #include "Scene/ComponentReflection.h"
 #include "Scene/LevelSerializer.h"
+#include "Scene/Lighting.h"
 #include "Scene/Prefab.h"
 #include "Utils/Misc/StringUtils.h"
 
@@ -46,8 +48,11 @@ namespace
 			"A file in the Audio asset folder, for example Music/Theme.mp3." };
 		static const AssetSource s_Prefab{ "Prefabs/", { Prefabs::FileExtension }, "File in the Prefabs folder",
 			"A file in the Prefabs asset folder, for example Square.prefab.json." };
+		static const AssetSource s_Material{ Materials::Folder, { Materials::FileExtension }, "Texture and color only",
+			"A file in the Materials asset folder, for example Stone.material.json. Empty: the texture and the color of the component alone." };
 		switch (kind)
 		{
+		case AssetKind::Material: return s_Material;
 		case AssetKind::Prefab:	return s_Prefab;
 		case AssetKind::Mesh:	return s_Mesh;
 		case AssetKind::Level:	return s_Level;
@@ -92,6 +97,9 @@ namespace
 			width = std::max(width, ImGui::CalcTextSize(label).x);
 		for (const ComponentInfo& info : ComponentReflection::GetAll())
 			for (const FieldInfo& field : info.fields)
+				width = std::max(width, ImGui::CalcTextSize(field.name.c_str()).x);
+		for (const ComponentInfo* pInfo : { &Materials::GetInfo(), &GetLightingSettingsInfo() })
+			for (const FieldInfo& field : pInfo->fields)
 				width = std::max(width, ImGui::CalcTextSize(field.name.c_str()).x);
 		return width + ImGui::GetStyle().ItemSpacing.x;
 	}
@@ -244,7 +252,9 @@ namespace
 		static std::string s_Scratch;
 		const ImGuiID id = ImGui::GetID("##v");
 		std::string& text = s_EditingId == id ? s_Editing : (s_Scratch = value);
-		ImGui::SetNextItemWidth(WidthBeforeButton());
+		const bool canEdit = field.assetKind == AssetKind::Material;	// A second button.
+		const float buttonSpace = canEdit ? ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x : 0.f;
+		ImGui::SetNextItemWidth(std::max(WidthBeforeButton() - buttonSpace, 20.f));
 		RSE::Widgets::InputString("##v", text, 0, source.hint);
 		if (ImGui::IsItemActivated())
 		{
@@ -280,6 +290,13 @@ namespace
 			if (s_Names.empty())
 				ImGui::TextDisabled("No files.");
 			ImGui::EndCombo();
+		}
+		if (canEdit)
+		{
+			ImGui::SameLine();
+			if (ImGui::Button(ICON_FA_PEN, ImVec2(ImGui::GetFrameHeight(), 0)))
+				RSE::Editor::Get()->ShowMaterial(value);
+			ImGui::SetItemTooltip(value.empty() ? "Open the Materials window" : "Edit the material");
 		}
 		return changed;
 	}

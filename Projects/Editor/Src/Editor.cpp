@@ -15,6 +15,7 @@
 #include "Windows/Properties.h"
 #include "Windows/HistoryWindow.h"
 #include "Windows/InputWindow.h"
+#include "Windows/MaterialsWindow.h"
 #include "Windows/PhysicsWindow.h"
 #include "Windows/EditorWidgets.h"
 #include "Core/Input.h"
@@ -866,6 +867,7 @@ void RSE::Editor::RegisterEditorWindows()
     RegisterEditorWindow<HistoryWindow>(HistoryWindow::Name);
     RegisterEditorWindow<InputWindow>(InputWindow::Name);
     RegisterEditorWindow<PhysicsWindow>(PhysicsWindow::Name);
+    m_pMaterials = static_cast<MaterialsWindow*>(RegisterEditorWindow<MaterialsWindow>(MaterialsWindow::Name));
 
     for (EditorWindow* pWindow : m_EditorWindows)
         pWindow->GetEnable() = m_PersistentData["Windows"][pWindow->GetName()].Fetch("Active", pWindow->GetEnable());
@@ -1185,6 +1187,57 @@ RS::ECS::Entity RSE::Editor::AddCamera(RS::ECS::Entity parent)
         }
     }
     return entity;
+}
+
+RS::ECS::Entity RSE::Editor::AddLight(RS::LightType type, RS::ECS::Entity parent, std::optional<glm::vec3> worldPosition)
+{
+    const RS::LightComponent light = MakeDefaultLight(type);
+    if (parent.IsNull())
+    {
+        // Above the place, so it lights what is there.
+        if (!worldPosition && m_pCanvas)
+            worldPosition = m_pCanvas->GetCamera().GetFocus();
+        worldPosition = worldPosition.value_or(glm::vec3(0.f)) + glm::vec3(0.f, light.range * 0.25f, 0.f);
+    }
+    const char* pName = type == RS::LightType::Directional ? "Sun" : type == RS::LightType::Point ? "Point Light" : "Spot Light";
+    const RS::ECS::Entity entity = AddEntity(pName, false, parent, worldPosition);
+    if (!entity)
+        return entity;
+    RS::ECS::Registry& registry = GetLevel()->GetRegistry();
+    registry.Add<RS::LightComponent>(entity) = light;
+    if (type != RS::LightType::Point)
+        registry.Get<RS::TransformComponent>(entity).rotation = type == RS::LightType::Spot ? glm::vec3(-90.f, 0.f, 0.f) : glm::vec3(-55.f, 30.f, 0.f);
+    RS::TransformSystem::UpdateSubtree(registry, entity);
+    return entity;
+}
+
+RS::LightComponent RSE::Editor::MakeDefaultLight(RS::LightType type) const
+{
+    RS::LightComponent light;
+    light.type = type;
+    light.intensity = type == RS::LightType::Directional ? 1.f : 4.f; // The light of the others gets weaker with the distance.
+    if (m_pCanvas)
+        light.range = std::max(std::round(m_pCanvas->GetCamera().GetVisibleHeight()), 1.f);
+    return light;
+}
+
+void RSE::Editor::DrawAddLightMenu(RS::ECS::Entity parent, std::optional<glm::vec3> worldPosition)
+{
+    if (!ImGui::BeginMenu(ICON_FA_LIGHTBULB " Add Light"))
+        return;
+    for (const auto& [pLabel, type] : { std::pair{ ICON_FA_SUN " Directional", RS::LightType::Directional },
+        std::pair{ ICON_FA_LIGHTBULB " Point", RS::LightType::Point }, std::pair{ ICON_FA_LIGHTBULB " Spot", RS::LightType::Spot } })
+    {
+        if (ImGui::MenuItem(pLabel))
+            Defer([this, type = type, parent, worldPosition]() { AddLight(type, parent, worldPosition); });
+    }
+    ImGui::EndMenu();
+}
+
+void RSE::Editor::ShowMaterial(const std::string& material)
+{
+    if (m_pMaterials)
+        m_pMaterials->Show(material);
 }
 
 RS::LayerId RSE::Editor::AddLayer()

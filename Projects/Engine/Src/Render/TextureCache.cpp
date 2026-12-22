@@ -7,6 +7,44 @@
 
 namespace RS
 {
+	namespace
+	{
+		// An RGBA8 texture with every mip level down to 1x1, each the average of the one before.
+		RHI::Ref<RHI::Texture> CreateWithMips(const std::string& name, uint32 width, uint32 height, const uint8* pPixels)
+		{
+			std::vector<std::vector<uint8>> mips;	// After the first one.
+			std::vector<RHI::TextureData> data{ { pPixels, (uint64)width * 4 } };
+			const uint8* pSource = pPixels;
+			for (uint32 w = width, h = height; w > 1 || h > 1;)
+			{
+				const uint32 mipWidth = std::max(w / 2, 1u);
+				const uint32 mipHeight = std::max(h / 2, 1u);
+				std::vector<uint8> mip((size_t)mipWidth * mipHeight * 4);
+				for (uint32 y = 0; y < mipHeight; ++y)
+				{
+					for (uint32 x = 0; x < mipWidth; ++x)
+					{
+						const size_t x0 = std::min(x * 2, w - 1), x1 = std::min(x * 2 + 1, w - 1);
+						const size_t y0 = std::min(y * 2, h - 1), y1 = std::min(y * 2 + 1, h - 1);
+						for (size_t channel = 0; channel < 4; ++channel)
+						{
+							const uint32 sum = pSource[(y0 * w + x0) * 4 + channel] + pSource[(y0 * w + x1) * 4 + channel] +
+								pSource[(y1 * w + x0) * 4 + channel] + pSource[(y1 * w + x1) * 4 + channel];
+							mip[((size_t)y * mipWidth + x) * 4 + channel] = (uint8)((sum + 2) / 4);
+						}
+					}
+				}
+				mips.push_back(std::move(mip));
+				pSource = mips.back().data();
+				data.push_back({ pSource, (uint64)mipWidth * 4 });
+				w = mipWidth;
+				h = mipHeight;
+			}
+			return RHI::GetDevice()->CreateTexture(RHI::TextureDesc::Texture2D(name + " (Mips)", width, height, Format::RGBA8_UNORM,
+				RHI::TextureUsage::ShaderResource, (uint32)data.size()), data.data(), (uint32)data.size());
+		}
+	}
+
 	const RHI::Ref<RHI::Texture>& TextureCache::Get(const std::string& name)
 	{
 		if (!name.empty() && name[0] == '@')
@@ -18,7 +56,21 @@ namespace RS
 		auto it = m_Files.find(name);
 		if (it != m_Files.end())
 			return it->second;
+		return m_Files[name] = Load(name, false);
+	}
 
+	const RHI::Ref<RHI::Texture>& TextureCache::GetWithMips(const std::string& name)
+	{
+		if (!name.empty() && name[0] == '@')
+			return Get(name);
+		auto it = m_FilesWithMips.find(name);
+		if (it != m_FilesWithMips.end())
+			return it->second;
+		return m_FilesWithMips[name] = Load(name, true);
+	}
+
+	RHI::Ref<RHI::Texture> TextureCache::Load(const std::string& name, bool withMips)
+	{
 		RHI::Ref<RHI::Texture> pTexture;
 		// The application's assets first, then the engine's.
 		const bool inProject = std::filesystem::exists(Engine::GetDataFilePath(false) + RS_TEXTURE_PATH + name);
@@ -27,13 +79,18 @@ namespace RS
 		if (inProject || inEngine)
 			pImage = CorePlatform::LoadImageData(name, Format::RGBA8_UNORM, CorePlatform::ImageFlag::NONE, inEngine);
 		if (pImage && pImage->pData)
-			pTexture = RHI::GetDevice()->CreateTexture2D(name, pImage->width, pImage->height, pImage->format, pImage->pData);
+		{
+			if (withMips && pImage->format == Format::RGBA8_UNORM)
+				pTexture = CreateWithMips(name, pImage->width, pImage->height, pImage->pData);
+			else
+				pTexture = RHI::GetDevice()->CreateTexture2D(name, pImage->width, pImage->height, pImage->format, pImage->pData);
+		}
 		if (!pTexture)
 		{
 			RS_LOG_WARNING("Could not load the texture '{}'. It is drawn magenta.", name);
 			pTexture = GetMissing();
 		}
-		return m_Files[name] = std::move(pTexture);
+		return pTexture;
 	}
 
 	void TextureCache::SetNamed(const std::string& name, const RHI::Ref<RHI::Texture>& pTexture)
@@ -68,6 +125,7 @@ namespace RS
 	void TextureCache::Clear()
 	{
 		m_Files.clear();
+		m_FilesWithMips.clear();
 		m_Named.clear();
 		m_pWhite.reset();
 		m_pMissing.reset();

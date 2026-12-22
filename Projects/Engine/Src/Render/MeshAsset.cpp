@@ -49,7 +49,42 @@ namespace RS
 			boundsMin = glm::min(boundsMin, position);
 			boundsMax = glm::max(boundsMax, position);
 		}
+		ComputeTangents();
 		return true;
+	}
+
+	void MeshAsset::ComputeTangents()
+	{
+		// Each vertex gets the average of its triangles' tangents, made perpendicular to its normal.
+		std::vector<glm::vec3> tangents(positions.size(), glm::vec3(0.f));
+		std::vector<glm::vec3> bitangents(positions.size(), glm::vec3(0.f));
+		for (size_t i = 0; i < indices.size(); i += 3)
+		{
+			const uint32 triangle[3] = { indices[i], indices[i + 1], indices[i + 2] };
+			const glm::vec3 edge1 = positions[triangle[1]] - positions[triangle[0]];
+			const glm::vec3 edge2 = positions[triangle[2]] - positions[triangle[0]];
+			const glm::vec2 uv1 = attributes[triangle[1]].uv - attributes[triangle[0]].uv;
+			const glm::vec2 uv2 = attributes[triangle[2]].uv - attributes[triangle[0]].uv;
+			const float area = uv1.x * uv2.y - uv2.x * uv1.y;
+			if (area == 0.f)
+				continue; // The texture is not spread over it.
+			const float sign = area < 0.f ? -1.f : 1.f;
+			for (uint32 vertex : triangle) // Larger triangles count for more.
+			{
+				tangents[vertex] += (edge1 * uv2.y - edge2 * uv1.y) * sign;
+				bitangents[vertex] += (edge2 * uv1.x - edge1 * uv2.x) * sign;
+			}
+		}
+		for (size_t i = 0; i < attributes.size(); ++i)
+		{
+			const float normalLength = glm::length(attributes[i].normal);
+			const glm::vec3 normal = normalLength > 0.f ? attributes[i].normal / normalLength : glm::vec3(0.f, 1.f, 0.f);
+			glm::vec3 tangent = tangents[i] - normal * glm::dot(normal, tangents[i]);
+			if (glm::dot(tangent, tangent) <= 1e-12f * glm::dot(tangents[i], tangents[i]) || glm::dot(tangent, tangent) == 0.f)
+				tangent = glm::cross(normal, std::abs(normal.x) < 0.9f ? glm::vec3(1.f, 0.f, 0.f) : glm::vec3(0.f, 1.f, 0.f)); // Any will do.
+			tangent = glm::normalize(tangent);
+			attributes[i].tangent = glm::vec4(tangent, glm::dot(glm::cross(normal, tangent), bitangents[i]) < 0.f ? -1.f : 1.f);
+		}
 	}
 
 	MeshAsset MeshAsset::FromTriangles(const std::string& name, const std::vector<glm::vec3>& positions, const std::vector<MeshAttribute>& attributes)
@@ -142,6 +177,12 @@ namespace RS
 				attributes[i].uv = { v.uv.x, v.uv.y };
 			}
 			*pMesh = FromTriangles(path, positions, attributes);
+			// An index for each vertex that was loaded, in the same order: the parts are ranges of indices.
+			for (const Mesh::Part& part : pLoaded->parts)
+			{
+				pMesh->submeshes.push_back({ part.firstVertex, part.vertexCount, (uint32)pMesh->materialSlots.size() });
+				pMesh->materialSlots.push_back(part.material);
+			}
 		}
 		pMesh->name = path;
 		if (!pMesh->Finalize())

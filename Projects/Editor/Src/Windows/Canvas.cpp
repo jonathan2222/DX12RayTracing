@@ -2,7 +2,7 @@
 #include "Canvas.h"
 
 #include "../Editor.h"
-#include "ColliderOverlay.h"
+#include "LightOverlay.h"
 #include "EditorWidgets.h"
 #include "Core/Display.h"
 #include "Core/Remote/RemoteControl.h"
@@ -239,7 +239,10 @@ void RSE::Canvas::Render()
 		if (m_ShowColliders)
 			DrawColliders(overlay, *pLevel);
 		if (selection.kind == EditorSelection::Kind::Entity && pLevel->IsValid(selection.entity))
+		{
 			DrawCollider(overlay, *pLevel, selection.entity, 2.f);
+			DrawLight(overlay, *pLevel, selection.entity, 1.5f);
+		}
 	}
 	DrawSelection(pDrawList);
 	if (Level* pLevel = Editor::Get()->GetLevel(); pLevel && pLevel->GetEntityCount() == 0)
@@ -491,6 +494,7 @@ void RSE::Canvas::DrawContextMenu()
 	if (ImGui::MenuItem(ICON_FA_VIDEO " Add Camera"))
 		pEditor->Defer([pEditor]() { pEditor->AddCamera(); });
 	ImGui::SetItemTooltip("Add a camera that sees what the Canvas shows.");
+	pEditor->DrawAddLightMenu(ECS::NullEntity, world);
 
 	const EditorSelection& selection = pEditor->GetSelection();
 	if (selection.kind == EditorSelection::Kind::Entity)
@@ -590,19 +594,30 @@ void RSE::Canvas::DrawEntityMarkers(ImDrawList* pDrawList) const
 	pLevel->ForEachInDrawOrder([&](ECS::Entity entity, const Layer& layer, uint32)
 		{
 			const bool isCamera = registry.Has<CameraComponent>(entity);
-			if (!layer.visible || (registry.Has<SpriteComponent>(entity) && !isCamera))
+			const LightComponent* pLight = registry.TryGet<LightComponent>(entity);
+			if (!layer.visible || (registry.Has<SpriteComponent>(entity) && !isCamera && !pLight))
 				return;
 			const WorldTransformComponent* pWorld = registry.TryGet<WorldTransformComponent>(entity);
 			glm::vec2 pixel;
 			if (!pWorld || !m_Camera.WorldToViewport(glm::vec3(pWorld->matrix[3]), pixel))
 				return;
 			const ImVec2 p = ViewportToScreen(pixel);
+			const auto drawIcon = [&](const char* pIcon, ImU32 color)
+				{
+					const ImVec2 size = ImGui::CalcTextSize(pIcon);
+					const ImVec2 position(p.x - size.x * 0.5f, p.y - size.y * 0.5f);
+					pDrawList->AddText(ImVec2(position.x + 1.f, position.y + 1.f), IM_COL32(0, 0, 0, 200), pIcon);
+					pDrawList->AddText(position, color, pIcon);
+				};
 			if (isCamera)
 			{
-				const ImVec2 size = ImGui::CalcTextSize(ICON_FA_VIDEO);
-				const ImVec2 position(p.x - size.x * 0.5f, p.y - size.y * 0.5f);
-				pDrawList->AddText(ImVec2(position.x + 1.f, position.y + 1.f), IM_COL32(0, 0, 0, 200), ICON_FA_VIDEO);
-				pDrawList->AddText(position, entity == activeCamera ? IM_COL32(255, 255, 255, 230) : IM_COL32(150, 150, 160, 200), ICON_FA_VIDEO);
+				drawIcon(ICON_FA_VIDEO, entity == activeCamera ? IM_COL32(255, 255, 255, 230) : IM_COL32(150, 150, 160, 200));
+				return;
+			}
+			if (pLight)
+			{
+				drawIcon(pLight->type == LightType::Directional ? ICON_FA_SUN : ICON_FA_LIGHTBULB, pLight->enabled
+					? ImGui::GetColorU32(ImVec4(pLight->color.r, pLight->color.g, pLight->color.b, 0.95f)) : IM_COL32(150, 150, 160, 200));
 				return;
 			}
 			const float r = 5.f;
@@ -915,7 +930,7 @@ RSE::Canvas::PickResult RSE::Canvas::PickEntity(const glm::vec2& viewportPixel) 
 				if (m_Camera.WorldToViewport(glm::vec3(pWorld->matrix[3]), pixel))
 				{
 					const float pixelDistance = glm::length(pixel - viewportPixel);
-					const float radius = registry.Has<CameraComponent>(entity) ? s_CameraPickRadius : s_MarkerPickRadius;
+					const float radius = registry.Has<CameraComponent>(entity) || registry.Has<LightComponent>(entity) ? s_CameraPickRadius : s_MarkerPickRadius;
 					if (pixelDistance <= radius && pixelDistance <= nearestMarkerDistance)
 					{
 						nearestMarkerDistance = pixelDistance;

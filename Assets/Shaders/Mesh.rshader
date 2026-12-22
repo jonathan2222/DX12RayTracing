@@ -1,11 +1,16 @@
-// Meshes of a level (Scene/MeshRenderer.cpp), instanced: one indirect draw per batch (mesh, submesh, texture).
+// Meshes of a level (Scene/MeshRenderer.cpp), instanced: one indirect draw per batch (mesh, submesh, material).
 // Vertices are fetched from the MeshRegistry's shared buffers: there is no vertex buffer or input layout.
 // SV_VertexID walks the submesh's indices, SV_InstanceID the batch's visible instances that MeshCull.rshader wrote.
-// The values (viewProjection, lightDirection, ambient, vertexOffset, indexOffset, firstInstance, shadowBias) come from
-// MeshBindings in MeshRenderer.cpp.
-// With RS_RAYTRACED_SHADOWS defined (GPUs with inline ray tracing), lit pixels trace a ray towards the light against
-// 'scene', the top level acceleration structure of the meshes: a hit puts the pixel in shadow. When 'scene' is not
-// set the shader gets an empty structure, so nothing is in shadow.
+// The values (viewProjection, eye, the ambient light, the offsets and the material) come from MeshBindings in
+// MeshRenderer.cpp.
+//
+// Colors are linear, and the result is HDR: Tonemap.rshader makes it the picture. Alpha is 1 where a mesh is.
+// Light has the unit "how bright a white surface facing it gets", so there is no 1/pi in the diffuse part, and the
+// specular part is multiplied with pi.
+//
+// With RS_RAYTRACED_SHADOWS defined (GPUs with inline ray tracing), a ray is traced towards each light that reaches the
+// pixel and casts shadows, against 'scene', the top level acceleration structure of the meshes. When 'scene' is not set
+// the shader gets an empty structure, so nothing is in shadow.
 
 // One per mesh instance and batch, written by MeshRenderer::Extract (GpuMeshInstance and GpuMeshBatch in
 // Scene/MeshRenderer.cpp; the layouts must match). The world matrix is stored as its three top rows.
@@ -14,24 +19,31 @@ struct MeshInstance
     float4 world0;
     float4 world1;
     float4 world2;
-    float4 color;
+    float4 color;           // Linear.
     uint batch;
     uint flags;             // 1: casts shadows.
     uint2 padding;
-};
-
-struct MeshBatch
-{
-    float3 boundsCenter;    // Local space bounds of the mesh.
-    uint firstInstance;     // Where the batch's visible instances start in 'visible'.
-    float3 boundsExtents;
-    uint indexCount;
 };
 
 struct MeshAttribute
 {
     float3 normal;
     float2 uv;
+    float4 tangent;
+};
+
+// GpuLight in Scene/MeshRenderer.cpp.
+struct Light
+{
+    float3 position;
+    float range;
+    float3 direction;       // Where it shines.
+    uint type;              // 0: directional, 1: point, 2: spot.
+    float3 color;
+    uint castShadows;
+    float cosOuter;
+    float coneScale;
+    float2 padding;
 };
 
 bindings MeshBindings
@@ -41,17 +53,24 @@ bindings MeshBindings
     StructuredBuffer<uint> indices;
     StructuredBuffer<MeshInstance> instances;
     StructuredBuffer<uint> visible;
-    Texture2D<float4> albedo;
+    StructuredBuffer<Light> lights;
+    Texture2D<float4> baseColorTexture;
+    Texture2D<float4> metallicRoughnessTexture;
+    Texture2D<float4> normalTexture;
+    Texture2D<float4> emissiveTexture;
     RaytracingAccelerationStructure scene;
 }
+
+static const float PI = 3.14159265;
 
 struct PSInput
 {
     float4 position : SV_POSITION;
     float3 normal : NORMAL;
+    float4 tangent : TANGENT;
     float3 worldPosition : WORLD_POSITION;
     float2 uv : UV;
-    nointerpolation float4 color : COLOR;
+    nointerpolation float3 color : COLOR;
 };
 
 PSInput VertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
@@ -61,37 +80,142 @@ PSInput VertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     const uint vertex = vertexOffset + indices[indexOffset + vertexId];
     const MeshAttribute attribute = attributes[vertex];
 
+    // Normals stay perpendicular to a surface that is scaled more in one direction with the cofactors of the matrix.
+    const float3x3 cofactors = float3x3(cross(world[1].xyz, world[2].xyz), cross(world[2].xyz, world[0].xyz), cross(world[0].xyz, world[1].xyz));
+    const float side = dot(world[0].xyz, cofactors[0]) < 0.0 ? -1.0 : 1.0; // Mirrored?
+
     PSInput result;
     const float3 worldPosition = mul(world, float4(positions[vertex], 1.0));
     result.position = mul(viewProjection, float4(worldPosition, 1.0));
     result.worldPosition = worldPosition;
-    result.normal = mul((float3x3)world, attribute.normal);
-    result.uv = float2(attribute.uv.x, 1.0 - attribute.uv.y); // Model files have V going up, textures have rows going down.
-    result.color = instance.color;
+    const float3 normal = mul(cofactors, attribute.normal) * side;
+    result.normal = normal * rsqrt(max(dot(normal, normal), 1e-30));
+    result.tangent = float4(mul((float3x3)world, attribute.tangent.xyz), attribute.tangent.w * side);
+    result.uv = float2(attribute.uv.x, 1.0 - attribute.uv.y) * tiling; // Model files have V going up, textures have rows going down.
+    result.color = instance.color.rgb;
     return result;
+}
+
+float3 SRGBToLinear(float3 color)
+{
+    return color <= 0.04045 ? color / 12.92 : pow(max((color + 0.055) / 1.055, 0.0), 2.4);
+}
+
+// How much of the light along 'direction' is reflected towards the eye: GGX with Smith visibility and Schlick's Fresnel,
+// times pi and the cosine.
+float3 GetSpecular(float3 normal, float3 toEye, float3 toLight, float3 reflectance, float alpha, float cosLight, float cosEye)
+{
+    const float3 halfway = normalize(toEye + toLight);
+    const float cosNormal = saturate(dot(normal, halfway));
+    const float alpha2 = alpha * alpha;
+    const float d = cosNormal * cosNormal * (alpha2 - 1.0) + 1.0;
+    const float distribution = alpha2 / (d * d);
+    const float visibility = 0.5 / (cosLight * sqrt(cosEye * cosEye * (1.0 - alpha2) + alpha2) + cosEye * sqrt(cosLight * cosLight * (1.0 - alpha2) + alpha2));
+    const float3 fresnel = reflectance + (1.0 - reflectance) * pow(1.0 - saturate(dot(toEye, halfway)), 5.0);
+    return distribution * visibility * fresnel * cosLight;
+}
+
+// The reflection of light that comes from everywhere (Karis, "Physically Based Shading on Mobile").
+float3 GetAmbientSpecular(float3 reflectance, float roughnessValue, float cosEye)
+{
+    const float4 r = roughnessValue * float4(-1.0, -0.0275, -0.572, 0.022) + float4(1.0, 0.0425, 1.04, -0.04);
+    const float a = min(r.x * r.x, exp2(-9.28 * cosEye)) * r.x + r.y;
+    const float2 scaleBias = float2(-1.04, 1.04) * a + r.zw;
+    return max(reflectance * scaleBias.x + scaleBias.y, 0.0);
+}
+
+float3 GetAmbient(float3 direction)
+{
+    return lerp(ambientGround, ambientSky, direction.y * 0.5 + 0.5);
+}
+
+bool IsInShadow(float3 position, float3 toLight, float distanceToLight)
+{
+#ifdef RS_RAYTRACED_SHADOWS
+    RayDesc ray;
+    ray.Origin = position;
+    ray.Direction = toLight;
+    ray.TMin = 0.0;
+    ray.TMax = distanceToLight;
+    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> query;
+    query.TraceRayInline(scene, RAY_FLAG_NONE, 0xFF, ray);
+    query.Proceed();
+    return query.CommittedStatus() != COMMITTED_NOTHING;
+#else
+    return false;
+#endif
 }
 
 float4 PixelMain(PSInput input) : SV_TARGET
 {
-    // Lit by the stored normals, whatever the winding: faces turned away from the light get the ambient light only.
-    const float3 normal = normalize(input.normal);
-    float diffuse = max(dot(normal, -lightDirection), 0.0);
-#ifdef RS_RAYTRACED_SHADOWS
-    if (diffuse > 0.0)
+    const float3 toEyeVector = eye.xyz - input.worldPosition * eye.w;
+    const float3 toEye = normalize(toEyeVector);
+
+    // The side that is seen is lit, whatever the winding: model files do not agree on it, and planes have two sides.
+    float3 faceNormal = cross(ddx(input.worldPosition), ddy(input.worldPosition));
+    if (dot(faceNormal, toEye) < 0.0)
+        faceNormal = -faceNormal;
+    float3 surfaceNormal = normalize(input.normal);
+    const bool isBack = dot(surfaceNormal, faceNormal) < 0.0;
+    if (isBack)
+        surfaceNormal = -surfaceNormal;
+
+    float3 normal = surfaceNormal;
+    if (normalStrength != 0.0)
     {
-        // Start a little off the surface, towards the light, so the ray does not hit the triangle it starts on.
-        RayDesc ray;
-        ray.Origin = input.worldPosition + normal * shadowBias;
-        ray.Direction = -lightDirection;
-        ray.TMin = 0.0;
-        ray.TMax = 10000.0;
-        RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> query;
-        query.TraceRayInline(scene, RAY_FLAG_NONE, 0xFF, ray);
-        query.Proceed();
-        if (query.CommittedStatus() != COMMITTED_NOTHING)
-            diffuse = 0.0;
+        const float3 tangent = normalize(input.tangent.xyz - surfaceNormal * dot(surfaceNormal, input.tangent.xyz));
+        const float3 bitangent = cross(surfaceNormal, tangent) * (isBack ? -input.tangent.w : input.tangent.w);
+        float2 bump = (normalTexture.Sample(AnisotropicWrapSampler, input.uv).xy * 255.0 - 128.0) / 127.0; // 128 is exactly flat.
+        const float up = sqrt(saturate(1.0 - dot(bump, bump)));
+        bump *= normalStrength;
+        normal = normalize(tangent * bump.x + bitangent * bump.y + surfaceNormal * max(up, 0.01));
     }
-#endif
-    const float4 baseColor = albedo.Sample(LinearWrapSampler, input.uv) * input.color;
-    return float4(baseColor.rgb * saturate(ambient + diffuse), baseColor.a);
+
+    const float3 color = SRGBToLinear(baseColorTexture.Sample(AnisotropicWrapSampler, input.uv).rgb) * baseColor * input.color;
+    const float4 metallicRoughness = metallicRoughnessTexture.Sample(AnisotropicWrapSampler, input.uv);
+    const float metal = metallic * metallicRoughness.b;
+    const float rough = max(roughness * metallicRoughness.g, 0.045); // Smoother makes highlights smaller than a pixel.
+    const float3 diffuseColor = color * (1.0 - metal);
+    const float3 reflectance = lerp(0.04, color, metal);
+    const float cosEye = max(abs(dot(normal, toEye)), 1e-4);
+
+    float3 result = diffuseColor * GetAmbient(normal) + GetAmbientSpecular(reflectance, rough, cosEye) * GetAmbient(reflect(-toEye, normal));
+    result += SRGBToLinear(emissiveTexture.Sample(AnisotropicWrapSampler, input.uv).rgb) * emissive;
+
+    // Shadow rays start a little off the surface, so they do not hit the triangle they start on. Positions far away are
+    // less exact.
+    const float bias = max(shadowBias, length(toEyeVector) * eye.w * 0.0005);
+    const float3 shadowOrigin = input.worldPosition + surfaceNormal * bias;
+    for (uint i = 0; i < lightCount; ++i)
+    {
+        const Light light = lights[i];
+        float3 toLight = -light.direction;
+        float distanceToLight = 100000.0;
+        float strength = 1.0;
+        if (light.type != 0)
+        {
+            const float3 toLightVector = light.position - input.worldPosition;
+            distanceToLight = length(toLightVector);
+            if (distanceToLight >= light.range)
+                continue;
+            toLight = toLightVector / max(distanceToLight, 1e-6);
+            // Relative to the range, so a scene ten times as large looks the same. It ends smoothly at the range.
+            const float relative2 = pow(distanceToLight / light.range, 2.0);
+            const float window = saturate(1.0 - relative2 * relative2);
+            strength = window * window / (1.0 + 16.0 * relative2);
+            if (light.type == 2)
+            {
+                const float cone = saturate((dot(-toLight, light.direction) - light.cosOuter) * light.coneScale);
+                strength *= cone * cone * (3.0 - 2.0 * cone);
+            }
+        }
+        const float cosLight = saturate(dot(normal, toLight));
+        // Bumps do not catch light from behind the surface.
+        if (cosLight <= 0.0 || strength <= 0.0 || dot(surfaceNormal, toLight) <= 0.0)
+            continue;
+        if (light.castShadows != 0 && IsInShadow(shadowOrigin, toLight, distanceToLight))
+            continue;
+        result += (diffuseColor * cosLight + GetSpecular(normal, toEye, toLight, reflectance, rough * rough, cosLight, cosEye)) * light.color * strength;
+    }
+    return float4(min(result, 60000.0), 1.0); // What a 16 bit float can hold.
 }

@@ -28,7 +28,9 @@ namespace RS
 			SceneTarget target{ "Game", MakeCameraView(level, FindActiveCamera(level), aspect), pColor, pDepth };
 			sceneRenderer.Render(Renderer::Get()->GetGraph(), &level, { target });
 
-		Meshes are drawn first, so transparent sprites blend over them. Text comes last.
+		Meshes are drawn first, into an HDR texture that is then tone mapped onto the target (Tonemap.rshader) with the level's
+		exposure. Transparent sprites blend over them, and text comes last. Without meshes that first part is left out. The
+		clear color, sprites and text are shown as they are.
 	*/
 	class SceneRenderer
 	{
@@ -46,7 +48,10 @@ namespace RS
 		const SpriteRenderer& GetSpriteRenderer() const { return m_SpriteRenderer; }
 
 	private:
+		static constexpr Format HdrFormat = Format::RGBA16_FLOAT;
+
 		MeshRenderer	m_MeshRenderer;
 		SpriteRenderer	m_SpriteRenderer;
+		RHI::Ref<RHI::GraphicsPipeline> m_pTonemapPipeline;
 	};
 }

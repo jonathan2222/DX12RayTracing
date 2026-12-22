@@ -76,11 +76,29 @@ namespace RS
 	struct MeshComponent
 	{
 		std::string	mesh = "@Cube";					// "@Cube", "@Sphere", "@Plane", or an FBX file in the Models folder.
+		std::vector<std::string> materials;			// One per material slot of the mesh (Render/Material.h). A slot after the
+													// last one uses that. Empty, all or one: 'texture' and 'color' alone.
 		std::string	texture;						// File in the Textures folder, or an application texture ("@Name").
-													// Empty: plain color.
-		glm::vec4	color = glm::vec4(1.f);			// Multiplied with the texture.
+													// Empty: plain color. Not used with a material.
+		glm::vec4	color = glm::vec4(1.f);			// Multiplied with the material or the texture. Meshes are opaque.
 		bool		castShadows = true;				// Ray traced shadows (MeshRenderer).
 		bool		visible = true;
+	};
+
+	enum class LightType : uint8 { Directional, Point, Spot };
+
+	// Lights the meshes of the level (Scene/Lighting.h). It shines along the entity's -Z axis, as a camera looks. Only in
+	// visible layers. A level without any has a default sun.
+	struct LightComponent
+	{
+		LightType	type = LightType::Point;
+		glm::vec3	color = glm::vec3(1.f);
+		float		intensity = 1.f;				// 1 lights a white surface fully.
+		float		range = 10.f;					// Point and spot: its light has faded to nothing there. World units.
+		float		innerAngle = 30.f;				// Spot, in degrees from side to side: full brightness inside,
+		float		outerAngle = 45.f;				// none outside.
+		bool		castShadows = true;
+		bool		enabled = true;
 	};
 
 	// What the player can see the level through (Scene/Camera.h). It looks along the entity's -Z axis with +Y up; the

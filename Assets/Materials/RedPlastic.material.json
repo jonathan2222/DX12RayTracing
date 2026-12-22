@@ -1,0 +1,8 @@
+{
+	"format": "RSMaterial",
+	"material": {
+		"Base Color": [0.8, 0.12, 0.1],
+		"Roughness": 0.2
+	},
+	"version": 1
+}

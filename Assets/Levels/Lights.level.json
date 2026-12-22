@@ -1,0 +1,411 @@
+{
+	"format": "RSLevel",
+	"layers": [
+		{
+			"entities": [
+				{
+					"components": {
+						"Camera": {
+							"Active": true,
+							"Clear Color": [
+								0.05000000074505806,
+								0.05999999865889549,
+								0.10000000149011612
+							],
+							"Far": 10000.0,
+							"Field Of View": 60.0,
+							"Near": 0.10000000149011612,
+							"Orthographic": false,
+							"Orthographic Size": 1080.0,
+							"Priority": 0
+						},
+						"Transform": {
+							"Position": [
+								0.0,
+								5.0,
+								11.0
+							],
+							"Rotation": [
+								-22.0,
+								0.0,
+								0.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						}
+					},
+					"id": 8167162640167310,
+					"name": "Camera"
+				},
+				{
+					"components": {
+						"Mesh": {
+							"Cast Shadows": true,
+							"Color": [
+								1.0,
+								1.0,
+								1.0,
+								1.0
+							],
+							"Materials": [
+								"Tiles.material.json"
+							],
+							"Mesh": "@Plane",
+							"Texture": "",
+							"Visible": true
+						},
+						"Transform": {
+							"Position": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Rotation": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Scale": [
+								16.0,
+								1.0,
+								16.0
+							]
+						}
+					},
+					"id": 1027764700639680,
+					"name": "Floor"
+				},
+				{
+					"components": {
+						"Mesh": {
+							"Cast Shadows": true,
+							"Color": [
+								1.0,
+								1.0,
+								1.0,
+								1.0
+							],
+							"Materials": [
+								"Gold.material.json"
+							],
+							"Mesh": "@Sphere",
+							"Texture": "",
+							"Visible": true
+						},
+						"Transform": {
+							"Position": [
+								-3.0,
+								1.0,
+								0.0
+							],
+							"Rotation": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Scale": [
+								2.0,
+								2.0,
+								2.0
+							]
+						}
+					},
+					"id": 8992398426778418,
+					"name": "Gold Ball"
+				},
+				{
+					"components": {
+						"Mesh": {
+							"Cast Shadows": true,
+							"Color": [
+								1.0,
+								1.0,
+								1.0,
+								1.0
+							],
+							"Materials": [
+								"RedPlastic.material.json"
+							],
+							"Mesh": "@Sphere",
+							"Texture": "",
+							"Visible": true
+						},
+						"Transform": {
+							"Position": [
+								0.0,
+								1.0,
+								0.0
+							],
+							"Rotation": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Scale": [
+								2.0,
+								2.0,
+								2.0
+							]
+						}
+					},
+					"id": 512400031536354,
+					"name": "Plastic Ball"
+				},
+				{
+					"components": {
+						"Mesh": {
+							"Cast Shadows": true,
+							"Color": [
+								1.0,
+								1.0,
+								1.0,
+								1.0
+							],
+							"Materials": [
+								"Wood.material.json",
+								"Gold.material.json"
+							],
+							"Mesh": "Barrel.fbx",
+							"Texture": "",
+							"Visible": true
+						},
+						"Transform": {
+							"Position": [
+								3.0,
+								1.0,
+								0.0
+							],
+							"Rotation": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						}
+					},
+					"id": 944807465174175,
+					"name": "Barrel"
+				},
+				{
+					"components": {
+						"Mesh": {
+							"Cast Shadows": true,
+							"Color": [
+								1.0,
+								1.0,
+								1.0,
+								1.0
+							],
+							"Materials": [
+								"Glow.material.json"
+							],
+							"Mesh": "@Cube",
+							"Texture": "",
+							"Visible": true
+						},
+						"Transform": {
+							"Position": [
+								-5.0,
+								0.5,
+								-3.0
+							],
+							"Rotation": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						}
+					},
+					"id": 6140985190219890,
+					"name": "Glowing Cube"
+				},
+				{
+					"components": {
+						"Mesh": {
+							"Cast Shadows": true,
+							"Color": [
+								1.0,
+								1.0,
+								1.0,
+								1.0
+							],
+							"Materials": [],
+							"Mesh": "@Cube",
+							"Texture": "flyToYourDream.jpg",
+							"Visible": true
+						},
+						"Transform": {
+							"Position": [
+								5.5,
+								1.5,
+								-3.0
+							],
+							"Rotation": [
+								0.0,
+								-20.0,
+								0.0
+							],
+							"Scale": [
+								3.0,
+								3.0,
+								3.0
+							]
+						}
+					},
+					"id": 5505141341044033,
+					"name": "Test Picture"
+				},
+				{
+					"components": {
+						"Light": {
+							"Cast Shadows": true,
+							"Color": [
+								1.0,
+								0.9300000071525574,
+								0.800000011920929
+							],
+							"Enabled": true,
+							"Inner Angle": 30.0,
+							"Intensity": 0.6000000238418579,
+							"Outer Angle": 45.0,
+							"Range": 10.0,
+							"Type": "Directional"
+						},
+						"Transform": {
+							"Position": [
+								0.0,
+								6.0,
+								-4.0
+							],
+							"Rotation": [
+								-50.0,
+								35.0,
+								0.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						}
+					},
+					"id": 4573409491394491,
+					"name": "Sun"
+				},
+				{
+					"components": {
+						"Light": {
+							"Cast Shadows": true,
+							"Color": [
+								0.30000001192092896,
+								0.6000000238418579,
+								1.0
+							],
+							"Enabled": true,
+							"Inner Angle": 30.0,
+							"Intensity": 2.0,
+							"Outer Angle": 45.0,
+							"Range": 7.0,
+							"Type": "Point"
+						},
+						"Transform": {
+							"Position": [
+								-1.5,
+								2.0,
+								2.0
+							],
+							"Rotation": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						}
+					},
+					"id": 1733480927890798,
+					"name": "Blue Lamp"
+				},
+				{
+					"components": {
+						"Light": {
+							"Cast Shadows": true,
+							"Color": [
+								1.0,
+								0.6000000238418579,
+								0.30000001192092896
+							],
+							"Enabled": true,
+							"Inner Angle": 25.0,
+							"Intensity": 4.0,
+							"Outer Angle": 40.0,
+							"Range": 10.0,
+							"Type": "Spot"
+						},
+						"Transform": {
+							"Position": [
+								4.0,
+								5.0,
+								4.0
+							],
+							"Rotation": [
+								-50.0,
+								15.0,
+								0.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						}
+					},
+					"id": 6593600218915708,
+					"name": "Spot"
+				}
+			],
+			"locked": false,
+			"name": "Default",
+			"visible": true
+		}
+	],
+	"name": "Lights",
+	"settings": {
+		"dimension": "3D",
+		"gravity": [
+			0.0,
+			-9.8100004196167,
+			0.0
+		],
+		"lighting": {
+			"Ambient Intensity": 0.15000000596046448,
+			"Exposure": 0.0,
+			"Ground Color": [
+				0.30000001192092896,
+				0.25,
+				0.20000000298023224
+			],
+			"Sky Color": [
+				0.44999998807907104,
+				0.550000011920929,
+				0.75
+			]
+		}
+	},
+	"version": 3
+}

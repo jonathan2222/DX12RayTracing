@@ -5,10 +5,13 @@
 #include "Core/JobSystem.h"
 #include "Graphics/RenderCore.h"
 #include "Profiler/Profiler.h"
+#include "Render/Material.h"
 #include "Render/Renderer.h"
 #include "Scene/Components.h"
+#include "Scene/Lighting.h"
 
 #include <bit>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <unordered_map>
@@ -41,6 +44,33 @@ namespace RS
 		};
 		static_assert(sizeof(GpuMeshBatch) == 32);
 
+		// The layout of Light in Mesh.rshader.
+		struct GpuLight
+		{
+			glm::vec3 position;
+			float range;
+			glm::vec3 direction;
+			uint32 type;			// LightType.
+			glm::vec3 color;
+			uint32 castShadows;
+			float cosOuter;
+			float coneScale;		// 1 / (cosInner - cosOuter)
+			float padding[2];
+		};
+		static_assert(sizeof(GpuLight) == 64);
+
+		std::vector<GpuLight> MakeGpuLights(const std::vector<SceneLight>& lights)
+		{
+			std::vector<GpuLight> gpuLights;
+			gpuLights.reserve(lights.size());
+			for (const SceneLight& light : lights)
+			{
+				gpuLights.push_back({ light.position, light.range, light.direction, (uint32)light.type, light.color, light.castShadows ? 1u : 0u,
+					light.cosOuter, 1.f / std::max(light.cosInner - light.cosOuter, 1e-4f), {} });
+			}
+			return gpuLights;
+		}
+
 		constexpr uint32 ArgsStride = 16; // { vertexCountPerInstance, instanceCount, startVertex, startInstance }
 
 		// The layout of RaytracingBatch in MeshRaytracingInstances.rshader.
@@ -64,15 +94,27 @@ namespace RS
 			RSE_BUFFER_BINDING(indices);
 			RSE_BUFFER_BINDING(instances);
 			RSE_BUFFER_BINDING(visible);
-			RSE_TEXTURE_BINDING(albedo);
+			RSE_BUFFER_BINDING(lights);
+			RSE_TEXTURE_BINDING(baseColorTexture);
+			RSE_TEXTURE_BINDING(metallicRoughnessTexture);
+			RSE_TEXTURE_BINDING(normalTexture);
+			RSE_TEXTURE_BINDING(emissiveTexture);
 			RSE_ACCELERATION_STRUCTURE_BINDING(scene);
 			RSE_SCALAR_BINDING(glm::mat4, viewProjection);
-			RSE_SCALAR_BINDING(glm::vec3, lightDirection);
-			RSE_SCALAR_BINDING(float, ambient);
+			RSE_SCALAR_BINDING(glm::vec4, eye);
+			RSE_SCALAR_BINDING(glm::vec3, ambientSky);
+			RSE_SCALAR_BINDING(uint32, lightCount);
+			RSE_SCALAR_BINDING(glm::vec3, ambientGround);
+			RSE_SCALAR_BINDING(float, shadowBias);
 			RSE_SCALAR_BINDING(uint32, vertexOffset);
 			RSE_SCALAR_BINDING(uint32, indexOffset);
 			RSE_SCALAR_BINDING(uint32, firstInstance);
-			RSE_SCALAR_BINDING(float, shadowBias);
+			RSE_SCALAR_BINDING(float, metallic);
+			RSE_SCALAR_BINDING(glm::vec3, baseColor);
+			RSE_SCALAR_BINDING(float, roughness);
+			RSE_SCALAR_BINDING(glm::vec3, emissive);
+			RSE_SCALAR_BINDING(float, normalStrength);
+			RSE_SCALAR_BINDING(glm::vec2, tiling);
 		};
 
 		struct MeshRaytracingBindings : public RHI::ShaderBindings
@@ -100,19 +142,21 @@ namespace RS
 			RSE_SCALAR_BINDING(glm::vec4, plane5);
 		};
 
-		// The six planes of the frustum of 'viewProjection' (D3D clip space, 0 <= z <= w), pointing inwards and
-		// normalized: left, right, bottom, top, z = 0 and z = w (near and far, swapped with reversed depth).
-		std::array<glm::vec4, 6> GetFrustumPlanes(const glm::mat4& m)
+		std::shared_ptr<const MeshMaterial> MakeMeshMaterial(const Material& material, TextureCache& textures)
 		{
-			auto row = [&](int i) { return glm::vec4(m[0][i], m[1][i], m[2][i], m[3][i]); };
-			std::array<glm::vec4, 6> planes = { row(3) + row(0), row(3) - row(0), row(3) + row(1), row(3) - row(1), row(2), row(3) - row(2) };
-			for (glm::vec4& plane : planes)
-			{
-				const float length = glm::length(glm::vec3(plane));
-				if (length > 0.f)
-					plane /= length;
-			}
-			return planes;
+			const auto getTexture = [&](const std::string& name) { return name.empty() ? textures.GetWhite() : textures.GetWithMips(name); };
+			auto pMaterial = std::make_shared<MeshMaterial>();
+			pMaterial->pBaseColor = getTexture(material.baseColorTexture);
+			pMaterial->pMetallicRoughness = getTexture(material.metallicRoughnessTexture);
+			pMaterial->pNormal = getTexture(material.normalTexture);
+			pMaterial->pEmissive = getTexture(material.emissiveTexture);
+			pMaterial->baseColor = SRGBToLinear(material.baseColor);
+			pMaterial->emissive = SRGBToLinear(material.emissiveColor) * std::max(material.emissiveIntensity, 0.f);
+			pMaterial->tiling = material.tiling;
+			pMaterial->metallic = std::clamp(material.metallic, 0.f, 1.f);
+			pMaterial->roughness = std::clamp(material.roughness, 0.f, 1.f);
+			pMaterial->normalStrength = material.normalTexture.empty() ? 0.f : material.normalStrength;
+			return pMaterial;
 		}
 
 		// Transient buffers are reused by the graph's pool when their description matches: sizes grow in powers of two.
@@ -125,6 +169,7 @@ namespace RS
 		std::vector<GpuMeshInstance> instances;
 		std::vector<GpuMeshBatch> batches;
 		std::vector<uint32> args;			// 4 per batch.
+		std::vector<std::vector<GpuLight>> lights;	// Per view.
 		bool cull = true;
 
 		// Ray traced shadows.
@@ -274,6 +319,7 @@ namespace RS
 		const auto emptyLists = [&]() { return std::vector<std::shared_ptr<const MeshDrawList>>(views.size(), pList); };
 		m_LastMeshCount = 0;
 		m_LastBatchCount = 0;
+		m_LastLightCount = 0;
 		m_LastRaytracingInstanceCount = 0;
 		++m_ExtractCount;
 		if (!m_pPipeline || views.empty())
@@ -284,24 +330,14 @@ namespace RS
 		TextureCache& textures = pRenderer->GetTextures();
 		const ECS::Registry& registry = level.GetRegistry();
 
-		// The meshes, grouped by mesh and texture. Batches make the draw order irrelevant, so the entities come straight
+		// The meshes, grouped by mesh and materials. Batches make the draw order irrelevant, so the entities come straight
 		// from the component pool, in ranges processed in parallel.
 		struct Group
 		{
 			std::shared_ptr<const MeshGpuInfo> pMesh;
-			RHI::Ref<RHI::Texture> pTexture;
+			std::vector<std::shared_ptr<const MeshMaterial>> materials;	// One per submesh.
 			uint32 count = 0;
 			uint32 firstBatch = 0;
-		};
-		struct Key
-		{
-			const MeshGpuInfo* pMesh;
-			const RHI::Texture* pTexture;
-			bool operator==(const Key&) const = default;
-		};
-		struct KeyHash
-		{
-			size_t operator()(const Key& key) const { return std::hash<const void*>()(key.pMesh) * 31 ^ std::hash<const void*>()(key.pTexture); }
 		};
 		struct Entry
 		{
@@ -325,25 +361,58 @@ namespace RS
 				hiddenLayers.push_back(layer.id);
 		}
 
-		// Mesh and texture names to groups. Loading is not thread safe: the ranges share this behind a mutex, and each
-		// range keeps the names it has seen, so the lock is only taken for names new to the range.
+		// Mesh, material and texture names to groups. Loading is not thread safe: the ranges share this behind a mutex, and
+		// each range keeps the names it has seen, so the lock is only taken for names new to the range.
 		std::mutex groupMutex;
 		std::vector<Group> groups;
-		std::unordered_map<Key, uint32, KeyHash> groupOfKey;
+		std::map<std::vector<const void*>, uint32> groupOfKey;	// The mesh and its materials.
 		std::unordered_map<std::string, uint32> groupOfNames;
+		std::unordered_map<std::string, std::shared_ptr<const MeshMaterial>> materialOfName;
+		std::unordered_map<std::string, std::shared_ptr<const MeshMaterial>> materialOfTexture;	// Plain ones.
+		auto findMaterial = [&](const MeshComponent& component, uint32 slot) -> const std::shared_ptr<const MeshMaterial>&
+			{
+				if (!component.materials.empty())
+				{
+					const std::string& name = component.materials[std::min<size_t>(slot, component.materials.size() - 1)];
+					if (!name.empty())
+					{
+						std::shared_ptr<const MeshMaterial>& pMaterial = materialOfName[name];
+						if (!pMaterial)
+							pMaterial = MakeMeshMaterial(*Materials::Get(name), textures);
+						return pMaterial;
+					}
+				}
+				std::shared_ptr<const MeshMaterial>& pMaterial = materialOfTexture[component.texture];
+				if (!pMaterial)
+				{
+					Material plain;
+					plain.roughness = 0.8f;
+					plain.baseColorTexture = component.texture;
+					pMaterial = MakeMeshMaterial(plain, textures);
+				}
+				return pMaterial;
+			};
 		auto findGroup = [&](const MeshComponent& component) -> uint32
 			{
 				std::lock_guard lock(groupMutex);
 				std::string names = component.mesh + '\n' + component.texture;
+				for (const std::string& material : component.materials)
+					names += '\n' + material;
 				if (auto it = groupOfNames.find(names); it != groupOfNames.end())
 					return it->second;
 				uint32 group = NoGroup;
 				if (std::shared_ptr<const MeshGpuInfo> pInfo = meshes.GetInfo(meshes.Load(component.mesh)))
 				{
-					RHI::Ref<RHI::Texture> pTexture = component.texture.empty() ? textures.GetWhite() : textures.Get(component.texture);
-					auto [it, inserted] = groupOfKey.try_emplace(Key{ pInfo.get(), pTexture.get() }, (uint32)groups.size());
+					std::vector<std::shared_ptr<const MeshMaterial>> materials;
+					std::vector<const void*> key{ pInfo.get() };
+					for (const Submesh& submesh : pInfo->submeshes)
+					{
+						materials.push_back(findMaterial(component, submesh.materialSlot));
+						key.push_back(materials.back().get());
+					}
+					auto [it, inserted] = groupOfKey.try_emplace(std::move(key), (uint32)groups.size());
 					if (inserted)
-						groups.push_back(Group{ std::move(pInfo), std::move(pTexture) });
+						groups.push_back(Group{ std::move(pInfo), std::move(materials) });
 					group = it->second;
 				}
 				groupOfNames.emplace(std::move(names), group); // NoGroup: could not be loaded (logged once).
@@ -362,7 +431,7 @@ namespace RS
 					const uint32 begin = range * RangeSize;
 					const uint32 end = std::min(begin + RangeSize, (uint32)candidates.size());
 					entries.reserve(end - begin);
-					// The (few) mesh and texture names the range has seen.
+					// The (few) names the range has seen.
 					struct Seen { const MeshComponent* pComponent; uint32 group; };
 					std::vector<Seen> seen;
 					for (uint32 i = begin; i < end; ++i)
@@ -376,7 +445,7 @@ namespace RS
 							continue; // Only entities in a visible layer are drawn.
 						uint32 group = NoGroup;
 						auto it = std::find_if(seen.begin(), seen.end(), [&](const Seen& s)
-							{ return s.pComponent->mesh == mesh.mesh && s.pComponent->texture == mesh.texture; });
+							{ return s.pComponent->mesh == mesh.mesh && s.pComponent->texture == mesh.texture && s.pComponent->materials == mesh.materials; });
 						if (it != seen.end())
 						{
 							group = it->group;
@@ -423,7 +492,7 @@ namespace RS
 			{
 				MeshDrawList::Batch batch;
 				batch.pMesh = group.pMesh;
-				batch.pTexture = group.pTexture;
+				batch.pMaterial = group.materials[submesh];
 				batch.submesh = submesh;
 				batch.firstInstance = instanceCount;
 				batch.instanceCount = group.count;
@@ -459,7 +528,7 @@ namespace RS
 						instance.world[0] = glm::vec4(m[0][0], m[1][0], m[2][0], m[3][0]);
 						instance.world[1] = glm::vec4(m[0][1], m[1][1], m[2][1], m[3][1]);
 						instance.world[2] = glm::vec4(m[0][2], m[1][2], m[2][2], m[3][2]);
-						instance.color = entry.color;
+						instance.color = glm::vec4(SRGBToLinear(glm::vec3(entry.color)), entry.color.a);
 						instance.flags = entry.castShadows ? GpuMeshInstanceFlag_CastShadows : 0;
 						instance.padding[0] = instance.padding[1] = 0;
 						const uint32 index = cursor[entry.group]++;
@@ -479,8 +548,9 @@ namespace RS
 		list.pPositions = meshes.GetPositionBuffer();
 		list.pAttributes = meshes.GetAttributeBuffer();
 		list.pIndices = meshes.GetIndexBuffer();
-		list.lightDirection = glm::normalize(options.lightDirection);
-		list.ambient = options.ambient;
+		const SceneLighting lighting = CollectLighting(level);
+		list.ambientSky = lighting.ambientSky;
+		list.ambientGround = lighting.ambientGround;
 		list.meshCount = meshCount;
 		list.instanceCount = instanceCount;
 		m_LastMeshCount = list.meshCount;
@@ -498,6 +568,10 @@ namespace RS
 		for (size_t i = 0; i < views.size(); ++i)
 		{
 			lists[i]->viewProjection = views[i].viewProjection;
+			lists[i]->eye = GetEye(views[i].viewProjection);
+			pData->lights.push_back(MakeGpuLights(SelectLights(lighting.lights, views[i].viewProjection, MaxLights)));
+			lists[i]->lightCount = (uint32)pData->lights.back().size();
+			m_LastLightCount = std::max(m_LastLightCount, lists[i]->lightCount);
 			const bool depthTest = views[i].depthTest && m_pDepthPipeline;
 			if (pData->raytracing)
 				lists[i]->pPipeline = depthTest ? m_pRaytracedDepthPipeline : m_pRaytracedPipeline;
@@ -582,7 +656,7 @@ namespace RS
 		const uint64 batchCapacity = RoundUpCount(list.batches.size());
 
 		// The instances, batches and draw arguments (instance counts of 0, a buffer per view) for this frame.
-		struct UploadPassData { RGBuffer instances, batches, raytracingBatches; std::vector<RGBuffer> args; };
+		struct UploadPassData { RGBuffer instances, batches, raytracingBatches; std::vector<RGBuffer> args, lights; };
 		const UploadPassData& upload = graph.AddPass<UploadPassData>("Mesh Instances", RGQueue::Copy,
 			[&](RGBuilder& builder, UploadPassData& data)
 			{
@@ -593,7 +667,11 @@ namespace RS
 				data.batches = builder.Write(builder.Create(RHI::BufferDesc::StructuredBuffer("Mesh Batches", batchCapacity, sizeof(GpuMeshBatch))),
 					RHI::ResourceState::CopyDest);
 				for (size_t i = 0; i < lists.size(); ++i)
+				{
 					data.args.push_back(builder.Write(builder.Create(argsDesc), RHI::ResourceState::CopyDest));
+					data.lights.push_back(builder.Write(builder.Create(RHI::BufferDesc::StructuredBuffer("Mesh Lights", MaxLights, sizeof(GpuLight))),
+						RHI::ResourceState::CopyDest));
+				}
 				if (pData->raytracingInstanceCount > 0)
 					data.raytracingBatches = builder.Write(builder.Create(RHI::BufferDesc::StructuredBuffer("Mesh Ray Tracing Batches", batchCapacity, sizeof(GpuRaytracingBatch))),
 						RHI::ResourceState::CopyDest);
@@ -604,6 +682,11 @@ namespace RS
 				ctx->UpdateBuffer(ctx.Get(data.batches), 0, pData->batches.data(), pData->batches.size() * sizeof(GpuMeshBatch));
 				for (RGBuffer args : data.args)
 					ctx->UpdateBuffer(ctx.Get(args), 0, pData->args.data(), pData->args.size() * sizeof(uint32));
+				for (size_t i = 0; i < data.lights.size(); ++i)
+				{
+					if (!pData->lights[i].empty())
+						ctx->UpdateBuffer(ctx.Get(data.lights[i]), 0, pData->lights[i].data(), pData->lights[i].size() * sizeof(GpuLight));
+				}
 				if (data.raytracingBatches.IsValid())
 					ctx->UpdateBuffer(ctx.Get(data.raytracingBatches), 0, pData->raytracingBatches.data(), pData->raytracingBatches.size() * sizeof(GpuRaytracingBatch));
 			});
@@ -645,6 +728,7 @@ namespace RS
 			view.instances = cull.instances;
 			view.visible = cull.visible;
 			view.args = cull.args;
+			view.lights = upload.lights[i];
 		}
 
 		if (!pData->raytracing)
@@ -744,8 +828,11 @@ namespace RS
 		bindings.instances = context.GetRef(list.instances);
 		bindings.visible = context.GetRef(list.visible);
 		bindings.viewProjection = list.viewProjection;
-		bindings.lightDirection = list.lightDirection;
-		bindings.ambient = list.ambient;
+		bindings.eye = list.eye;
+		bindings.lights = context.GetRef(list.lights);
+		bindings.lightCount = list.lightCount;
+		bindings.ambientSky = list.ambientSky;
+		bindings.ambientGround = list.ambientGround;
 		bindings.shadowBias = list.shadowBias;
 		if (list.scene.IsValid())
 			bindings.scene = context.GetRef(list.scene); // Unset: an empty scene, nothing is in shadow.
@@ -756,7 +843,17 @@ namespace RS
 			const MeshGpuInfo& mesh = *batch.pMesh;
 			if (!mesh.uploaded.load(std::memory_order_acquire))
 				continue; // Its upload pass has not run yet: drawn from the next frame.
-			bindings.albedo = batch.pTexture;
+			const MeshMaterial& material = *batch.pMaterial;
+			bindings.baseColorTexture = material.pBaseColor;
+			bindings.metallicRoughnessTexture = material.pMetallicRoughness;
+			bindings.normalTexture = material.pNormal;
+			bindings.emissiveTexture = material.pEmissive;
+			bindings.baseColor = material.baseColor;
+			bindings.emissive = material.emissive;
+			bindings.tiling = material.tiling;
+			bindings.metallic = material.metallic;
+			bindings.roughness = material.roughness;
+			bindings.normalStrength = material.normalStrength;
 			bindings.vertexOffset = mesh.vertexOffset;
 			bindings.indexOffset = mesh.indexOffset + mesh.submeshes[batch.submesh].indexOffset;
 			bindings.firstInstance = batch.firstInstance;
@@ -774,15 +871,21 @@ namespace RS
 		builder.Read(list.pIndices);
 		builder.Read(list.instances);	// ShaderResource: graphics bindings are checked against every shader stage.
 		builder.Read(list.visible);
+		builder.Read(list.lights);
 		builder.Read(list.args, RHI::ResourceState::IndirectArgument);
 		if (list.scene.IsValid())
 			builder.ReadAccelerationStructure(list.scene);
-		const RHI::Texture* pLast = nullptr;
+		std::vector<const RHI::Texture*> seen;
 		for (const MeshDrawList::Batch& batch : list.batches)
 		{
-			if (batch.pTexture.get() != pLast)
-				builder.Read(batch.pTexture);
-			pLast = batch.pTexture.get();
+			const MeshMaterial& material = *batch.pMaterial;
+			for (const RHI::Ref<RHI::Texture>* ppTexture : { &material.pBaseColor, &material.pMetallicRoughness, &material.pNormal, &material.pEmissive })
+			{
+				if (std::find(seen.begin(), seen.end(), ppTexture->get()) != seen.end())
+					continue;
+				seen.push_back(ppTexture->get());
+				builder.Read(*ppTexture);
+			}
 		}
 	}
 }

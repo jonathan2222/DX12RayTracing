@@ -12,9 +12,12 @@
 namespace RS
 {
 	/*
-		Draws the MeshComponents of a level with Mesh.rshader, instanced and culled on the GPU:
+		Draws the MeshComponents of a level with Mesh.rshader, instanced and culled on the GPU. They are lit by the level's
+		LightComponents and LightingSettings (Scene/Lighting.h), and look as their materials say (Render/Material.h). The
+		colors are linear and can be brighter than 1: the target should have a float format, and SceneRenderer tone maps it.
+		Alpha is 1 where a mesh is.
 
-		- Extract (game thread) groups the meshes into batches: one per mesh, submesh and texture. It writes one
+		- Extract (game thread) groups the meshes into batches: one per mesh, submesh and material. It writes one
 		  instance per mesh and batch (world matrix, color, batch index) and adds two passes to the graph:
 		  "Mesh Instances" (copy queue) uploads the instances, the batches and their indirect draw arguments, and
 		  "Mesh Culling" (async compute, MeshCull.rshader) tests each instance's bounds against the view's frustum and
@@ -31,8 +34,8 @@ namespace RS
 		- Every frame "Mesh Ray Tracing Instances" (async compute, MeshRaytracingInstances.rshader) turns the mesh
 		  instances into top level instances, and "Mesh TLAS" builds the top level structure (TLAS) from them. Every
 		  mesh is in it, culled or not, so meshes outside the view still cast shadows.
-		- Mesh.rshader traces one ray per lit pixel towards the light against the TLAS. A mesh whose BLAS is not built
-		  yet casts no shadow for a frame or two.
+		- Mesh.rshader traces a ray per pixel towards each light that reaches it and casts shadows. A mesh whose BLAS is not
+		  built yet casts no shadow for a frame or two.
 
 			std::shared_ptr<const MeshDrawList> pMeshes = meshRenderer.Extract(graph, level, viewProjection);
 			graph.AddPass("Meshes", RGQueue::Graphics,
@@ -50,11 +53,9 @@ namespace RS
 	*/
 	struct MeshRenderOptions
 	{
-		bool		depthTest = true;							// The depth target must be bound.
-		glm::vec3	lightDirection = glm::normalize(glm::vec3(0.5f, -1.f, -0.2f));	// World space, towards the scene.
-		float		ambient = 0.15f;
+		bool		depthTest = true;			// The depth target must be bound.
 		bool		raytracedShadows = true;	// When the GPU has inline ray tracing and r.raytracedShadows is on.
-		float		shadowBias = 0.005f;		// How far shadow rays start off the surface, in world units.
+		float		shadowBias = 0.005f;		// How far shadow rays start off the surface, in world units. More when far away.
 	};
 
 	// One of several views drawn in the same frame (MeshRenderer::Extract).
@@ -64,14 +65,29 @@ namespace RS
 		bool		depthTest = true;			// Instead of MeshRenderOptions::depthTest.
 	};
 
+	// A Material as Mesh.rshader takes it. Without a texture it is a white one.
+	struct MeshMaterial
+	{
+		RHI::Ref<RHI::Texture> pBaseColor;
+		RHI::Ref<RHI::Texture> pMetallicRoughness;
+		RHI::Ref<RHI::Texture> pNormal;
+		RHI::Ref<RHI::Texture> pEmissive;
+		glm::vec3 baseColor = glm::vec3(1.f);	// Linear.
+		glm::vec3 emissive = glm::vec3(0.f);	// Linear.
+		glm::vec2 tiling = glm::vec2(1.f);
+		float metallic = 0.f;
+		float roughness = 0.5f;
+		float normalStrength = 0.f;				// 0: no normal texture.
+	};
+
 	// The meshes of one view, ready to draw: made by MeshRenderer::Extract, drawn by MeshRenderer::Draw.
 	struct MeshDrawList
 	{
-		// One indirect draw: the visible instances of one submesh of one mesh with one texture.
+		// One indirect draw: the visible instances of one submesh of one mesh with one material.
 		struct Batch
 		{
 			std::shared_ptr<const MeshGpuInfo> pMesh;
-			RHI::Ref<RHI::Texture> pTexture;
+			std::shared_ptr<const MeshMaterial> pMaterial;
 			uint32 submesh = 0;
 			uint32 firstInstance = 0;	// In the instance and visible buffers.
 			uint32 instanceCount = 0;	// Before culling.
@@ -82,8 +98,10 @@ namespace RS
 		RHI::Ref<RHI::Buffer> pAttributes;
 		RHI::Ref<RHI::Buffer> pIndices;
 		glm::mat4 viewProjection = glm::mat4(1.f);
-		glm::vec3 lightDirection = glm::vec3(0.f, -1.f, 0.f);
-		float ambient = 0.15f;
+		glm::vec4 eye = glm::vec4(0.f, 0.f, 1.f, 0.f);	// GetEye.
+		glm::vec3 ambientSky = glm::vec3(0.f);
+		glm::vec3 ambientGround = glm::vec3(0.f);
+		uint32 lightCount = 0;		// In 'lights'.
 		std::vector<Batch> batches;
 		uint32 meshCount = 0;		// Mesh components drawn (before culling).
 		uint32 instanceCount = 0;	// One per mesh and submesh.
@@ -92,6 +110,7 @@ namespace RS
 		RGBuffer instances;		// MeshInstance (Mesh.rshader) per instance.
 		RGBuffer visible;		// Indices of the visible instances, per batch from Batch::firstInstance.
 		RGBuffer args;			// Indirect draw arguments, 16 bytes per batch.
+		RGBuffer lights;		// Those that reach what the view shows.
 		RGBuffer scene;			// Top level acceleration structure for ray traced shadows. Invalid without them.
 		float shadowBias = 0.005f;
 		uint32 raytracingInstanceCount = 0;	// Instances in 'scene'.
@@ -104,6 +123,8 @@ namespace RS
 	class MeshRenderer
 	{
 	public:
+		static constexpr uint32 MaxLights = 64;	// Per view. If there are more, the nearest are used.
+
 		// Returns false (and logs why) if the pipelines could not be created; Extract then returns empty lists. The
 		// depth tested pipeline is made only when 'depthFormat' is given.
 		bool Init(Format targetFormat, Format depthFormat = Format::UNKNOWN);
@@ -126,6 +147,7 @@ namespace RS
 
 		uint32 GetLastMeshCount() const { return m_LastMeshCount; }		// Meshes in the last Extract.
 		uint32 GetLastBatchCount() const { return m_LastBatchCount; }	// Indirect draws in the last Extract.
+		uint32 GetLastLightCount() const { return m_LastLightCount; }	// Of the view with the most in the last Extract.
 		// Ray traced shadows: whether the GPU and the pipelines support them, the instances in the last TLAS, and the
 		// bottom level structures in the cache (built or queued).
 		bool SupportsRaytracedShadows() const { return m_pRaytracingPipeline != nullptr; }
@@ -167,6 +189,7 @@ namespace RS
 		uint64 m_ExtractCount = 0;
 		uint32 m_LastMeshCount = 0;
 		uint32 m_LastBatchCount = 0;
+		uint32 m_LastLightCount = 0;
 		uint32 m_LastRaytracingInstanceCount = 0;
 	};
 }

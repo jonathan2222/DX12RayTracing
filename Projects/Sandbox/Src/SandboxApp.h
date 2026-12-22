@@ -5,10 +5,10 @@
 #include "Camera.h"
 #include "Graphics/RHI/RHI.h"
 #include "Scene/Level.h"
-#include "Scene/MeshRenderer.h"
+#include "Scene/SceneRenderer.h"
 
 /*
-	A small 3D test scene: two FBX models (MeshComponents in a Level, drawn by the MeshRenderer) and an async compute
+	A small 3D test scene: two FBX models (MeshComponents in a Level, drawn by the SceneRenderer) and an async compute
 	pass that writes the pattern Suzanne is textured with. Press C to move the camera.
 */
 class SandboxApp : public RS::IDisplaySizeChange
@@ -32,13 +32,14 @@ private:
 private:
 	RS::Level m_Level;
 	RS::ECS::Entity m_Suzanne;
-	RS::MeshRenderer m_MeshRenderer;
+	RS::SceneRenderer m_SceneRenderer;
 	// Sandbox.meshGrid: the stress test grid.
 	RS::LayerId m_GridLayer = RS::InvalidLayerId;
 	int32 m_GridSize = 0;
 	std::vector<RS::ECS::Entity> m_GridEntities;
 
 	RS::RHI::Ref<RS::RHI::Texture> m_pColorTarget;
+	RS::RHI::Ref<RS::RHI::Texture> m_pDepthTarget;
 
 	// Async compute demo: a pattern written on the compute queue into one texture while the meshes sample the other
 	// (written the frame before), so the two queues overlap.

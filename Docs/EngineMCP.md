@@ -62,7 +62,11 @@ Engine commands (tool name = command name with `_` for `.`):
 | `scene.set_components` / `scene.remove_component` | Set fields (adding missing components) or remove a component. A reference to an entity is its id or null. Bad input changes nothing. |
 | `scene.move_entity` | Reparent, move to a layer, or reorder among siblings. |
 | `scene.create_layer` / `scene.update_layer` / `scene.destroy_layer` / `scene.new_level` | Layers (name, visible, locked, draw order) and a fresh level (2D or 3D). |
-| `scene.update_level` | The level's name and settings: `dimension` "2D" or "3D" (`LevelSettings`), which the editor canvas follows, and `gravity`. |
+| `scene.update_level` | The level's name and settings: `dimension` "2D" or "3D" (`LevelSettings`), which the editor canvas follows, `gravity`, and `lighting` (sky and ground color, ambient intensity and exposure). |
+| `material.list` | The material files of the application and the engine. |
+| `material.get` | A material's fields, and its file. |
+| `material.set` | Changes fields of a material, or makes a new one. It is saved, and every mesh that uses it changes at once. |
+| `material.reload` | Reads all material files again, after changing them by hand. |
 | `physics.state` | How many bodies the playing level has, how many are awake and how many pairs touch. With `entity` also what that one touches and whether it is asleep. |
 | `physics.raycast` | What a ray from `origin` in `direction` hits, nearest first, with the point, the normal and the distance. |
 | `scene.save_level` / `scene.load_level` / `scene.list_levels` | JSON level files (`Assets/Levels/*.level.json` by default; see `Scene/LevelSerializer.h`). `scene.get_tree` reports the level's file and whether it has unsaved changes. |

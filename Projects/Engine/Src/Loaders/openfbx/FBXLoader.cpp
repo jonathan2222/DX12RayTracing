@@ -58,70 +58,68 @@ Mesh* RS::FBXLoader::Load(const std::string& path, bool isInternalPath)
 		return nullptr;
 	}
 
-	if (meshCount > 1)
-		LOG_WARNING("[FBXLoader::Loade] Warning: Multiple meshes was found in the file, using the first one! File: {}", path.c_str());
-
-
-	int indices_offset = 0;
-	int mesh_count = pScene->getMeshCount();
-
-	// output unindexed geometry
-	for (int mesh_idx = 0; mesh_idx < mesh_count; ++mesh_idx) {
-		const ofbx::Mesh& mesh = *pScene->getMesh(mesh_idx);
+	// The triangles of each material, from every mesh in the file. Without materials: one part without a name.
+	std::vector<const ofbx::Material*> materials;
+	std::vector<std::vector<Vertex>> vertices;
+	for (int meshIndex = 0; meshIndex < meshCount; ++meshIndex)
+	{
+		const ofbx::Mesh& mesh = *pScene->getMesh(meshIndex);
 		const ofbx::GeometryData& geom = mesh.getGeometryData();
 		const ofbx::Vec3Attributes positions = geom.getPositions();
 		const ofbx::Vec3Attributes normals = geom.getNormals();
 		const ofbx::Vec2Attributes uvs = geom.getUVs();
 
-		// each ofbx::Mesh can have several materials == partitions
-		int acctualNumPartitions = geom.getPartitionCount();
-		int numPartitions = std::min(1, acctualNumPartitions); // Only load 1 for now.
-		for (int partition_idx = 0; partition_idx < numPartitions; ++partition_idx) {
-			//fprintf(fp, "o obj%d_%d\ng grp%d\n", mesh_idx, partition_idx, mesh_idx);
-			const ofbx::GeometryPartition& partition = geom.getPartition(partition_idx);
-
-			// partitions most likely have several polygons, they are not triangles necessarily, use ofbx::triangulate if you want triangles
-			for (int polygon_idx = 0; polygon_idx < partition.polygon_count; ++polygon_idx) {
-				const ofbx::GeometryPartition::Polygon& polygon = partition.polygons[polygon_idx];
-
-				int* triIndices = new int[3 * (polygon.vertex_count - 2)];
-				int numVertices = ofbx::triangulate(geom, polygon, triIndices);
-
-				bool has_normals = normals.values != nullptr;
-				bool has_uvs = uvs.values != nullptr;
-				for (int i = 0; i < numVertices; ++i) {
-					int index = triIndices[i];
-					ofbx::Vec3 v = positions.get(index);
-
-					Vertex vertex;
-					vertex.position.SetData(&v.x);
-					if (has_normals) {
-						ofbx::Vec3 n = normals.get(index);
-						vertex.normal.SetData(&n.x);
-					}
-
-					if (has_uvs) {
-						ofbx::Vec2 uv = uvs.get(index);
-						vertex.uv.SetData(&uv.x);
-					}
-
-					pMesh->vertices.push_back(vertex);
-				}
-				delete[] triIndices;
+		// A partition has the polygons of one of the mesh's materials. They can have more than three corners.
+		std::vector<int> triangles;
+		for (int partitionIndex = 0; partitionIndex < geom.getPartitionCount(); ++partitionIndex)
+		{
+			const ofbx::GeometryPartition& partition = geom.getPartition(partitionIndex);
+			if (partition.polygon_count == 0)
+				continue;
+			const ofbx::Material* pMaterial = partitionIndex < mesh.getMaterialCount() ? mesh.getMaterial(partitionIndex) : nullptr;
+			const size_t part = std::find(materials.begin(), materials.end(), pMaterial) - materials.begin();
+			if (part == materials.size())
+			{
+				materials.push_back(pMaterial);
+				vertices.emplace_back();
 			}
 
-			//for (int polygon_idx = 0; polygon_idx < partition.polygon_count; ++polygon_idx) {
-			//	const ofbx::GeometryPartition::Polygon& polygon = partition.polygons[polygon_idx];
-			//	//fputs("f ", fp);
-			//	for (int i = polygon.from_vertex; i < polygon.from_vertex + polygon.vertex_count; ++i) {
-			//		//fprintf(fp, "%d ", 1 + i + indices_offset);
-			//	}
-			//	//fputs("\n", fp);
-			//}
-
-			indices_offset += positions.count;
+			for (int polygonIndex = 0; polygonIndex < partition.polygon_count; ++polygonIndex)
+			{
+				const ofbx::GeometryPartition::Polygon& polygon = partition.polygons[polygonIndex];
+				if (polygon.vertex_count < 3)
+					continue;
+				triangles.resize(3 * (size_t)(polygon.vertex_count - 2));
+				const int indexCount = ofbx::triangulate(geom, polygon, triangles.data());
+				for (int i = 0; i < indexCount; ++i)
+				{
+					const int index = triangles[i];
+					Vertex vertex;
+					const ofbx::Vec3 position = positions.get(index);
+					vertex.position.SetData(&position.x);
+					if (normals.values)
+					{
+						const ofbx::Vec3 normal = normals.get(index);
+						vertex.normal.SetData(&normal.x);
+					}
+					if (uvs.values)
+					{
+						const ofbx::Vec2 uv = uvs.get(index);
+						vertex.uv.SetData(&uv.x);
+					}
+					vertices[part].push_back(vertex);
+				}
+			}
 		}
 	}
 
+	for (size_t part = 0; part < materials.size(); ++part)
+	{
+		if (vertices[part].empty())
+			continue;
+		pMesh->parts.push_back({ materials[part] ? materials[part]->name : "", (uint32)pMesh->vertices.size(), (uint32)vertices[part].size() });
+		pMesh->vertices.insert(pMesh->vertices.end(), vertices[part].begin(), vertices[part].end());
+	}
+	pScene->destroy();
 	return pMesh;
 }

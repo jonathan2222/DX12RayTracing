@@ -213,10 +213,14 @@ TEST_CASE("Mesh renderer draws a MeshComponent once its mesh is uploaded", "[gpu
 		REQUIRE(pTarget);
 		REQUIRE(pReadback);
 
-		// Depth 0.25 to 0.75 (D3D clips z outside 0..1). Full ambient light: the pixels are the color.
+		// Depth 0.25 to 0.75 (D3D clips z outside 0..1). Only ambient light, all of it: the pixels are the color and a
+		// little white that is reflected.
 		const glm::mat4 viewProjection = glm::scale(glm::vec3(1.f, 1.f, 0.5f)) * glm::translate(glm::vec3(0.f, 0.f, 1.f));
-		MeshRenderOptions options;
-		options.ambient = 1.f;
+		const MeshRenderOptions options;
+		LightingSettings& lighting = level.GetSettings().lighting;
+		lighting.skyColor = lighting.groundColor = glm::vec3(1.f);
+		lighting.ambientIntensity = 1.f;
+		level.GetRegistry().Add<LightComponent>(entity).enabled = false; // Instead of the default sun.
 
 		auto renderFrame = [&]()
 			{
@@ -259,7 +263,10 @@ TEST_CASE("Mesh renderer draws a MeshComponent once its mesh is uploaded", "[gpu
 		CHECK(renderFrame() == 0xFF0000FF);
 		CHECK(meshRenderer.GetLastMeshCount() == 1);
 		pRenderer->RequestGraphDump();
-		CHECK(renderFrame() == 0xFF00FF00);
+		const uint32 pixel = renderFrame();
+		CHECK((pixel & 0xFF00FF00) == 0xFF00FF00);
+		CHECK((pixel & 0xFF) < 40);
+		CHECK((pixel >> 16 & 0xFF) < 40);
 		nlohmann::json json;
 		REQUIRE(pRenderer->GetLastGraph(json) > 0);
 		CHECK(json["passes"][0]["name"] == "Mesh Uploads");
