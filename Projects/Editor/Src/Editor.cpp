@@ -5,7 +5,7 @@
 #include "Core/Console.h"
 #include "Core/Display.h"
 #include "Core/EngineLoop.h"
-#include "GUI/LogNotifier.h"
+#include "GUI/ImGuiNotify.h"
 
 #include "Windows/ConsoleInspector.h"
 #include "Windows/LifetimeTracker.h"
@@ -86,13 +86,17 @@ void RSE::Editor::Init(RS::GameModule* pModule)
     );
     pConsole->SetArgSuggestions("Editor.CloseAllWindows", { "-a" });
 
-    // The level being edited: the one open when the editor last closed, the project's start level, or a new one.
+    // The level being edited: the one of -level, the one open when the editor last closed, the project's start level, or a
+    // new one.
     RS::SceneManager* pScene = RS::SceneManager::Get();
     pScene->Init(pModule);
     LoadRecentLevels();
     const std::string lastLevel = m_PersistentData["Level"].Fetch("LastPath", "");
     const RS::Project* pProject = RS::Project::GetActive();
-    bool opened = !lastLevel.empty() && std::filesystem::exists(lastLevel) && pScene->LoadLevel(lastLevel);
+    const std::vector<std::string> levelArgs = RS::LaunchArguments::GetArgs(RS::LaunchParams::level);
+    bool opened = !levelArgs.empty() && pScene->LoadLevel(levelArgs[0]);
+    if (!opened)
+        opened = !lastLevel.empty() && std::filesystem::exists(lastLevel) && pScene->LoadLevel(lastLevel);
     if (!opened && pProject && !pProject->startLevel.empty())
         opened = pScene->LoadLevel(pProject->startLevel);
     if (!opened)
@@ -612,7 +616,7 @@ void RSE::Editor::OpenLevel(const std::string& path)
                 return;
             }
             OnLevelFileChanged();
-            RS_NOTIFY_SUCCESS("Opened the level '{}'.", GetLevel()->GetName());
+            ImGui::InsertNotification({ ImGuiToastType_Success, "Opened the level '{}'.", GetLevel()->GetName() });
         });
 }
 
@@ -621,7 +625,7 @@ bool RSE::Editor::SaveLevel()
     RS::SceneManager* pScene = RS::SceneManager::Get();
     if (pScene->IsPlaying())
     {
-        RS_NOTIFY_WARNING("Stop the game to save the level.");
+        ImGui::InsertNotification({ ImGuiToastType_Warning, "Stop the game to save the level." });
         return false;
     }
     if (pScene->GetActiveLevelPath().empty())
@@ -633,7 +637,7 @@ bool RSE::Editor::SaveLevel()
         return false; // Logged, so shown as a toast.
     m_History.AdoptLiveState();
     OnLevelFileChanged();
-    RS_NOTIFY_SUCCESS("Saved the level '{}'.", GetLevel()->GetName());
+    ImGui::InsertNotification({ ImGuiToastType_Success, "Saved the level '{}'.", GetLevel()->GetName() });
     return true;
 }
 
@@ -644,7 +648,7 @@ bool RSE::Editor::SaveLevelAs()
         return false;
     if (RS::SceneManager::Get()->IsPlaying())
     {
-        RS_NOTIFY_WARNING("Stop the game to save the level.");
+        ImGui::InsertNotification({ ImGuiToastType_Warning, "Stop the game to save the level." });
         return false;
     }
 
@@ -668,7 +672,7 @@ bool RSE::Editor::SaveLevelAs()
     }
     m_History.AdoptLiveState();
     OnLevelFileChanged();
-    RS_NOTIFY_SUCCESS("Saved the level '{}'.", pLevel->GetName());
+    ImGui::InsertNotification({ ImGuiToastType_Success, "Saved the level '{}'.", pLevel->GetName() });
     return true;
 }
 

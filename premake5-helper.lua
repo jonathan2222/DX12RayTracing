@@ -102,6 +102,27 @@ function EditorExecutable(name, sourceFiles, libraries)
 	UseEngine()
 end
 
+-- A game without the editor: 'sourceFiles' has its main(), which calls RS::RunGame (Projects/Engine/Src/Project/GameApp.h).
+-- 'libraries' are linked too, for example the game's module. The project stays selected, to add settings to it.
+function GameExecutable(name, sourceFiles, libraries)
+	project(name)
+	kind "ConsoleApp"
+	language "C++"
+
+	targetdir ("%{wks.location}/Build/bin/" .. outputdir .. "/%{prj.name}")
+	objdir ("%{wks.location}/Build/obj/" .. outputdir .. "/%{prj.name}")
+
+	files(sourceFiles)
+	links(libraries)
+	UseEngine()
+
+	-- Only the game's window, but still started from main().
+	filter "configurations:Production"
+		kind "WindowedApp"
+		entrypoint "mainCRTStartup"
+	filter {}
+end
+
 -- The static library "<name>Module" with a game's code (RS::GameModule), from the folder Module/ next to the calling
 -- script. The project stays selected, to add settings to it.
 function GameModuleProject(name)

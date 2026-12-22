@@ -15,6 +15,10 @@ namespace RS
 		// Settings
 		bool		UseWindowedFullscreen	= false;
 		bool		VSync					= true;
+
+		// All but the title, in Config: what the user changed is there the next time the application starts.
+		void LoadFromConfig();	// Keeps the values that are not in the config.
+		void SaveToConfig() const;
 	};
 
 	class IDisplaySizeChange

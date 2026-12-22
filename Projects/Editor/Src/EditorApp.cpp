@@ -3,47 +3,10 @@
 
 #include "RSEngine.h"
 #include "Editor.h"
-#include "Project/GameModule.h"
 #include "Project/Project.h"
 
 #include <filesystem>
 
-namespace
-{
-    // Opens the project of -project, or the default one. True without a project. On failure 'error' says why.
-    bool OpenProject(const RSE::EditorAppDesc& desc, std::string& error)
-    {
-        std::string path = desc.defaultProject;
-        if (RS::LaunchArguments::Contains(RS::LaunchParams::project))
-        {
-            const std::vector<std::string> args = RS::LaunchArguments::GetArgs(RS::LaunchParams::project);
-            if (args.empty())
-            {
-                error = "-project needs a project file.";
-                return false;
-            }
-            path = args[0];
-        }
-        if (path.empty())
-            return true;
-
-        const std::optional<RS::Project> project = RS::Project::Load(path, &error);
-        if (!project)
-            return false;
-
-        // Without its module, all of the game's components would be missing.
-        const std::string module = desc.pModule ? desc.pModule->GetName() : "";
-        if (!project->module.empty() && project->module != module)
-        {
-            error = "The project '" + project->name + "' needs the module '" + project->module + "', but this editor has " +
-                (module.empty() ? "no module" : "the module '" + module + "'") + ". Open it with the editor built for that module.";
-            return false;
-        }
-
-        project->Apply();
-        return true;
-    }
-}
 
 int RSE::RunEditor(int argc, char* argv[], const EditorAppDesc& desc)
 {
@@ -58,14 +21,8 @@ int RSE::RunEditor(int argc, char* argv[], const EditorAppDesc& desc)
     RS::LaunchArguments::Init(argc, argv);
 
     // Before the config is read: it is in the project's folder.
-    std::string projectError;
-    if (!OpenProject(desc, projectError))
+    if (!RS::Project::OpenAtStartup(desc.defaultProject, desc.pModule))
     {
-        RS_LOG_ERROR("{}", projectError);
-        RS_LOG_FLUSH();
-        // There is no window for a toast yet. Automated runs must not wait for someone to click.
-        if (!RS::LaunchArguments::Contains(RS::LaunchParams::quitAfterFrames))
-            MessageBoxA(nullptr, projectError.c_str(), "Editor", MB_OK | MB_ICONERROR);
         RS::LaunchArguments::Release();
         return 1;
     }
@@ -74,14 +31,8 @@ int RSE::RunEditor(int argc, char* argv[], const EditorAppDesc& desc)
     RS::Config::Get()->Init(RS_CONFIG_FILE_PATH);
 
     RS::DisplayDescription displayDesc = {};
-    displayDesc.Title                   = RS::Config::Map.Fetch("Display/InitialState/Title", "Editor");
-    if (pProject)
-        displayDesc.Title               = pProject->name + " - Editor"; // Not the title saved in the config.
-    displayDesc.Width                   = RS::Config::Map.Fetch("Display/InitialState/DefaultWidth", 1920u);
-    displayDesc.Height                  = RS::Config::Map.Fetch("Display/InitialState/DefaultHeight", 1080u);
-    displayDesc.Fullscreen              = RS::Config::Map.Fetch("Display/InitialState/Fullscreen", false);
-    displayDesc.UseWindowedFullscreen   = RS::Config::Map.Fetch("Display/Settings/WindowedFullscreen", false);
-    displayDesc.VSync                   = RS::Config::Map.Fetch("Display/Settings/VSync", true);
+    displayDesc.Title = pProject ? pProject->name + " - Editor" : "Editor";
+    displayDesc.LoadFromConfig();
     RS::Display::Get()->Init(displayDesc);
     RS::Input::Get()->Init();
 
@@ -100,7 +51,7 @@ int RSE::RunEditor(int argc, char* argv[], const EditorAppDesc& desc)
     };
 
     // Only warnings and errors become toasts on their own. Info, success and debug
-    // toasts must be asked for in code with RS_NOTIFY_INFO / RS_NOTIFY_DEBUG etc. (GUI/LogNotifier.h).
+    // toasts must be asked for in code with ImGui::InsertNotification (or RS_NOTIFY_INFO etc., which Production leaves out).
     RS::Logger::AddListener([](const std::string& msg, spdlog::level::level_enum level)
         {
             if (level == spdlog::level::level_enum::warn)
@@ -134,14 +85,7 @@ int RSE::RunEditor(int argc, char* argv[], const EditorAppDesc& desc)
     RS::ImGuiRenderer::Get()->Release();
     pEngineLoop->Release();
 
-    displayDesc = RS::Display::Get()->GetDescription();
-    RS::Config::Map["Display/InitialState/Title"] = displayDesc.Title;
-    RS::Config::Map["Display/InitialState/DefaultWidth"] = displayDesc.Width;
-    RS::Config::Map["Display/InitialState/DefaultHeight"] = displayDesc.Height;
-    RS::Config::Map["Display/InitialState/Fullscreen"] = displayDesc.Fullscreen;
-    RS::Config::Map["Display/Settings/WindowedFullscreen"] = displayDesc.UseWindowedFullscreen;
-    RS::Config::Map["Display/Settings/VSync"] = displayDesc.VSync;
-
+    RS::Display::Get()->GetDescription().SaveToConfig();
     RS::Display::Get()->Release();
     RS::Config::Get()->Destroy();
     RS::LaunchArguments::Release();

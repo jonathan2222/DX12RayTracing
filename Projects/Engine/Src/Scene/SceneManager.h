@@ -75,8 +75,10 @@ namespace RS
 		bool IsPlaying() const { return m_IsPlaying; }	// Also while paused.
 		// While paused only the systems that run while editing are updated. A system that throws an exception while playing
 		// also pauses the game.
-		void SetPaused(bool paused) { m_IsPaused = paused && m_IsPlaying; }
+		void SetPaused(bool paused);
 		bool IsPaused() const { return m_IsPaused; }
+		// What the system said that failed and paused the game. Empty if the game was not paused by one.
+		const std::string& GetSystemError() const { return m_SystemError; }
 		// Runs one fixed update and one update of a paused game. False if a system failed or the game is not paused.
 		bool Step(float fixedDeltaTime);
 
@@ -123,6 +125,7 @@ namespace RS
 		} m_PlayedLevel;
 		bool m_IsPlaying = false;
 		bool m_IsPaused = false;
+		std::string m_SystemError;
 		bool m_IsRunningSystems = false;	// The active level cannot be replaced now.
 		bool m_Initialized = false;
 	};

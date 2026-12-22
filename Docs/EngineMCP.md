@@ -89,7 +89,8 @@ A typical session: `engine_launch` (Sandbox) → `profiler_frames` → `profiler
 | Argument | Effect |
 | --- | --- |
 | `-noRemoteControl` | The application does not listen. |
-| `-project <file>` | Editors only: open this `.rsproject` file instead of the editor's own. An editor without the module the project needs refuses it. |
+| `-project <file>` | Editors and game players (`Game1Player`): open this `.rsproject` file instead of the program's own. A program without the module the project needs refuses it. |
+| `-level <file>` | Editors and game players: open this level instead of the last one or the project's start level. A relative path is in the `Levels` folder. |
 | `-remoteControlPort <port>` | Listen on this port instead of the first free one in 47600-47615. The bridge only probes that range. |
 
 The remote control is compiled out of Production builds (`RS_REMOTE_CONTROL_ENABLED`).

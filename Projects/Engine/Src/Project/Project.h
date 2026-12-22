@@ -12,7 +12,8 @@
 			"startLevel": "Main.level.json"	// In the Levels folder of the assets. Default: none.
 		}
 
-	Unknown fields are ignored. The editor opens the project given with "-project <file>", or its own default.
+	Unknown fields are ignored. The editor and the game's executable open the project given with "-project <file>", or their
+	own default.
 */
 
 #include <optional>
@@ -20,6 +21,8 @@
 
 namespace RS
 {
+	class GameModule;
+
 	struct Project
 	{
 		static constexpr const char* FormatName = "RSProject";
@@ -34,6 +37,14 @@ namespace RS
 
 		// Empty, with the reason in 'pError', if the file cannot be used.
 		static std::optional<Project> Load(const std::string& path, std::string* pError = nullptr);
+
+		// Whether a program with this module (null: none) can open the project. Without its module, all of the game's
+		// components would be missing.
+		bool CheckModule(const GameModule* pModule, std::string* pError = nullptr) const;
+		// For the start of a program: loads the project of -project, or else 'defaultPath', checks its module and applies it.
+		// True without a project (an empty path). On failure it is logged and shown in a message box, except in automated
+		// runs (-quitAfterFrames).
+		static bool OpenAtStartup(const std::string& defaultPath, const GameModule* pModule);
 
 		// Makes this the active project and points RS::Engine's asset and temporary folders at it. Call it at startup,
 		// before the config is read.

@@ -2,6 +2,8 @@
 #include "Project/Project.h"
 
 #include "Core/Engine.h"
+#include "Core/LaunchArguments.h"
+#include "Project/GameModule.h"
 
 #include <nlohmann/json.hpp>
 
@@ -74,6 +76,48 @@ namespace RS
 				*pError = "Could not open the project '" + path + "': " + e.what();
 			return std::nullopt;
 		}
+	}
+
+	bool Project::CheckModule(const GameModule* pModule, std::string* pError) const
+	{
+		const std::string linkedModule = pModule ? pModule->GetName() : "";
+		if (module.empty() || module == linkedModule)
+			return true;
+		if (pError)
+			*pError = "The project '" + name + "' needs the module '" + module + "', but this program has " +
+				(linkedModule.empty() ? "no module" : "the module '" + linkedModule + "'") + ". Open it with a program built for that module.";
+		return false;
+	}
+
+	bool Project::OpenAtStartup(const std::string& defaultPath, const GameModule* pModule)
+	{
+		std::string path = defaultPath;
+		std::string error;
+		if (LaunchArguments::Contains(LaunchParams::project))
+		{
+			const std::vector<std::string> args = LaunchArguments::GetArgs(LaunchParams::project);
+			path = args.empty() ? "" : args[0];
+			if (path.empty())
+				error = "-project needs a project file.";
+		}
+		if (error.empty())
+		{
+			if (path.empty())
+				return true;
+			const std::optional<Project> project = Load(path, &error);
+			if (project && project->CheckModule(pModule, &error))
+			{
+				project->Apply();
+				return true;
+			}
+		}
+
+		RS_LOG_ERROR("{}", error);
+		RS_LOG_FLUSH();
+		// There is no window yet. Automated runs must not wait for someone to click.
+		if (!LaunchArguments::Contains(LaunchParams::quitAfterFrames))
+			MessageBoxA(nullptr, error.c_str(), "Could not start", MB_OK | MB_ICONERROR);
+		return false;
 	}
 
 	void Project::Apply() const

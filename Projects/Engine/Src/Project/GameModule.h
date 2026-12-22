@@ -5,7 +5,7 @@ namespace RS
 	/*
 		A game's code, as the editor and the game's executable see it. A game implements it in a static library
 		("<Game>Module", see GameModuleProject in premake5-helper.lua) and passes it to RSE::RunEditor in its own editor
-		executable. Projects/Games/Game1/Module is an example.
+		executable, and to RS::RunGame (GameApp.h) in the game's. Projects/Games/Game1/Module is an example.
 	*/
 	class GameModule
 	{

@@ -42,6 +42,42 @@
 						}
 					},
 					"name": "Player"
+				},
+				{
+					"components": {
+						"Camera": {
+							"Active": true,
+							"Clear Color": [
+								0.05000000074505806,
+								0.05000000074505806,
+								0.07999999821186066
+							],
+							"Far": 10000.0,
+							"Field Of View": 60.0,
+							"Near": 0.10000000149011612,
+							"Orthographic": true,
+							"Orthographic Size": 1080.0,
+							"Priority": 0
+						},
+						"Transform": {
+							"Position": [
+								0.0,
+								0.0,
+								1000.0
+							],
+							"Rotation": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						}
+					},
+					"name": "Camera"
 				}
 			],
 			"locked": false,

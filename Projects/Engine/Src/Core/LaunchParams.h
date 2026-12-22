@@ -22,4 +22,5 @@ DEF_LAUNCH_PARAM(logInputCursor, 0, "With logInput, also log every cursor move. 
 DEF_LAUNCH_PARAM(noRemoteControl, 0, "Do not listen for remote control connections (EngineMCP).")
 DEF_LAUNCH_PARAM(logMaxAgeDays, 1, "Delete log files older than N days at startup (default 2, from Log/MaxAgeDays in the config). 0 keeps every log file.")
 DEF_LAUNCH_PARAM(remoteControlPort, 1, "Listen for remote control connections (EngineMCP) on this port instead of the first free one in 47600-47615.")
-DEF_LAUNCH_PARAM(project, 1, "Editor: open this project file (.rsproject) instead of the editor's own.")
+DEF_LAUNCH_PARAM(project, 1, "Editor and game: open this project file (.rsproject) instead of the program's own.")
+DEF_LAUNCH_PARAM(level, 1, "Editor and game: open this level file instead of the last or the project's start level. A relative path is in the Levels folder.")

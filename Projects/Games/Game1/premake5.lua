@@ -13,11 +13,16 @@ project "Game1"
 
 	UseEngine()
 
--- Game1's components for levels made in the editor. The game above does not use it yet.
+-- Game1's components for levels made in the editor. The game above does not use it.
 GameModuleProject("Game1")
 
 -- The editor with Game1's module, which opens Game1.rsproject.
 EditorExecutable("Game1Editor", { GetFiles("EditorMain/") }, { "Game1Module" })
+	includedirs { "Module" }
+	defines { "RS_DEFAULT_PROJECT=\"" .. RepositoryRoot .. "/Projects/Games/Game1/Game1.rsproject\"" }
+
+-- The same levels without the editor. Replaces the game above when it can do as much.
+GameExecutable("Game1Player", { GetFiles("PlayerMain/") }, { "Game1Module" })
 	includedirs { "Module" }
 	defines { "RS_DEFAULT_PROJECT=\"" .. RepositoryRoot .. "/Projects/Games/Game1/Game1.rsproject\"" }
 

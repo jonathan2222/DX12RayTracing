@@ -1,11 +1,30 @@
 #include "PreCompiled.h"
 #include "Display.h"
+#include "Core/Config.h"
 #include "Core/LaunchArguments.h"
 
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
 
 using namespace RS;
+
+void DisplayDescription::LoadFromConfig()
+{
+	Width					= Config::Map.Fetch("Display/InitialState/DefaultWidth", Width);
+	Height					= Config::Map.Fetch("Display/InitialState/DefaultHeight", Height);
+	Fullscreen				= Config::Map.Fetch("Display/InitialState/Fullscreen", Fullscreen);
+	UseWindowedFullscreen	= Config::Map.Fetch("Display/Settings/WindowedFullscreen", UseWindowedFullscreen);
+	VSync					= Config::Map.Fetch("Display/Settings/VSync", VSync);
+}
+
+void DisplayDescription::SaveToConfig() const
+{
+	Config::Map["Display/InitialState/DefaultWidth"] = Width;
+	Config::Map["Display/InitialState/DefaultHeight"] = Height;
+	Config::Map["Display/InitialState/Fullscreen"] = Fullscreen;
+	Config::Map["Display/Settings/WindowedFullscreen"] = UseWindowedFullscreen;
+	Config::Map["Display/Settings/VSync"] = VSync;
+}
 
 std::shared_ptr<Display> Display::Get()
 {

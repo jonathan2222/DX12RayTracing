@@ -176,7 +176,7 @@ void RS::SceneManager::StartPlaying()
 		return;
 	m_PlayedLevel = { LevelSerializer::ToJson(*m_pActiveLevel).dump(), m_ActiveLevelPath, m_SavedState };
 	m_IsPlaying = true;
-	m_IsPaused = false;
+	SetPaused(false);
 	m_RequestedLevel.reset();
 	m_GameState.Clear();
 	StartActiveLevel();
@@ -199,9 +199,16 @@ void RS::SceneManager::EndPlay()
 	if (m_pActiveLevel)
 		RunSystems([this]() { m_pActiveLevel->Stop(); });
 	m_IsPlaying = false;
-	m_IsPaused = false;
+	SetPaused(false);
 	m_RequestedLevel.reset();
 	m_GameState.Clear();
+}
+
+void RS::SceneManager::SetPaused(bool paused)
+{
+	m_IsPaused = paused && m_IsPlaying;
+	if (!m_IsPaused)
+		m_SystemError.clear();
 }
 
 void RS::SceneManager::RestorePlayedLevel()
@@ -223,6 +230,7 @@ void RS::SceneManager::RunSystems(const std::function<void()>& fn)
 			throw;
 		RS_LOG_ERROR("A system of the level '{}' failed, so the game is paused: {}", m_pActiveLevel->GetName(), e.what());
 		m_IsPaused = true;
+		m_SystemError = e.what();
 	}
 	m_IsRunningSystems = false;
 }
@@ -247,7 +255,7 @@ bool RS::SceneManager::Step(float fixedDeltaTime)
 {
 	if (!m_IsPaused)
 		return false;
-	m_IsPaused = false;
+	SetPaused(false);
 	FixedUpdate(fixedDeltaTime);
 	if (!m_IsPaused) // A system that fails pauses the game.
 		Update(fixedDeltaTime);

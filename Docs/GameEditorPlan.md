@@ -52,7 +52,7 @@ These are the defaults this roadmap uses. Change them here if needed.
 | 2 | [Level runtime](#2-level-runtime) | 1 | M | [Done](Plans/02-level-runtime.md) |
 | 3 | [Play, Pause and Stop](#3-play-pause-and-stop) | 2 | M | [Done](Plans/03-play-pause-stop.md) |
 | 4 | [Camera component and Game view](#4-camera-component-and-game-view) | 3 | M | [Done](Plans/04-camera-and-game-view.md) |
-| 5 | [Standalone player](#5-standalone-player) | 1, 2, 4 | S | Not started |
+| 5 | [Standalone player](#5-standalone-player) | 1, 2, 4 | S | [Done](Plans/05-standalone-player.md) |
 | 6 | [Milestone: a slice of Game1](#6-milestone-a-slice-of-game1) | 1–5 | M | Not started |
 | | **Part B: what most games need** | | | |
 | 7 | [Component fields and stable ids](#7-component-fields-and-stable-ids) | 2 | M | Not started |
@@ -158,7 +158,7 @@ Do Part A in order. In Part B, step 7 comes first and the rest follow what the g
 
 ### 5. Standalone player
 
-> Plan this step more thoroughly before implementing it.
+> Detailed plan: [Plans/05-standalone-player.md](Plans/05-standalone-player.md).
 
 **Goal:** the same level runs without the editor.
 
@@ -461,3 +461,14 @@ Not needed for a first game. Each needs its own place in the roadmap, and its ow
 **Left out**
 - A camera preview in the Canvas. Undock the Game window to see both at once.
 - Sandbox and Game1 still combine the renderers themselves. Step 5 uses `SceneRenderer` in the player.
+
+### Step 5: Standalone player (December 2026)
+
+**Built:** as [planned](Plans/05-standalone-player.md). `RS::RunGame` is a whole game from a module and a project file. `Game1Player` plays Game1's levels with it. `-level <file>` picks the level, also in the editor.
+
+**Deviated**
+- `Game1Player` is a new executable. It does not replace the code in `Game1Main.cpp` until step 6 moves the game over.
+- Game1's `Main` level got a camera. Without one the player had nothing to show.
+
+**Left out**
+- Drawing text from a module. `TextRenderer` is set up neither in the player nor in the editor, which step 6 has to solve.
