@@ -24,3 +24,25 @@ The paths to the engine's assets and to a game's project are compiled in, so run
 
 `Projects/Games/Game1` is the example. Its premake script makes the projects with `GameModuleProject`, `EditorExecutable` and `GameExecutable`.
 Use `-project <file>` to open another project file, and `-level <file>` to open another level.
+
+## File and repository size limits
+The repository is on GitHub without Git LFS. Stay below these sizes (checked against GitHub's documentation in December 2026):
+
+| What | Our limit | GitHub |
+|---|---|---|
+| One file | 50 MB | Warns above 50 MB, **blocks the push above 100 MB** |
+| One push | 1 GB | **Blocks pushes above 2 GB** |
+| Whole repository, with history | 1 GB | Recommends below 1 GB, strongly recommends below 5 GB, and 10 GB at most |
+
+- Every committed version of a file stays in the history, also after the file is deleted. Commit textures and models when they are finished, not after every change.
+- Use textures of 2048 x 2048 or smaller unless the detail is needed.
+- Keep high-poly models and other large source files out of the repository.
+- If the repository gets close to 1 GB, or a file has to be larger than 50 MB, move the large files to Git LFS first.
+
+To see the size of the repository, run `git count-objects -vH` and add `size` and `size-pack`. To list files above 50 MB before a commit, run this in PowerShell:
+
+```powershell
+git ls-files -co --exclude-standard | Get-Item | Where-Object Length -gt 50MB
+```
+
+See GitHub's pages about [repository limits](https://docs.github.com/en/repositories/creating-and-managing-repositories/repository-limits) and [large files](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github).
