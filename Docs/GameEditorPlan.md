@@ -57,7 +57,7 @@ These are the defaults this roadmap uses. Change them here if needed.
 | | **Part B: what most games need** | | | |
 | 7 | [Component fields and stable ids](#7-component-fields-and-stable-ids) | 2 | M | [Done](Plans/07-fields-and-ids.md) |
 | 8 | [Prefabs](#8-prefabs) | 7 | L | [Done](Plans/08-prefabs.md) |
-| 9 | [Input actions and gamepad](#9-input-actions-and-gamepad) | 3 | S | Not started |
+| 9 | [Input actions and gamepad](#9-input-actions-and-gamepad) | 3 | S | [Done](Plans/09-input-actions.md) |
 | 10 | [Physics](#10-physics) | 2, 7 | L | Not started |
 | 11 | [Lights and materials](#11-lights-and-materials) | 4, 7 | L | Not started |
 | 12 | [Audio components](#12-audio-components) | 4, 7 | M | Not started |
@@ -238,6 +238,8 @@ Do Part A in order. In Part B, step 7 comes first and the rest follow what the g
 **Done when:** changing a prefab changes its instances in every level, except for overridden fields, and Game1's enemies are spawned from prefabs.
 
 ### 9. Input actions and gamepad
+
+> Detailed plan: [Plans/09-input-actions.md](Plans/09-input-actions.md).
 
 > Plan this step more thoroughly before implementing it.
 
@@ -523,3 +525,17 @@ Not needed for a first game. Each needs its own place in the roadmap, and its ow
 - Thumbnails and dragging prefabs from a list, which belong to the asset browser.
 - Noticing prefab files that change outside the editor. `scene.reload_prefabs` reads them again.
 - Reusing spawned entities (pools).
+
+### Step 9: Input actions and gamepad (December 2026)
+
+**Built:** as [planned](Plans/09-input-actions.md). Game code asks for actions by name (`InputActions::WasPressed("Restart")`), in `Update` and `FixedUpdate` alike. They are bound to keyboard, mouse and gamepad in `Assets/Input.json`, which the editor's Input Actions window edits, also by pressing the input. Game1 is played with the mouse, the keyboard or a gamepad, and its prompt names the right button. The `input.*` remote commands play without any of them.
+
+**Changed along the way**
+- Game1's player still goes straight to the mouse, which no action describes, so its code asks where the mouse is and whether it is in use. "Move" is what keys and sticks do.
+- What is changed in the Input Actions window while playing is kept after Stop and is a step to undo. Other changes made while playing are not steps.
+- Several steps of the mouse wheel in one frame now add up. Before, only the last one counted.
+
+**Left out**
+- Trying a real controller. Only simulated ones were used, so what GLFW reports for a real one is untested.
+- Input contexts, rumble, several players and rebinding by the player.
+- Names of keys that are not ASCII in the game's text, such as "Å", which `GameText` cannot draw yet.

@@ -41,6 +41,10 @@ namespace RS
 	// (1, 1) its bottom right one. Nothing if the view does not see that plane there.
 	std::optional<glm::vec3> ViewPointToPlane(const SceneView& view, const glm::vec2& pointInView, float planeZ = 0.f);
 
+	// What the player sees of the level: through its active camera, in a picture as large as the one Input knows. For
+	// systems. Nothing without a camera.
+	std::optional<SceneView> GetPlayerView(const Level& level);
+
 	// Where the game's mouse points in the level, through its active camera. For systems. The picture's shape comes from Input,
 	// so it is right in the editor's Game view and in the player. Nothing without a camera.
 	std::optional<glm::vec3> GetMousePosInLevel(const Level& level, float planeZ = 0.f);

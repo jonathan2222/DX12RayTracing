@@ -20,7 +20,8 @@ namespace RS
 		Owns the level that is open. The editor edits it and a game plays it.
 
 		Init registers the built-in components (ComponentReflection), the components and systems of the game's module if
-		there is one, and the scene.* remote commands, which act on the active level.
+		there is one, and the scene.* remote commands, which act on the active level. It also loads the project's input
+		actions (Core/InputActions.h).
 
 		Levels are saved to and loaded from JSON files (Scene/LevelSerializer.h). The manager remembers the file of the
 		active level and what was last saved, so callers can save again without asking for a path and warn before

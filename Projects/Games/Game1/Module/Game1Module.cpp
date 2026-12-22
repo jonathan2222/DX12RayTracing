@@ -24,7 +24,9 @@ namespace Game1
 						.Tooltip("Seconds from the end of an attack to the next one.")
 					.Field("Attack Duration", &PlayerComponent::attackDuration, FieldHint::None, 0.01f).Range(0.f)
 						.Tooltip("Seconds. The player stands still and is not drawn.")
-					.Field("Attack Damage", &PlayerComponent::attackDamage, FieldHint::None, 1.f).Range(0.f);
+					.Field("Attack Damage", &PlayerComponent::attackDamage, FieldHint::None, 1.f).Range(0.f)
+					.Field("Move Speed", &PlayerComponent::moveSpeed, FieldHint::None, 1.f).Range(0.f)
+						.Tooltip("World units per second, with the keyboard or a gamepad.");
 				ComponentReflection::Register<HealthComponent>("Health")
 					.Field("Health", &HealthComponent::health, FieldHint::None, 1.f);
 				ComponentReflection::Register<EnemyComponent>("Enemy")

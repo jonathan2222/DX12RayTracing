@@ -21,7 +21,7 @@ namespace RSE
 		- the selection;
 		- which windows are open (the editor windows, the console and the demo windows);
 		- each window's own state (EditorWindow::GetHistoryState): the canvas camera, grid and gizmo, the hierarchy's
-		  filter;
+		  filter, the input actions;
 		- the console variables that are not read only.
 
 		What is outside the editor is not undone: saving writes the file, and undoing after a save makes the level
@@ -93,7 +93,7 @@ namespace RSE
 		void BeginPlay();
 		// Right after play stopped and the level was restored: restores the selection. What else the user changed in the
 		// editor while playing (the camera, open windows) becomes part of the current step, except that the windows show
-		// the level as before play when 'restoreViews' is set.
+		// the level as before play when 'restoreViews' is set. Changes to the project (the input actions) become a step.
 		void EndPlay(bool restoreViews);
 
 		// Undo and redo do nothing while the user is in the middle of an interaction (IsBusy) or at either end.

@@ -4,7 +4,7 @@
 
 namespace Game1
 {
-	// Moves the player to the mouse, except while it attacks or is dead.
+	// Moves the player with the "Move" input action or to the mouse, except while it attacks or is dead.
 	class PlayerSystem final : public RS::ECS::System
 	{
 	public:

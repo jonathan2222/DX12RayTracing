@@ -1,6 +1,7 @@
 #include "PreCompiled.h"
 #include "Scene/SceneManager.h"
 
+#include "Core/InputActions.h"
 #include "Project/GameModule.h"
 #include "Scene/ComponentReflection.h"
 #include "Scene/Prefab.h"
@@ -30,6 +31,7 @@ void RS::SceneManager::Init(GameModule* pModule)
 		pModule->RegisterComponents();
 		pModule->RegisterSystems();
 	}
+	InputActions::Load();
 	SceneRemote::RegisterCommands();
 }
 
@@ -43,6 +45,7 @@ void RS::SceneManager::Release()
 	Prefabs::ClearCache();
 	m_RequestedLevel.reset();
 	SystemRegistry::Reset();
+	InputActions::Clear();
 	m_ActiveLevelPath.clear();
 	m_SavedState.clear();
 	m_SavedStatesByPath.clear();

@@ -6,6 +6,7 @@
 
 #include <glm/glm.hpp>
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -15,15 +16,17 @@
 */
 namespace Game1
 {
-	// Follows the mouse, and attacks what it touches again and again.
+	// Follows the mouse or the "Move" input action, and attacks what it touches again and again.
 	struct PlayerComponent
 	{
 		float attackInterval = 1.5f;	// Seconds from the end of an attack to the next one.
 		float attackDuration = 0.4f;	// Seconds. The player stands still and is not drawn.
 		float attackDamage = 50.f;
+		float moveSpeed = 1400.f;		// World units per second. The mouse is not limited.
 
 		bool isAttacking = false;
 		float timer = 0.f;				// Since the last attack began or ended.
+		std::optional<glm::vec2> mouse;	// Where it was in the picture. The player goes there only when it moves.
 	};
 
 	// Dead at 0.

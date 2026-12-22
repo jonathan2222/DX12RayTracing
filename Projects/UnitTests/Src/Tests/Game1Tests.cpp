@@ -4,6 +4,7 @@
 #include "Components.h"
 #include "Core/Engine.h"
 #include "Core/Input.h"
+#include "Core/InputActions.h"
 #include "Game1Module.h"
 #include "Scene/Camera.h"
 #include "Scene/Level.h"
@@ -77,8 +78,13 @@ namespace
 		{
 			for (float time = 0.f; time < seconds - Step * 0.5f; time += Step)
 			{
+				Input::Get()->PreUpdate();
+				InputActions::Update();
+				InputActions::BeginFixedUpdate();
 				pScenes->FixedUpdate(Step);
+				InputActions::EndFixedUpdate();
 				pScenes->Update(Step);
+				Input::Get()->PostUpdate(Step);
 			}
 		}
 		template<typename T>
@@ -181,6 +187,60 @@ TEST_CASE("Game1: the spawner", "[Game1]")
 	CHECK(scope.Count<EnemyComponent>() >= 6);
 }
 
+TEST_CASE("Game1: keys and a gamepad", "[Game1]")
+{
+	GameScope scope;
+	scope.AddEnemy(glm::vec2(500.f, 0.f), 1000.f);
+	scope.Play();
+	const auto getPosition = [&]() { return glm::vec2(scope.GetRegistry().Get<TransformComponent>(scope.player).position); };
+	const float speed = scope.GetRegistry().Get<PlayerComponent>(scope.player).moveSpeed;
+	const auto isNear = [](const glm::vec2& a, const glm::vec2& b) { return glm::length(a - b) < 1.f; };
+
+	// It stays when the key is let go: the mouse has not moved.
+	Input::SimulateKeyEvent(Key::A, 1);
+	scope.Run(0.1f);
+	Input::SimulateKeyEvent(Key::A, 0);
+	scope.Run(0.1f);
+	CHECK(isNear(getPosition(), glm::vec2(speed * -0.1f, 0.f)));
+
+	GamepadState gamepad;
+	gamepad.axes[(size_t)GamepadAxis::LeftStickX] = 1.f;
+	Input::SimulateGamepad(gamepad);
+	scope.Run(0.1f);
+	CHECK(isNear(getPosition(), glm::vec2(0.f)));
+	// Not out of the picture.
+	gamepad.axes[(size_t)GamepadAxis::LeftStickY] = 1.f;
+	Input::SimulateGamepad(gamepad);
+	scope.Run(1.2f);
+	CHECK(isNear(getPosition(), glm::vec2(960.f, 540.f)));
+	// The mouse takes over again when it moves.
+	Input::SimulateGamepad(GamepadState());
+	scope.Run(0.8f);
+	scope.MoveMouse(glm::vec2(500.f, 0.f));
+	scope.Run(Step);
+	CHECK(isNear(getPosition(), glm::vec2(500.f, 0.f)));
+
+	scope.Run(2.f);
+	REQUIRE(scope.GetHealth() < 0.f);
+	const auto hasText = [&](const std::string& text)
+		{
+			const auto& items = scope.pScenes->GetText().GetItems();
+			return std::any_of(items.begin(), items.end(), [&](const auto& item) { return item.text == text; });
+		};
+	CHECK(hasText("Press Space to play again"));
+	const uint64 generation = scope.pScenes->GetLevelGeneration();
+	gamepad = {};
+	gamepad.buttons[(size_t)GamepadButton::B] = true;
+	Input::SimulateGamepad(gamepad);
+	scope.Run(Step);
+	CHECK(hasText("Press A to play again"));
+	CHECK(scope.pScenes->GetLevelGeneration() == generation);
+	gamepad.buttons[(size_t)GamepadButton::A] = true;
+	Input::SimulateGamepad(gamepad);
+	scope.Run(Step);
+	CHECK(scope.pScenes->GetLevelGeneration() != generation);
+}
+
 TEST_CASE("Game1: its level and prefabs", "[Game1]")
 {
 	GameScope scope;
@@ -217,8 +277,7 @@ TEST_CASE("Game1: game over and starting again", "[Game1]")
 	Input::SimulateKeyEvent(Key::SPACE, 1); // Does nothing yet.
 	scope.Run(Step);
 	Input::SimulateKeyEvent(Key::SPACE, 0);
-	Input::Get()->PreUpdate();
-	Input::Get()->PostUpdate(Step);
+	scope.Run(Step);
 	CHECK(scope.pScenes->GetLevelGeneration() == firstGeneration);
 
 	scope.Run(1.6f);

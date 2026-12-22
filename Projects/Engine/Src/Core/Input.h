@@ -1,7 +1,10 @@
 #pragma once
 
+#include "Core/InputSource.h"
 #include "Core/Key.h"
 #include "Utils/Maths.h"
+
+#include <optional>
 
 struct GLFWwindow;
 namespace RS
@@ -42,6 +45,8 @@ namespace RS
 		void Init();
 		void PreUpdate();
 		void PostUpdate(float dt);
+		// How often PostUpdate was called.
+		uint64 GetFrameCount() const { return s_FrameCount; }
 
 		/*
 		* Returns true if the key was pressed (held down) otherwise false.
@@ -176,6 +181,46 @@ namespace RS
 		// picture it is less than 0 or more than 1.
 		glm::vec2 GetMousePosInView() const;
 
+		// ------------------------------------------------ Gamepads ------------------------------------------------
+		// All connected gamepads act as one. The game sees it as it sees the keyboard: not during an exclusive capture, with
+		// Route::UI, or while the window has no focus. It is read once per frame (PreUpdate).
+		bool IsGamepadConnected() const { return !s_GamepadNames.empty(); }
+		const std::vector<std::string>& GetGamepadNames() const { return s_GamepadNames; }
+		// Sticks closer to the middle than this (0 to 1) are at rest. From there on they start at 0.
+		static constexpr float DefaultStickDeadZone = 0.2f;
+		void SetStickDeadZone(float deadZone) { s_StickDeadZone = std::clamp(deadZone, 0.f, 0.9f); }
+		float GetStickDeadZone() const { return s_StickDeadZone; }
+		static glm::vec2 ApplyStickDeadZone(const glm::vec2& stick, float deadZone);
+
+		// ------------------------------------------------- Any input -------------------------------------------------
+		struct SourceState
+		{
+			// Buttons: 0 or 1. Triggers: 0 to 1. Axes: -1 to 1. Sticks and the mouse use both; right and up are positive. Mouse
+			// movement is in pixels, and the wheel in steps, of this frame.
+			glm::vec2	value = glm::vec2(0.f);
+			bool		wentDown = false;	// This frame. Also when it was let go in the same frame. Only for buttons.
+		};
+		SourceState GetSourceState(const InputSource& source) const;
+
+		// What the player used last. Only what the game saw.
+		enum class Device { KeyboardAndMouse, Gamepad };
+		Device GetLastDevice() const { return s_LastDevice; }
+		// Whether to follow the mouse: not while a gamepad is used, when it lies somewhere.
+		bool IsPointerInUse() const { return s_LastDevice != Device::Gamepad; }
+
+		// To choose a key: while listening, the next key, button, step of the wheel, or push of a stick or trigger is kept for
+		// GetHeard, and nobody else sees it. A stick is heard as one of its axes, and 'direction' is -1 when it went left or
+		// down (the wheel: down). It goes on until StopListening.
+		struct Heard
+		{
+			InputSource source;
+			float direction = 1.f;
+		};
+		void StartListening();
+		void StopListening();
+		bool IsListening() const { return s_IsListening; }
+		const std::optional<Heard>& GetHeard() const { return s_Heard; }
+
 		void CenterMouse() const;
 		void LockMouse() const;
 		void UnlockMouse() const;
@@ -189,6 +234,8 @@ namespace RS
 		static void SimulateMouseButtonEvent(MB button, int action, int mods = 0);
 		static void SimulateCursorPos(float x, float y);
 		static void SimulateScroll(float x, float y);
+		// A gamepad that stays like this until the next call. Nothing: it is disconnected.
+		static void SimulateGamepad(const std::optional<GamepadState>& state) { s_SimulatedGamepad = state; }
 		// Clears all key, button and mouse state. Used by the unit tests between tests.
 		static void ResetState();
 
@@ -213,6 +260,10 @@ namespace RS
 		KeyInfo& GetKeyInfo(const MB& button) const;
 
 		void UpdateKeyInfo(KeyInfo& keyInfo, float dt);
+		void UpdateGamepads();
+		// While listening: keeps the input, or swallows its release. Returns whether the event was taken.
+		static bool Listen(const InputSource& source, int action);
+		static void Hear(const InputSource& source, float direction);
 		// Whether the route keeps an event from the game. 'atCursor': it belongs to where the cursor is (buttons, the wheel).
 		static bool IsBlockedByUI(bool atCursor);
 
@@ -230,6 +281,22 @@ namespace RS
 		inline static glm::vec2 s_ScrollDelta = glm::vec2(0.f);
 		inline static glm::vec2 s_RealMousePos = glm::vec2(0.f);	// Tracked even during an exclusive capture.
 		inline static bool s_MouseLocked = false;
+		inline static uint64 s_FrameCount = 0;
+
+		// Gamepads
+		inline static std::array<KeyInfo, (size_t)GamepadButton::COUNT> s_GamepadButtons;
+		inline static std::array<float, (size_t)GamepadAxis::COUNT> s_GamepadAxes{};	// As the game sees them.
+		inline static std::array<bool, (size_t)GamepadButton::COUNT> s_GamepadIgnored{};	// Held since the game could not see it.
+		inline static GamepadState s_GamepadPre;	// The last frame's, before who may see it is taken into account.
+		inline static std::vector<std::string> s_GamepadNames;
+		inline static std::optional<GamepadState> s_SimulatedGamepad;
+		inline static float s_StickDeadZone = DefaultStickDeadZone;
+
+		inline static Device s_LastDevice = Device::KeyboardAndMouse;
+		inline static bool s_IsListening = false;
+		inline static std::optional<Heard> s_Heard;
+		inline static std::vector<InputSource> s_SwallowRelease;	// Their press was heard.
+
 		inline static Route s_Route = Route::Automatic;
 		inline static glm::vec2 s_ViewMin = glm::vec2(0.f);
 		inline static glm::vec2 s_ViewSize = glm::vec2(0.f);

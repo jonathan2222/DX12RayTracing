@@ -14,7 +14,9 @@ namespace RS
 	{
 		LEFT = 0,
 		RIGHT = 1,
-		MIDDLE = 2
+		MIDDLE = 2,
+		BUTTON_4 = 3,
+		BUTTON_5 = 4
 	};
 
 	inline static constexpr const char* MB_Strings[3] = { "LEFT", "RIGHT", "MIDDLE" };
@@ -25,9 +27,11 @@ namespace RS
 
 		/* Printable keys */
 		SPACE = 32,
+		APOSTROPHE = 39,
 		COMMA = 44,  /* , */
 		MINUS = 45,  /* - */
 		PERIOD = 46,  /* . */
+		SLASH = 47,
 		NUMBER0 = 48,
 		NUMBER1 = 49,
 		NUMBER2 = 50,
@@ -38,6 +42,8 @@ namespace RS
 		NUMBER7 = 55,
 		NUMBER8 = 56,
 		NUMBER9 = 57,
+		SEMICOLON = 59,
+		EQUAL = 61,
 		A = 65,
 		B = 66,
 		C = 67,
@@ -64,8 +70,13 @@ namespace RS
 		X = 88,
 		Y = 89,
 		Z = 90,
+		LEFT_BRACKET = 91,
+		BACKSLASH = 92,
+		RIGHT_BRACKET = 93,
 
 		MICRO = 96, // §
+		WORLD_1 = 161,	// Not on a US keyboard.
+		WORLD_2 = 162,
 
 		/* Function keys */
 		ESCAPE = 256,
@@ -126,12 +137,16 @@ namespace RS
 		KP_MULTIPLY = 332,
 		KP_SUBTRACT = 333,
 		KP_ADD = 334,
+		KP_ENTER = 335,
+		KP_EQUAL = 336,
 		LEFT_SHIFT = 340,
 		LEFT_CONTROL = 341,
 		LEFT_ALT = 342,
+		LEFT_SUPER = 343,
 		RIGHT_SHIFT = 344,
 		RIGHT_CONTROL = 345,
 		RIGHT_ALT = 346,
+		RIGHT_SUPER = 347,
 		MENU = 348,
 
 		FIRST = SPACE,
@@ -145,18 +160,18 @@ namespace RS
 		case RS::Key::UNKNOWN: return "UNKNOWN";
 		case RS::Key::SPACE: return asChars ? " " : "Space";
 		case RS::Key::COMMA: return asChars ? "," : "Comma";
-		case RS::Key::MINUS: return asChars ? "-" : "Muinus";
+		case RS::Key::MINUS: return asChars ? "-" : "Minus";
 		case RS::Key::PERIOD: return asChars ? "." : "Period";
-		case RS::Key::NUMBER0: return asChars ? "0" : "NUMBER0";
-		case RS::Key::NUMBER1: return asChars ? "1" : "NUMBER1";
-		case RS::Key::NUMBER2: return asChars ? "2" : "NUMBER2";
-		case RS::Key::NUMBER3: return asChars ? "3" : "NUMBER3";
-		case RS::Key::NUMBER4: return asChars ? "4" : "NUMBER4";
-		case RS::Key::NUMBER5: return asChars ? "5" : "NUMBER5";
-		case RS::Key::NUMBER6: return asChars ? "6" : "NUMBER6";
-		case RS::Key::NUMBER7: return asChars ? "7" : "NUMBER7";
-		case RS::Key::NUMBER8: return asChars ? "8" : "NUMBER8";
-		case RS::Key::NUMBER9: return asChars ? "9" : "NUMBER9";
+		case RS::Key::NUMBER0: return "0";
+		case RS::Key::NUMBER1: return "1";
+		case RS::Key::NUMBER2: return "2";
+		case RS::Key::NUMBER3: return "3";
+		case RS::Key::NUMBER4: return "4";
+		case RS::Key::NUMBER5: return "5";
+		case RS::Key::NUMBER6: return "6";
+		case RS::Key::NUMBER7: return "7";
+		case RS::Key::NUMBER8: return "8";
+		case RS::Key::NUMBER9: return "9";
 		case RS::Key::A: return "A";
 		case RS::Key::B: return "B";
 		case RS::Key::C: return "C";
@@ -227,21 +242,21 @@ namespace RS
 		case RS::Key::F22: return "F22";
 		case RS::Key::F23: return "F23";
 		case RS::Key::F24: return "F24";
-		case RS::Key::KP_0: return "0";
-		case RS::Key::KP_1: return "1";
-		case RS::Key::KP_2: return "2";
-		case RS::Key::KP_3: return "3";
-		case RS::Key::KP_4: return "4";
-		case RS::Key::KP_5: return "5";
-		case RS::Key::KP_6: return "6";
-		case RS::Key::KP_7: return "7";
-		case RS::Key::KP_8: return "8";
-		case RS::Key::KP_9: return "9";
-		case RS::Key::KP_DECIMAL: return asChars ? "," : "Decimal";
-		case RS::Key::KP_DIVIDE: return asChars ? "/" : "Divide";
-		case RS::Key::KP_MULTIPLY: return asChars ? "*" : "Multiply";
-		case RS::Key::KP_SUBTRACT: return asChars ? "-" : "Subtract";
-		case RS::Key::KP_ADD: return asChars ? "+" : "Add";
+		case RS::Key::KP_0: return asChars ? "0" : "Keypad0";
+		case RS::Key::KP_1: return asChars ? "1" : "Keypad1";
+		case RS::Key::KP_2: return asChars ? "2" : "Keypad2";
+		case RS::Key::KP_3: return asChars ? "3" : "Keypad3";
+		case RS::Key::KP_4: return asChars ? "4" : "Keypad4";
+		case RS::Key::KP_5: return asChars ? "5" : "Keypad5";
+		case RS::Key::KP_6: return asChars ? "6" : "Keypad6";
+		case RS::Key::KP_7: return asChars ? "7" : "Keypad7";
+		case RS::Key::KP_8: return asChars ? "8" : "Keypad8";
+		case RS::Key::KP_9: return asChars ? "9" : "Keypad9";
+		case RS::Key::KP_DECIMAL: return asChars ? "," : "KeypadDecimal";
+		case RS::Key::KP_DIVIDE: return asChars ? "/" : "KeypadDivide";
+		case RS::Key::KP_MULTIPLY: return asChars ? "*" : "KeypadMultiply";
+		case RS::Key::KP_SUBTRACT: return asChars ? "-" : "KeypadSubtract";
+		case RS::Key::KP_ADD: return asChars ? "+" : "KeypadAdd";
 		case RS::Key::LEFT_SHIFT: return "LeftShift";
 		case RS::Key::LEFT_CONTROL: return "LeftControl";
 		case RS::Key::LEFT_ALT: return "LeftAlt";
@@ -249,6 +264,19 @@ namespace RS
 		case RS::Key::RIGHT_CONTROL: return "RightControl";
 		case RS::Key::RIGHT_ALT: return "RightAlt";
 		case RS::Key::MENU: return "Menu";
+		case RS::Key::APOSTROPHE: return asChars ? "'" : "Apostrophe";
+		case RS::Key::SLASH: return asChars ? "/" : "Slash";
+		case RS::Key::SEMICOLON: return asChars ? ";" : "Semicolon";
+		case RS::Key::EQUAL: return asChars ? "=" : "Equal";
+		case RS::Key::LEFT_BRACKET: return asChars ? "[" : "LeftBracket";
+		case RS::Key::BACKSLASH: return asChars ? "\\" : "Backslash";
+		case RS::Key::RIGHT_BRACKET: return asChars ? "]" : "RightBracket";
+		case RS::Key::WORLD_1: return "World1";
+		case RS::Key::WORLD_2: return "World2";
+		case RS::Key::KP_ENTER: return "KeypadEnter";
+		case RS::Key::KP_EQUAL: return "KeypadEqual";
+		case RS::Key::LEFT_SUPER: return "LeftSuper";
+		case RS::Key::RIGHT_SUPER: return "RightSuper";
 		default:
 			return "NoStringForKey";
 		}

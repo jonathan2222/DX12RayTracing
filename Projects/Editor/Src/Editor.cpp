@@ -14,6 +14,7 @@
 #include "Windows/Hierarchy.h"
 #include "Windows/Properties.h"
 #include "Windows/HistoryWindow.h"
+#include "Windows/InputWindow.h"
 #include "Windows/EditorWidgets.h"
 #include "Core/Input.h"
 #include "GUI/IconsFontAwesome6.h"
@@ -536,7 +537,7 @@ void RSE::Editor::RenderLevelStatus()
 void RSE::Editor::HandleGlobalShortcuts()
 {
     const ImGuiIO& io = ImGui::GetIO();
-    if (m_PendingLevelChange)
+    if (m_PendingLevelChange || RS::Input::Get()->IsListening())
         return;
 
     // While the game has the input, only the play controls. Read as the game does: ImGui gets no keys while the mouse is
@@ -862,6 +863,7 @@ void RSE::Editor::RegisterEditorWindows()
     RegisterEditorWindow<ConsoleInspector>("Console Inspector");
     RegisterEditorWindow<LifetimeTracker>("Lifetime Tracker");
     RegisterEditorWindow<HistoryWindow>(HistoryWindow::Name);
+    RegisterEditorWindow<InputWindow>(InputWindow::Name);
 
     for (EditorWindow* pWindow : m_EditorWindows)
         pWindow->GetEnable() = m_PersistentData["Windows"][pWindow->GetName()].Fetch("Active", pWindow->GetEnable());

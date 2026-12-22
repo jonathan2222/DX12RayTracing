@@ -45,6 +45,9 @@ namespace RSE
 		virtual nlohmann::json GetHistoryState() const { return nullptr; }
 		// Puts back a state GetHistoryState returned. Called after the level was restored.
 		virtual void SetHistoryState(const nlohmann::json& /*state*/) {}
+		// Whether the state is a view of the level. When a game that went to another level stops, those go back to what they
+		// were before play. Otherwise it is part of the project, and changing it while playing is a step to undo.
+		virtual bool IsHistoryStateOfLevel() const { return true; }
 		// A few words for the History window on what changed between two states, such as "Move camera".
 		virtual std::string DescribeHistoryChange(const nlohmann::json& /*before*/, const nlohmann::json& /*after*/) const { return m_Name + " settings"; }
 

@@ -1,0 +1,43 @@
+{
+	"actions": [
+		{
+			"bindings": [
+				{
+					"direction": "Up",
+					"input": "Key/W"
+				},
+				{
+					"direction": "Left",
+					"input": "Key/A"
+				},
+				{
+					"direction": "Down",
+					"input": "Key/S"
+				},
+				{
+					"input": "Key/D"
+				},
+				{
+					"input": "Gamepad/LeftStick"
+				}
+			],
+			"name": "Move",
+			"type": "Axis2D"
+		},
+		{
+			"bindings": [
+				{
+					"input": "Key/Space"
+				},
+				{
+					"input": "Gamepad/A"
+				}
+			],
+			"name": "Restart",
+			"type": "Button"
+		}
+	],
+	"format": "RSInput",
+	"stickDeadZone": 0.2,
+	"version": 1
+}

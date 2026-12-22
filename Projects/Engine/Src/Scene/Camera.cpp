@@ -118,10 +118,15 @@ namespace RS
 		return point;
 	}
 
-	std::optional<glm::vec3> GetMousePosInLevel(const Level& level, float planeZ)
+	std::optional<SceneView> GetPlayerView(const Level& level)
 	{
 		const glm::vec2 size = Input::Get()->GetViewSize();
-		const std::optional<SceneView> view = MakeCameraView(level, FindActiveCamera(level), size.x / size.y);
+		return MakeCameraView(level, FindActiveCamera(level), size.x / size.y);
+	}
+
+	std::optional<glm::vec3> GetMousePosInLevel(const Level& level, float planeZ)
+	{
+		const std::optional<SceneView> view = GetPlayerView(level);
 		return view ? ViewPointToPlane(*view, Input::Get()->GetMousePosInView(), planeZ) : std::nullopt;
 	}
 

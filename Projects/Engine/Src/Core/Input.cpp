@@ -101,6 +101,9 @@ void Input::Init()
 void Input::PreUpdate()
 {
     s_MouseDelta = IsExclusivelyCaptured() ? glm::vec2(0.f) : s_MousePos - s_MousePosPre;
+    if (glm::length(s_MouseDelta) > 2.f) // Not when the table shakes.
+        s_LastDevice = Device::KeyboardAndMouse;
+    UpdateGamepads();
 }
 
 void Input::PostUpdate(float dt)
@@ -109,9 +112,12 @@ void Input::PostUpdate(float dt)
         UpdateKeyInfo(key.second, dt);
     for (auto& mb : s_MBMap)
         UpdateKeyInfo(mb.second, dt);
+    for (KeyInfo& button : s_GamepadButtons)
+        UpdateKeyInfo(button, dt);
 
     s_MousePosPre = s_MousePos;
     s_ScrollDelta = glm::vec2(0.f);
+    ++s_FrameCount;
 }
 
 bool Input::IsKeyPressed(const Key& key, ModFlags mods) const
@@ -363,6 +369,178 @@ bool Input::IsBlockedByUI(bool atCursor)
     }
 }
 
+glm::vec2 Input::ApplyStickDeadZone(const glm::vec2& stick, float deadZone)
+{
+    // Round, so that a diagonal push is not pulled to an axis. Few sticks reach 1 in every direction.
+    constexpr float outer = 0.95f;
+    const float length = glm::length(stick);
+    if (length <= deadZone || length <= 0.f)
+        return glm::vec2(0.f);
+    return stick / length * std::min((length - deadZone) / (outer - deadZone), 1.f);
+}
+
+void Input::UpdateGamepads()
+{
+    constexpr float triggerDeadZone = 0.05f;
+    constexpr float heardAt = 0.6f;
+
+    GamepadState state; // Of all of them.
+    std::vector<std::string> names;
+    const auto add = [&](const GamepadState& gamepad)
+    {
+        for (size_t i = 0; i < state.buttons.size(); ++i)
+            state.buttons[i] = state.buttons[i] || gamepad.buttons[i];
+        for (size_t x : { (size_t)GamepadAxis::LeftStickX, (size_t)GamepadAxis::RightStickX })
+        {
+            const glm::vec2 stick = ApplyStickDeadZone(glm::vec2(gamepad.axes[x], gamepad.axes[x + 1]), s_StickDeadZone);
+            if (glm::length(stick) > glm::length(glm::vec2(state.axes[x], state.axes[x + 1])))
+            {
+                state.axes[x] = stick.x;
+                state.axes[x + 1] = stick.y;
+            }
+        }
+        for (size_t i : { (size_t)GamepadAxis::LeftTrigger, (size_t)GamepadAxis::RightTrigger })
+            state.axes[i] = std::max(state.axes[i], gamepad.axes[i] <= triggerDeadZone ? 0.f : std::min(gamepad.axes[i], 1.f));
+    };
+
+    if (Display::Get()->GetGLFWWindow())
+    {
+        // GLFW reads gamepads also while another window has the focus.
+        const bool hasFocus = Display::Get()->HasFocus();
+        for (int id = GLFW_JOYSTICK_1; id <= GLFW_JOYSTICK_LAST; ++id)
+        {
+            GLFWgamepadstate raw;
+            if (!glfwGetGamepadState(id, &raw))
+                continue;
+            const char* pName = glfwGetGamepadName(id);
+            names.push_back(pName ? pName : "Gamepad");
+            if (!hasFocus)
+                continue;
+            GamepadState gamepad;
+            for (size_t i = 0; i < gamepad.buttons.size(); ++i)
+                gamepad.buttons[i] = raw.buttons[i] == GLFW_PRESS;
+            for (size_t i = 0; i < gamepad.axes.size(); ++i)
+                gamepad.axes[i] = raw.axes[i];
+            // Down is positive, and a trigger goes from -1 to 1.
+            gamepad.axes[(size_t)GamepadAxis::LeftStickY] *= -1.f;
+            gamepad.axes[(size_t)GamepadAxis::RightStickY] *= -1.f;
+            for (size_t i : { (size_t)GamepadAxis::LeftTrigger, (size_t)GamepadAxis::RightTrigger })
+                gamepad.axes[i] = gamepad.axes[i] * 0.5f + 0.5f;
+            add(gamepad);
+        }
+    }
+    if (s_SimulatedGamepad)
+    {
+        names.push_back("Simulated Gamepad");
+        add(*s_SimulatedGamepad);
+    }
+
+    if (names != s_GamepadNames)
+    {
+        for (const std::string& name : names)
+        {
+            if (std::count(names.begin(), names.end(), name) > std::count(s_GamepadNames.begin(), s_GamepadNames.end(), name))
+                RS_LOG_INFO("Gamepad connected: {}", name);
+        }
+        for (const std::string& name : s_GamepadNames)
+        {
+            if (std::count(s_GamepadNames.begin(), s_GamepadNames.end(), name) > std::count(names.begin(), names.end(), name))
+                RS_LOG_INFO("Gamepad disconnected: {}", name);
+        }
+        s_GamepadNames = std::move(names);
+    }
+
+    if (s_IsListening)
+    {
+        for (size_t i = 0; i < state.buttons.size(); ++i)
+        {
+            if (state.buttons[i] && !s_GamepadPre.buttons[i])
+                Hear((GamepadButton)i, 1.f);
+        }
+        // The axis that was pushed most, if one went past the limit.
+        size_t axis = 0;
+        for (size_t i = 1; i < state.axes.size(); ++i)
+        {
+            if (std::abs(state.axes[i]) > std::abs(state.axes[axis]))
+                axis = i;
+        }
+        if (std::abs(state.axes[axis]) >= heardAt && std::abs(s_GamepadPre.axes[axis]) < heardAt)
+            Hear((GamepadAxis)axis, state.axes[axis] < 0.f ? -1.f : 1.f);
+    }
+    s_GamepadPre = state;
+
+    const bool isBlocked = !s_CaptureOwner.empty() || s_Route == Route::UI || s_IsListening;
+    bool isUsed = false;
+    for (size_t i = 0; i < state.buttons.size(); ++i)
+    {
+        s_GamepadIgnored[i] = state.buttons[i] && (s_GamepadIgnored[i] || isBlocked);
+        const bool isDown = state.buttons[i] && !s_GamepadIgnored[i];
+        KeyInfo& info = s_GamepadButtons[i];
+        const bool wasDown = InternalIsKeyPressed(info, ModFlag::IGNORED);
+        if (isDown && !wasDown)
+        {
+            PressKey(info);
+            isUsed = true;
+        }
+        else if (!isDown && wasDown)
+            info.State = KeyState::FIRST_RELEASED;
+    }
+    s_GamepadAxes = isBlocked ? decltype(s_GamepadAxes){} : state.axes;
+    for (float value : s_GamepadAxes)
+        isUsed |= std::abs(value) > 0.3f;
+    if (isUsed)
+        s_LastDevice = Device::Gamepad;
+}
+
+Input::SourceState Input::GetSourceState(const InputSource& source) const
+{
+    const auto fromKey = [this](const KeyInfo& info)
+    {
+        return SourceState{ glm::vec2(InternalIsKeyPressed(info, ModFlag::IGNORED) ? 1.f : 0.f, 0.f), info.WentDown };
+    };
+    switch (source.kind)
+    {
+    case InputSource::Kind::Key:            return fromKey(GetKeyInfo((Key)source.code));
+    case InputSource::Kind::MouseButton:    return fromKey(GetKeyInfo((MB)source.code));
+    case InputSource::Kind::MouseMove:      return { glm::vec2(s_MouseDelta.x, -s_MouseDelta.y) };
+    case InputSource::Kind::MouseWheel:     return { glm::vec2(s_ScrollDelta.y, 0.f) };
+    case InputSource::Kind::GamepadButton:  return fromKey(s_GamepadButtons[source.code]);
+    case InputSource::Kind::GamepadAxis:    return { glm::vec2(s_GamepadAxes[source.code], 0.f) };
+    case InputSource::Kind::GamepadStick:   return { glm::vec2(s_GamepadAxes[source.code * 2], s_GamepadAxes[source.code * 2 + 1]) };
+    default:                                return {};
+    }
+}
+
+void Input::StartListening()
+{
+    s_IsListening = true;
+    s_Heard.reset();
+}
+
+void Input::StopListening()
+{
+    s_IsListening = false;
+    s_Heard.reset();
+}
+
+void Input::Hear(const InputSource& source, float direction)
+{
+    if (!s_Heard)
+        s_Heard = Heard{ source, direction };
+}
+
+bool Input::Listen(const InputSource& source, int action)
+{
+    if (action == GLFW_RELEASE)
+        return std::erase(s_SwallowRelease, source) > 0;
+    if (!s_IsListening || action != GLFW_PRESS)
+        return false;
+    Hear(source, 1.f);
+    if (std::find(s_SwallowRelease.begin(), s_SwallowRelease.end(), source) == s_SwallowRelease.end())
+        s_SwallowRelease.push_back(source);
+    return true;
+}
+
 void Input::CenterMouse() const
 {
     if (IsExclusivelyCaptured())
@@ -436,6 +614,16 @@ void Input::ResetState()
     s_KeyMap.clear();
     s_MBMap.clear();
     s_MousePos = s_MousePosPre = s_MouseDelta = s_ScrollDelta = s_RealMousePos = glm::vec2(0.f);
+    s_GamepadButtons = {};
+    s_GamepadAxes = {};
+    s_GamepadIgnored = {};
+    s_GamepadPre = {};
+    s_GamepadNames.clear();
+    s_SimulatedGamepad.reset();
+    s_LastDevice = Device::KeyboardAndMouse;
+    s_IsListening = false;
+    s_Heard.reset();
+    s_SwallowRelease.clear();
     s_Route = Route::Automatic;
     s_ViewMin = s_ViewSize = glm::vec2(0.f);
 }
@@ -540,6 +728,8 @@ void Input::KeyCallback(GLFWwindow* wnd, int key, int scancode, int action, int 
     RS_UNREFERENCED_VARIABLE(wnd);
     RS_UNREFERENCED_VARIABLE(scancode);
     RS_UNREFERENCED_VARIABLE(mods);
+    if (Listen(rsKey, action))
+        return;
 
     // During an exclusive capture only the allowed keys reach the game. ImGui got the event before this callback.
     if (!s_CaptureOwner.empty())
@@ -575,7 +765,10 @@ void Input::KeyCallback(GLFWwindow* wnd, int key, int scancode, int action, int 
     if (alwaysListen || !blocked || releasesHeldKey)
     {
         if (action == GLFW_PRESS)
+        {
             PressKey(s_KeyMap[rsKey]);
+            s_LastDevice = Device::KeyboardAndMouse;
+        }
         if (action == GLFW_RELEASE)
             s_KeyMap[rsKey].State = KeyState::FIRST_RELEASED;
         s_KeyMap[rsKey].Mods = mods;
@@ -598,6 +791,8 @@ void Input::MouseButtonCallback(GLFWwindow* window, int button, int action, int 
 {
     RS_UNREFERENCED_VARIABLE(window);
     RS_UNREFERENCED_VARIABLE(mods);
+    if (button <= (int)MB::BUTTON_5 && Listen((MB)button, action))
+        return;
     if (IsInputLogEnabled())
     {
         const std::string route = !s_CaptureOwner.empty() ? "blocked, captured by '" + s_CaptureOwner + "'"
@@ -611,7 +806,10 @@ void Input::MouseButtonCallback(GLFWwindow* window, int button, int action, int 
     if (s_CaptureOwner.empty() && (!IsBlockedByUI(true) || releasesHeldButton))
     {
         if (action == GLFW_PRESS)
+        {
             PressKey(s_MBMap[ymButton]);
+            s_LastDevice = Device::KeyboardAndMouse;
+        }
         if (action == GLFW_RELEASE)
             s_MBMap[ymButton].State = KeyState::FIRST_RELEASED;
         s_MBMap[ymButton].Mods = mods;
@@ -621,6 +819,12 @@ void Input::MouseButtonCallback(GLFWwindow* window, int button, int action, int 
 void Input::MouseScrollCallback(GLFWwindow* window, double xOffset, double yOffset)
 {
     RS_UNREFERENCED_VARIABLE(window);
+    if (s_IsListening)
+    {
+        if (yOffset != 0.0)
+            Hear(InputSource::MouseWheel(), yOffset < 0.0 ? -1.f : 1.f);
+        return;
+    }
     if (IsInputLogEnabled())
     {
         const std::string route = !s_CaptureOwner.empty() ? "blocked, captured by '" + s_CaptureOwner + "'"
@@ -629,7 +833,8 @@ void Input::MouseScrollCallback(GLFWwindow* window, double xOffset, double yOffs
     }
     if (s_CaptureOwner.empty() && !IsBlockedByUI(true))
     {
-        s_ScrollDelta.x = (float)xOffset;
-        s_ScrollDelta.y = (float)yOffset;
+        // There can be several in a frame.
+        s_ScrollDelta.x += (float)xOffset;
+        s_ScrollDelta.y += (float)yOffset;
     }
 }

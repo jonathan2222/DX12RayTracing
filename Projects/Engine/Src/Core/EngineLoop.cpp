@@ -3,6 +3,8 @@
 
 #include "Core/Display.h"
 #include "Core/Input.h"
+#include "Core/InputActions.h"
+#include "Core/InputRemote.h"
 
 //#include "Raytracing.hlsl.h"
 
@@ -49,6 +51,7 @@ void EngineLoop::Init()
         if (!args.empty())
             std::from_chars(args[0].data(), args[0].data() + args[0].size(), port);
         RemoteControl::Init(port);
+        InputRemote::RegisterCommands();
     }
 #endif
     RS::Input::Get()->AlwaysListenToKey(RS::Key::MICRO); // For console.
@@ -153,6 +156,7 @@ void EngineLoop::Run()
             RS::Input::Get()->PreUpdate();
             // The profiler reads PAUSE and takes the input while its overlay is open, so the checks below see no keys then.
             RS_PROFILE_UPDATE();
+            InputActions::Update();
         }
 
         // Quit by pressing ESCAPE
@@ -231,8 +235,10 @@ void EngineLoop::Run()
 
 void EngineLoop::FixedTick()
 {
+    InputActions::BeginFixedUpdate();
     if (additionalFixedTickFunction)
         additionalFixedTickFunction();
+    InputActions::EndFixedUpdate();
 }
 
 void EngineLoop::Tick(const RS::FrameStats& frameStats)

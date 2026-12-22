@@ -4,6 +4,7 @@
 #include "Audio/Sound.h"
 #include "Components.h"
 #include "Core/Input.h"
+#include "Core/InputActions.h"
 #include "Scene/Camera.h"
 #include "Scene/Level.h"
 #include "Scene/SceneManager.h"
@@ -22,6 +23,17 @@ namespace Game1
 		constexpr float BitFriction = 1.25f;
 		constexpr float StopSpeed = 4.f;		// Slower than this, friction stops it.
 
+
+		// The nearest point that the player of the game can see.
+		glm::vec2 KeepInPicture(const Level& level, const glm::vec2& position)
+		{
+			const std::optional<SceneView> view = GetPlayerView(level);
+			const std::optional<glm::vec3> topLeft = view ? ViewPointToPlane(*view, glm::vec2(0.f)) : std::nullopt;
+			const std::optional<glm::vec3> bottomRight = view ? ViewPointToPlane(*view, glm::vec2(1.f)) : std::nullopt;
+			if (!topLeft || !bottomRight)
+				return position;
+			return glm::clamp(position, glm::vec2(topLeft->x, bottomRight->y), glm::vec2(bottomRight->x, topLeft->y));
+		}
 
 		glm::vec2 RandomDirection()
 		{
@@ -82,13 +94,25 @@ namespace Game1
 	void PlayerSystem::Update(const ECS::SystemContext& context)
 	{
 		const std::optional<glm::vec3> mouse = GetMousePosInLevel(*context.pLevel);
+		const glm::vec2 mouseInPicture = Input::Get()->GetMousePosInView();
+		const glm::vec2 move = InputActions::GetAxis2D("Move");
 		context.registry.Each<PlayerComponent, TransformComponent, SpriteComponent>(
 			[&](ECS::Entity entity, PlayerComponent& player, TransformComponent& transform, SpriteComponent& sprite)
 			{
 				const bool isActive = !player.isAttacking && !IsDead(context.registry, entity);
 				sprite.visible = isActive;
-				if (isActive && mouse)
+				if (!isActive)
+					return;
+				if (mouse && Input::Get()->IsPointerInUse() && player.mouse != mouseInPicture)
+				{
+					player.mouse = mouseInPicture;
 					transform.position = glm::vec3(glm::vec2(*mouse), transform.position.z);
+				}
+				if (move != glm::vec2(0.f))
+				{
+					const glm::vec2 position = glm::vec2(transform.position) + move * player.moveSpeed * context.deltaTime;
+					transform.position = glm::vec3(KeepInPicture(*context.pLevel, position), transform.position.z);
+				}
 			});
 	}
 
@@ -246,8 +270,8 @@ namespace Game1
 		if (!isGameOver)
 			return;
 		text.Draw("Game Over", { .position = { 0.5f, 0.47f }, .size = 120.f, .align = GameText::Align::Center });
-		text.Draw("Press Space to play again", { .position = { 0.5f, 0.55f }, .align = GameText::Align::Center });
-		if (Input::Get()->IsKeyClicked(Key::SPACE, Input::ActiveState::RISING_EDGE))
+		text.Draw("Press " + InputActions::GetBindingText("Restart") + " to play again", { .position = { 0.5f, 0.55f }, .align = GameText::Align::Center });
+		if (InputActions::WasPressed("Restart"))
 		{
 			pScenes->GetGameState().Get<Score>() = {}; // The game state is kept when a level is loaded.
 			pScenes->RequestLevel(pScenes->GetActiveLevelPath());

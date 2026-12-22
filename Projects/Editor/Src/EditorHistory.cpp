@@ -187,14 +187,25 @@ void RSE::EditorHistory::EndPlay(bool restoreViews)
 	const State& before = m_Entries[m_Current].state;
 	ApplySelection(before.selection);
 	const nlohmann::json& savedStates = Member(before.windows, "state");
+	nlohmann::json projectStates = nlohmann::json::object();
 	for (EditorWindow* pWindow : pEditor->m_EditorWindows)
 	{
-		const nlohmann::json state = restoreViews ? Member(savedStates, pWindow->GetName().c_str()) : pWindow->GetHistoryState();
+		if (!pWindow->IsHistoryStateOfLevel())
+			projectStates[pWindow->GetName()] = Member(savedStates, pWindow->GetName().c_str());
+		const nlohmann::json state = restoreViews && pWindow->IsHistoryStateOfLevel() ? Member(savedStates, pWindow->GetName().c_str()) : pWindow->GetHistoryState();
 		if (!state.is_null())
 			pWindow->SetHistoryState(state);
 	}
 
 	AdoptLiveState();
+	// What was changed in the project is a step of its own, so that it can be undone.
+	nlohmann::json& currentStates = m_Entries[m_Current].state.windows["state"];
+	for (const auto& [name, state] : projectStates.items())
+	{
+		if (!state.is_null() && currentStates.contains(name))
+			currentStates[name] = state;
+	}
+	Commit();
 	m_PendingInput = false;
 	m_FramesSinceStep = s_JoinFrames + 1;
 	m_LevelCheckTimer = s_LevelCheckInterval;
