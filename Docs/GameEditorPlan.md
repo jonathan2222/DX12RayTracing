@@ -53,7 +53,7 @@ These are the defaults this roadmap uses. Change them here if needed.
 | 3 | [Play, Pause and Stop](#3-play-pause-and-stop) | 2 | M | [Done](Plans/03-play-pause-stop.md) |
 | 4 | [Camera component and Game view](#4-camera-component-and-game-view) | 3 | M | [Done](Plans/04-camera-and-game-view.md) |
 | 5 | [Standalone player](#5-standalone-player) | 1, 2, 4 | S | [Done](Plans/05-standalone-player.md) |
-| 6 | [Milestone: a slice of Game1](#6-milestone-a-slice-of-game1) | 1–5 | M | Not started |
+| 6 | [Milestone: a slice of Game1](#6-milestone-a-slice-of-game1) | 1–5 | M | [Done](Plans/06-game1-slice.md) |
 | | **Part B: what most games need** | | | |
 | 7 | [Component fields and stable ids](#7-component-fields-and-stable-ids) | 2 | M | Not started |
 | 8 | [Prefabs](#8-prefabs) | 7 | L | Not started |
@@ -175,7 +175,7 @@ Do Part A in order. In Part B, step 7 comes first and the rest follow what the g
 
 ### 6. Milestone: a slice of Game1
 
-> Plan this step more thoroughly before implementing it.
+> Detailed plan: [Plans/06-game1-slice.md](Plans/06-game1-slice.md).
 
 **Goal:** find out what is wrong with steps 1–5 before building on them.
 
@@ -225,6 +225,7 @@ Do Part A in order. In Part B, step 7 comes first and the rest follow what the g
 - Creating a prefab from a selection, placing one in a level, and spawning one from a system.
 - Instances linked to their prefab, with per-instance overrides shown in Properties, plus apply and revert.
 - Editing a prefab on its own.
+- Game1's enemy table (`Module/Systems.cpp`) replaced by prefabs that the spawner chooses from. Until then, changing an enemy means building and restarting the editor.
 
 **Decide first**
 - How far to go in the first version. Copies without a link are far simpler; linked instances with overrides are what makes prefabs valuable.
@@ -260,7 +261,8 @@ Do Part A in order. In Part B, step 7 comes first and the rest follow what the g
 **Contents**
 - Collider and rigid body components, triggers, and collision layers.
 - A physics system in the fixed update that syncs with the entity transforms.
-- Enter and exit events, plus raycasts and overlap tests for game code.
+- Enter and exit events, plus raycasts and overlap tests for game code. Game1 has its own box test and its own list of what is touched.
+- Drawing between two fixed updates (interpolation). Without it, bodies move unevenly on displays faster than the fixed rate. Game1 avoids this by moving things per frame.
 - Collider outlines in the Canvas, and a debug view while playing.
 - A character controller, if the target game needs one.
 
@@ -301,7 +303,8 @@ Do Part A in order. In Part B, step 7 comes first and the rest follow what the g
 - An audio source component (file, volume, loop, play on start, 2D or 3D) and a listener, usually on the camera.
 - A simple call for one-shot sounds from game code.
 - Volume groups such as music and effects.
-- Play, Pause and Stop respected by every sound.
+- Play, Pause and Stop respected by every sound. Systems are not told about a pause: Game1's music system has to run while editing to notice it.
+- Loading in the background. Today a whole song is decoded on the main thread the first time Play starts.
 
 **Decide first**
 - Whether to keep the current back end. **It uses one thread per sound, assumes stereo files and has a known leak when streaming**, so many short sounds need a mixer first. Compare fixing it with a library such as miniaudio.
@@ -319,6 +322,9 @@ Do Part A in order. In Part B, step 7 comes first and the rest follow what the g
 - Screen-space UI: anchors, images, text, buttons and progress bars, scaled with the resolution.
 - Mouse, keyboard and gamepad navigation. UI consumes the input it uses.
 - UI shown in the Game view and editable in the Canvas.
+- Replaces `GameText` (step 6), which is text drawn from code every frame.
+- Text with smooth edges: the shader keeps or drops whole pixels.
+- Starting a new game. `GameState` survives loading a level, so Game1 clears its score itself.
 
 **Decide first**
 - UI as entities in the level, or as its own asset type. Entities reuse the Hierarchy, Properties, undo and prefabs.
@@ -395,7 +401,7 @@ Do Part A in order. In Part B, step 7 comes first and the rest follow what the g
 
 **Contents**
 - Game1 from main menu to game over and back, using prefabs, input actions, audio components and game UI.
-- The old Game1 code removed.
+- The old Game1 code removed, and `Game1Player` renamed to `Game1`.
 - A short guide, `Docs/MakingAGame.md`, on making a new game from scratch.
 
 **Decide first**
@@ -413,7 +419,7 @@ Not needed for a first game. Each needs its own place in the roadmap, and its ow
 - **Particles.**
 - **Saved games.** Step 7's stable ids make this easier.
 - **Navigation:** pathfinding and navigation meshes, after physics.
-- **Faster iteration on game code:** DLL hot reload or a scripting language. Reconsider after step 6, when it is known how much restarting the editor hurts.
+- **Faster iteration on game code:** DLL hot reload or a scripting language. Step 6 showed no need yet: numbers in component fields can be tuned while playing, and prefabs (step 8) will cover most of the rest.
 - **Tilemaps, terrain, level streaming and networking.** Networking changes the design of step 2, so decide early if a game will need it.
 
 ## Progress
@@ -472,3 +478,18 @@ Not needed for a first game. Each needs its own place in the roadmap, and its ow
 
 **Left out**
 - Drawing text from a module. `TextRenderer` is set up neither in the player nor in the editor, which step 6 has to solve.
+
+### Step 6: A slice of Game1 (December 2026)
+
+**Built:** as [planned](Plans/06-game1-slice.md). Game1's rules are components and systems in `Game1Module`, and `Main.level.json` is the game. It plays in the Game view and in `Game1Player`, with a game over screen the old game did not have. The engine got `GameText` and `GetMousePosInLevel`.
+
+**Deviated**
+- The old `Game1` and the name `Game1Player` stay until step 17, not until this step.
+
+**Problems found**
+- Game code could not draw text or find the mouse in the level. Both are solved, the text until step 13.
+- Stopping a paused sound did not rewind it, and deleting a sound could free what its thread was using. Fixed.
+- Enemies are written in C++ (step 8), the space bar is named in the code (step 9), and nothing tells a system about a pause (step 12).
+- Things that move in fixed updates need interpolation (step 10).
+- Textures have no mipmaps, so a sprite drawn much smaller than its texture looks rough. Not in a step yet: take it with step 11, or earlier if a game needs it.
+- The rules are the old game's, and they are hard: every hit costs health and nothing gives it back. Balancing is for step 17.

@@ -51,10 +51,21 @@ void RS::Sound::Init(PCM::UserData* pUserData)
 
 void RS::Sound::Destroy()
 {
+	// The thread first: it uses what is deleted below.
+	if (m_pThread)
+	{
+		{
+			std::unique_lock<std::mutex> lock(m_Mutex);
+			m_Running = false;
+		}
+		m_CV.notify_one();
+		m_pThread->join();
+		delete m_pThread;
+		m_pThread = nullptr;
+	}
+
 	if (IsCreated())
 	{
-		Stop();
-
 		PORT_AUDIO_CHECK(Pa_CloseStream(m_pStream), "Failed to close stream!");
 		m_pStream = nullptr;
 
@@ -99,16 +110,6 @@ void RS::Sound::Destroy()
 			m_pUserData = nullptr;
 		}
 	}
-
-	// Stop and delete thread
-	m_Running = false;
-	if (m_pThread == nullptr)
-		return;
-
-	m_CV.notify_one();
-	m_pThread->join();
-	delete m_pThread;
-	m_pThread = nullptr;
 }
 
 void RS::Sound::Play()
@@ -297,10 +298,11 @@ void RS::Sound::ThreadFunction(const std::string& threadName)
 			if (pSound->m_IsStreamOn)
 			{
 				PORT_AUDIO_CHECK(Pa_StopStream(pSound->m_pStream), "Failed to stop stream!");
-				PCM::SetPos(&pSound->m_pUserData->handle, 0);
-				pSound->m_pUserData->finished = false;
 				pSound->m_IsStreamOn = false;
 			}
+			// Also when it was paused: the next Play starts from the beginning.
+			PCM::SetPos(&pSound->m_pUserData->handle, 0);
+			pSound->m_pUserData->finished = false;
 		}
 		else if (item.m_Type == Sound::ItemType::Pause)
 		{

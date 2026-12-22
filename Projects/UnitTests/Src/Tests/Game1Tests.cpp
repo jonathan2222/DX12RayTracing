@@ -1,0 +1,211 @@
+#include "Catch2/catch_amalgamated.hpp"
+
+#include "TestEnvironment.h"
+#include "Components.h"
+#include "Core/Input.h"
+#include "Game1Module.h"
+#include "Scene/Camera.h"
+#include "Scene/Level.h"
+#include "Scene/SceneManager.h"
+
+// The rules of Game1 (Projects/Games/Game1/Module), without a window or sound.
+using namespace RS;
+using namespace Game1;
+
+namespace
+{
+	constexpr float Step = 1.f / 60.f;
+
+	struct GameScope
+	{
+		SceneManager* pScenes = SceneManager::Get();
+		ECS::Entity player;
+		LayerId layer = InvalidLayerId;
+
+		GameScope()
+		{
+			Input::ResetState();
+			Input::Get()->SetView(glm::vec2(0.f), glm::vec2(1920.f, 1080.f));
+			MoveMouse(glm::vec2(0.f));
+			pScenes->Init(&GetModule());
+
+			Level& level = pScenes->NewLevel("Game");
+			level.GetSettings().dimension = LevelDimension::TwoD;
+			layer = level.GetLayers()[0].id;
+			ECS::Registry& registry = level.GetRegistry();
+			const ECS::Entity entity = level.CreateEntity("Player", layer);
+			registry.Add<SpriteComponent>(entity).size = glm::vec2(162.f);
+			registry.Add<PlayerComponent>(entity);
+			registry.Add<HealthComponent>(entity);
+			registry.Add<CameraComponent>(level.CreateEntity("Camera", layer)) = MakeDefaultCamera(LevelDimension::TwoD);
+		}
+		~GameScope()
+		{
+			pScenes->Release();
+			Input::ResetState();
+		}
+
+		Level& GetLevel() { return *pScenes->GetActiveLevel(); }
+		ECS::Registry& GetRegistry() { return GetLevel().GetRegistry(); }
+
+		// Before Play, which keeps the entities.
+		ECS::Entity AddEnemy(const glm::vec2& position, float attack = 10.f, float health = 100.f)
+		{
+			const ECS::Entity entity = GetLevel().CreateEntity("Enemy", layer);
+			GetRegistry().Get<TransformComponent>(entity).position = glm::vec3(position, 0.f);
+			GetRegistry().Add<SpriteComponent>(entity).color = glm::vec4(1.f, 0.f, 0.f, 1.f);
+			GetRegistry().Add<EnemyComponent>(entity).attack = attack;
+			GetRegistry().Add<HealthComponent>(entity).health = health;
+			return entity;
+		}
+		// To a point in the level. The camera is in the middle, and the picture is as large as what it sees.
+		static void MoveMouse(const glm::vec2& position) { Input::SimulateCursorPos(position.x + 960.f, 540.f - position.y); }
+
+		void Play()
+		{
+			GetLevel().Update(0.f); // World transforms, as after loading.
+			pScenes->StartPlaying();
+			player = GetLevel().FindEntity("Player");
+			Run(Step);
+		}
+		void Run(float seconds)
+		{
+			for (float time = 0.f; time < seconds - Step * 0.5f; time += Step)
+			{
+				pScenes->FixedUpdate(Step);
+				pScenes->Update(Step);
+			}
+		}
+		template<typename T>
+		size_t Count()
+		{
+			return GetRegistry().GetEntitiesWith<T>().size();
+		}
+		float GetHealth() { return GetRegistry().Get<HealthComponent>(player).health; }
+		Score GetScore() { return pScenes->GetGameState().Get<Score>(); }
+	};
+}
+
+TEST_CASE("Game1: the player follows the mouse", "[Game1]")
+{
+	GameScope scope;
+	scope.MoveMouse(glm::vec2(300.f, -200.f));
+	scope.Play();
+	const auto getPosition = [&]() { return scope.GetRegistry().Get<TransformComponent>(scope.player).position; };
+	CHECK(glm::length(getPosition() - glm::vec3(300.f, -200.f, 0.f)) < 0.1f);
+
+	// Not while it attacks. It is not drawn then either.
+	scope.Run(1.5f);
+	CHECK(scope.GetRegistry().Get<PlayerComponent>(scope.player).isAttacking);
+	CHECK_FALSE(scope.GetRegistry().Get<SpriteComponent>(scope.player).visible);
+	scope.MoveMouse(glm::vec2(0.f));
+	scope.Run(0.1f);
+	CHECK(getPosition().x > 299.f);
+	scope.Run(0.4f);
+	CHECK(glm::length(getPosition()) < 0.1f);
+	CHECK(scope.GetRegistry().Get<SpriteComponent>(scope.player).visible);
+}
+
+TEST_CASE("Game1: attacks", "[Game1]")
+{
+	GameScope scope;
+	const ECS::Entity touched = scope.AddEnemy(glm::vec2(100.f, 0.f));
+	const ECS::Entity distant = scope.AddEnemy(glm::vec2(500.f, 0.f), 40.f);
+	scope.Play();
+	ECS::Registry& registry = scope.GetRegistry();
+	const glm::vec4 red(1.f, 0.f, 0.f, 1.f);
+	CHECK(registry.Get<SpriteComponent>(touched).color != red);
+	CHECK(registry.Get<SpriteComponent>(distant).color == red);
+	CHECK(scope.GetHealth() == 100.f);
+
+	// One hit per attack.
+	scope.Run(1.7f);
+	CHECK(registry.Get<HealthComponent>(touched).health == 50.f);
+	CHECK(registry.Get<HealthComponent>(distant).health == 100.f);
+	CHECK(scope.GetHealth() == 90.f);
+	CHECK(scope.GetScore().kills == 0);
+
+	// The color comes back.
+	scope.MoveMouse(glm::vec2(-600.f, 0.f));
+	scope.Run(0.5f);
+	CHECK(registry.Get<SpriteComponent>(touched).color == red);
+	scope.MoveMouse(glm::vec2(0.f));
+
+	// The second hit kills it. Its bits fly off, slow down, and are picked up.
+	scope.Run(1.5f);
+	CHECK_FALSE(scope.GetLevel().IsValid(touched));
+	CHECK(scope.GetScore().kills == 1);
+	CHECK(scope.GetHealth() == 80.f);
+	CHECK(scope.Count<BitComponent>() == 5);
+	CHECK(scope.GetScore().bits == 0);
+	scope.MoveMouse(glm::vec2(-600.f, 0.f));
+	scope.Run(5.f);
+	CHECK(scope.Count<BitComponent>() == 5);
+	registry.Each<BitComponent, TransformComponent, VelocityComponent>([](ECS::Entity, BitComponent&, TransformComponent& transform, VelocityComponent& velocity)
+		{
+			CHECK(velocity.velocity == glm::vec2(0.f));
+			transform.position = glm::vec3(-600.f, 0.f, 0.f);
+		});
+	scope.Run(0.1f);
+	CHECK(scope.Count<BitComponent>() == 0);
+	CHECK(scope.GetScore().bits == 5);
+	CHECK(scope.GetScore().kills == 1);
+}
+
+TEST_CASE("Game1: the spawner", "[Game1]")
+{
+	GameScope scope;
+	EnemySpawnerComponent& spawner = scope.GetRegistry().Add<EnemySpawnerComponent>(scope.GetLevel().CreateEntity("Spawner", scope.layer));
+	spawner.speed = 300.f;
+	scope.GetRegistry().Remove<PlayerComponent>(scope.GetLevel().FindEntity("Player")); // Nobody kills them.
+	scope.Play();
+
+	scope.Run(3.1f);
+	CHECK(scope.Count<EnemyComponent>() == 3);
+	scope.GetRegistry().Each<EnemyComponent, TransformComponent, VelocityComponent>([](ECS::Entity, EnemyComponent&, TransformComponent& transform, VelocityComponent& velocity)
+		{
+			CHECK(glm::length(transform.position) < 1200.f);
+			CHECK(glm::dot(glm::vec2(transform.position), velocity.velocity) < 0.f); // Inwards.
+			CHECK(std::abs(glm::length(velocity.velocity) - 300.f) < 0.1f);
+		});
+
+	// They cross the circle in at most 8 seconds and are then removed.
+	scope.Run(20.f);
+	CHECK(scope.Count<EnemyComponent>() <= 9);
+	CHECK(scope.Count<EnemyComponent>() >= 6);
+}
+
+TEST_CASE("Game1: game over and starting again", "[Game1]")
+{
+	GameScope scope;
+	scope.AddEnemy(glm::vec2(0.f), 60.f, 1000.f);
+	scope.AddEnemy(glm::vec2(10.f), 60.f, 50.f);
+	scope.Play();
+	const size_t hudLines = scope.pScenes->GetText().GetItems().size();
+	const uint64 firstGeneration = scope.pScenes->GetLevelGeneration();
+	Input::SimulateKeyEvent(Key::SPACE, 1); // Does nothing yet.
+	scope.Run(Step);
+	Input::SimulateKeyEvent(Key::SPACE, 0);
+	Input::Get()->PreUpdate();
+	Input::Get()->PostUpdate(Step);
+	CHECK(scope.pScenes->GetLevelGeneration() == firstGeneration);
+
+	scope.Run(1.6f);
+	CHECK(scope.GetHealth() == -20.f);
+	CHECK(scope.GetScore().kills == 1);
+	CHECK(scope.pScenes->GetText().GetItems().size() > hudLines);
+	CHECK_FALSE(scope.GetRegistry().Get<SpriteComponent>(scope.player).visible);
+	scope.Run(5.f);
+	CHECK(scope.GetHealth() == -20.f); // No more attacks.
+
+	const uint64 generation = scope.pScenes->GetLevelGeneration();
+	Input::SimulateKeyEvent(Key::SPACE, 1);
+	scope.Run(Step);
+	CHECK(scope.pScenes->GetLevelGeneration() != generation);
+	scope.player = scope.GetLevel().FindEntity("Player");
+	CHECK(scope.GetHealth() == 100.f);
+	CHECK(scope.GetScore().kills == 0);
+	CHECK(scope.Count<EnemyComponent>() == 2);
+	scope.Run(Step);
+	CHECK(scope.pScenes->GetText().GetItems().size() == hudLines);
+}

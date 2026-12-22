@@ -1,6 +1,8 @@
 #include "PreCompiled.h"
 #include "Scene/Camera.h"
 
+#include "Core/Input.h"
+
 #include <glm/gtc/matrix_transform.hpp>
 
 namespace RS
@@ -92,6 +94,35 @@ namespace RS
 		view.clearColor = pCamera->clearColor;
 		view.depthSorted = !level.GetSettings().Is2D();
 		return view;
+	}
+
+	std::optional<glm::vec3> ViewPointToPlane(const SceneView& view, const glm::vec2& pointInView, float planeZ)
+	{
+		const glm::mat4 inverse = glm::inverse(view.GetViewProjection());
+		const glm::vec2 ndc(pointInView.x * 2.f - 1.f, 1.f - pointInView.y * 2.f);
+		const auto unproject = [&](float depth)
+			{
+				const glm::vec4 point = inverse * glm::vec4(ndc, depth, 1.f);
+				return glm::vec3(point) / point.w;
+			};
+		const glm::vec3 nearPoint = unproject(1.f); // Reversed depth.
+		const glm::vec3 farPoint = unproject(0.f);
+		const float distance = farPoint.z - nearPoint.z;
+		if (std::abs(distance) < 1e-6f)
+			return std::nullopt; // Along the plane.
+		const float t = (planeZ - nearPoint.z) / distance;
+		if (!(t >= 0.f && t <= 1.f)) // Also not a number.
+			return std::nullopt;
+		glm::vec3 point = glm::mix(nearPoint, farPoint, t);
+		point.z = planeZ;
+		return point;
+	}
+
+	std::optional<glm::vec3> GetMousePosInLevel(const Level& level, float planeZ)
+	{
+		const glm::vec2 size = Input::Get()->GetViewSize();
+		const std::optional<SceneView> view = MakeCameraView(level, FindActiveCamera(level), size.x / size.y);
+		return view ? ViewPointToPlane(*view, Input::Get()->GetMousePosInView(), planeZ) : std::nullopt;
 	}
 
 	CameraComponent MakeDefaultCamera(LevelDimension dimension)

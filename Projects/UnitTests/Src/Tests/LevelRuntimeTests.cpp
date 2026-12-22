@@ -581,6 +581,28 @@ TEST_CASE("Pause and step", "[Scene][Runtime][Play]")
 	CHECK_FALSE(scenes.IsPaused());
 }
 
+TEST_CASE("Game text", "[Scene][Runtime][Play]")
+{
+	SceneScope scope;
+	SceneManager& scenes = *scope.pScenes;
+	GameText& text = scenes.GetText();
+	scenes.NewLevel("Text");
+	scenes.StartPlaying();
+	text.Draw("Old", {});
+	scenes.Update(0.1f); // The systems draw it anew.
+	CHECK(text.GetItems().empty());
+	text.Draw("Score", { .size = 20.f });
+	scenes.SetPaused(true);
+	scenes.Update(0.1f);
+	REQUIRE(text.GetItems().size() == 1); // Still on screen.
+	CHECK(text.GetItems()[0].text == "Score");
+	CHECK(scenes.Step(0.1f));
+	CHECK(text.GetItems().empty());
+	text.Draw("Score", {});
+	scenes.StopPlaying();
+	CHECK(text.GetItems().empty());
+}
+
 TEST_CASE("Starting the played level over", "[Scene][Runtime][Play]")
 {
 	BusyModule module;

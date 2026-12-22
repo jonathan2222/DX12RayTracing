@@ -1,10 +1,36 @@
 #include "PreCompiled.h"
 #include "Scene/SceneRenderer.h"
 
+#include "Graphics/TextRenderer.h"
 #include "Profiler/Profiler.h"
 
 namespace RS
 {
+	namespace
+	{
+		std::vector<TextRenderer::RenderItem> MakeTextItems(const GameText& text, float width, float height)
+		{
+			std::vector<TextRenderer::RenderItem> items;
+			items.reserve(text.GetItems().size());
+			for (const GameText::Item& item : text.GetItems())
+			{
+				TextRenderer::RenderItem renderItem;
+				renderItem.text = item.text;
+				renderItem.scale = item.style.size / TextRenderer::FontSize * height / 1080.f;
+				renderItem.x = item.style.position.x * width;
+				renderItem.y = (1.f - item.style.position.y) * height; // From the bottom.
+				if (item.style.align != GameText::Align::Left)
+				{
+					const float textWidth = TextRenderer::Get()->MeasureText(item.text, renderItem.scale);
+					renderItem.x -= item.style.align == GameText::Align::Center ? textWidth * 0.5f : textWidth;
+				}
+				renderItem.color = Color::ToColor32(item.style.color);
+				items.push_back(std::move(renderItem));
+			}
+			return items;
+		}
+	}
+
 	void SceneRenderer::Init(Format colorFormat, Format depthFormat)
 	{
 		m_SpriteRenderer.Init(colorFormat, depthFormat);
@@ -63,6 +89,11 @@ namespace RS
 				pSprites = std::make_shared<const SpriteDrawList>(m_SpriteRenderer.Extract(*pLevel, target.view->GetViewProjection(), options));
 			}
 
+			std::shared_ptr<const std::vector<TextRenderer::RenderItem>> pText;
+			if (target.pText && !target.pText->GetItems().empty())
+				pText = std::make_shared<const std::vector<TextRenderer::RenderItem>>(
+					MakeTextItems(*target.pText, (float)target.pColor->GetWidth(), (float)target.pColor->GetHeight()));
+
 			struct PassData { RGTexture color, depth; };
 			graph.AddPass<PassData>(target.name, RGQueue::Graphics,
 				[&](RGBuilder& builder, PassData& data)
@@ -74,8 +105,10 @@ namespace RS
 						SpriteRenderer::DeclareReads(builder, *pSprites);
 					if (pMeshes)
 						MeshRenderer::DeclareReads(builder, *pMeshes);
+					if (pText)
+						TextRenderer::Get()->DeclareReads(builder, *pText);
 				},
-				[pSprites, pMeshes, clearColor, width = target.pColor->GetWidth(), height = target.pColor->GetHeight()](const PassData& data, RGContext& ctx)
+				[pSprites, pMeshes, pText, clearColor, width = target.pColor->GetWidth(), height = target.pColor->GetHeight()](const PassData& data, RGContext& ctx)
 				{
 					RHI::CommandContext& context = ctx.GetCommandContext();
 					RHI::Texture& color = ctx.Get(data.color);
@@ -90,6 +123,8 @@ namespace RS
 						MeshRenderer::Draw(ctx, *pMeshes);
 					if (pSprites)
 						SpriteRenderer::Draw(context, *pSprites);
+					if (pText)
+						TextRenderer::Get()->Render(context, ctx.GetRef(data.color), *pText);
 				});
 		}
 	}

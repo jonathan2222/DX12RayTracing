@@ -71,7 +71,7 @@ namespace RS
 		void ThreadFunction(const std::string& threadName);
 
 		// Threading (TODO: try to minimize the number of threads! We do not want one thread per sound!)
-		std::thread* m_pThread;
+		std::thread* m_pThread = nullptr;
 		std::mutex m_Mutex;
 		std::condition_variable m_CV;
 		bool m_Running = true;

@@ -4,6 +4,7 @@
 #include "RSEngine.h"
 #include "Core/Console.h"
 #include "GUI/LogNotifier.h"
+#include "Graphics/TextRenderer.h"
 #include "Profiler/Profiler.h"
 #include "Project/GamePlayer.h"
 #include "Project/Project.h"
@@ -97,6 +98,7 @@ namespace
 		target.name = "Game";
 		target.pColor = m_pColorTarget;
 		target.pDepth = m_pDepthTarget;
+		target.pText = &SceneManager::Get()->GetText();
 		const Level* pLevel = SceneManager::Get()->GetActiveLevel();
 		if (pLevel)
 			target.view = MakeCameraView(*pLevel, FindActiveCamera(*pLevel), (float)width / (float)height);
@@ -191,6 +193,7 @@ int RS::RunGame(int argc, char* argv[], const GameAppDesc& desc)
 
 	std::shared_ptr<EngineLoop> pEngineLoop = EngineLoop::Get();
 	pEngineLoop->Init(); // Creates the graphics device.
+	TextRenderer::Get()->Init();
 	ImGuiRenderer::Get()->Init();
 	ImGui::GetIO().IniFilename = nullptr; // No file with window positions in the working directory.
 
@@ -209,6 +212,7 @@ int RS::RunGame(int argc, char* argv[], const GameAppDesc& desc)
 		app.Release();
 	}
 	ImGuiRenderer::Get()->Release();
+	TextRenderer::Get()->Destory();
 	pEngineLoop->Release();
 
 	Display::Get()->GetDescription().SaveToConfig();

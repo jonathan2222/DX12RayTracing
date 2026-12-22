@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Scene/Camera.h"
+#include "Scene/GameText.h"
 #include "Scene/MeshRenderer.h"
 #include "Scene/SpriteRenderer.h"
 
@@ -17,6 +18,7 @@ namespace RS
 		std::optional<SceneView>	view;		// None: the texture is cleared to black.
 		RHI::Ref<RHI::Texture>		pColor;
 		RHI::Ref<RHI::Texture>		pDepth;		// For views that are depth sorted. Null: they are drawn without a depth test.
+		const GameText*				pText = nullptr;	// Drawn on top. Needs TextRenderer::Init. Only read by Render.
 	};
 
 	/*
@@ -26,7 +28,7 @@ namespace RS
 			SceneTarget target{ "Game", MakeCameraView(level, FindActiveCamera(level), aspect), pColor, pDepth };
 			sceneRenderer.Render(Renderer::Get()->GetGraph(), &level, { target });
 
-		Meshes are drawn first, so transparent sprites blend over them.
+		Meshes are drawn first, so transparent sprites blend over them. Text comes last.
 	*/
 	class SceneRenderer
 	{

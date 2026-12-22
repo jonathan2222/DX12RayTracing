@@ -152,6 +152,7 @@ void RS::SceneManager::ReplaceLevel(std::unique_ptr<Level> pLevel)
 	if (m_pActiveLevel && m_pActiveLevel->IsPlaying())
 		RunSystems([this]() { m_pActiveLevel->Stop(); });
 	m_pActiveLevel = std::move(pLevel);
+	m_Text.Clear();
 	++m_LevelGeneration;
 }
 
@@ -202,6 +203,7 @@ void RS::SceneManager::EndPlay()
 	SetPaused(false);
 	m_RequestedLevel.reset();
 	m_GameState.Clear();
+	m_Text.Clear();
 }
 
 void RS::SceneManager::SetPaused(bool paused)
@@ -268,6 +270,8 @@ void RS::SceneManager::Update(float deltaTime)
 {
 	if (m_pActiveLevel && !m_IsPaused)
 		StartActiveLevel();
+	if (!m_IsPaused)
+		m_Text.Clear();
 	if (m_pActiveLevel)
 		RunSystems([&]()
 			{

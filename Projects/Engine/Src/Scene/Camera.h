@@ -37,6 +37,14 @@ namespace RS
 	// entity's world transform without its scale.
 	std::optional<SceneView> MakeCameraView(const Level& level, ECS::Entity camera, float aspect);
 
+	// The point with this Z in the level that a view shows at 'pointInView', where (0, 0) is the picture's top left corner and
+	// (1, 1) its bottom right one. Nothing if the view does not see that plane there.
+	std::optional<glm::vec3> ViewPointToPlane(const SceneView& view, const glm::vec2& pointInView, float planeZ = 0.f);
+
+	// Where the game's mouse points in the level, through its active camera. For systems. The picture's shape comes from Input,
+	// so it is right in the editor's Game view and in the player. Nothing without a camera.
+	std::optional<glm::vec3> GetMousePosInLevel(const Level& level, float planeZ = 0.f);
+
 	// A new camera for a level of this kind: orthographic for 2D, perspective for 3D.
 	CameraComponent MakeDefaultCamera(LevelDimension dimension);
 }

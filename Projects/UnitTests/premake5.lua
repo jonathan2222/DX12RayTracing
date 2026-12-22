@@ -9,7 +9,8 @@ project "UnitTests"
     -- Files to include
 	files { GetFiles("Src/") }
 
-    includedirs { "Src" }
+    includedirs { "Src", "%{wks.location}/Projects/Games/Game1/Module" }
+	links { "Game1Module" }
 
 	defines
 	{

@@ -170,6 +170,8 @@ namespace RS
 
 		// Where the game's picture is, in window pixels. A size of 0 (the default): the whole window.
 		void SetView(const glm::vec2& min, const glm::vec2& size);
+		// The size of the game's picture in pixels. At least 1.
+		glm::vec2 GetViewSize() const;
 		// The mouse in the game's picture: (0, 0) is its top left corner and (1, 1) its bottom right one. Outside of the
 		// picture it is less than 0 or more than 1.
 		glm::vec2 GetMousePosInView() const;

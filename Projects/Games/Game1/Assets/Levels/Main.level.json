@@ -5,22 +5,62 @@
 			"entities": [
 				{
 					"components": {
+						"Enemy Spawner": {
+							"Aim Radius": 270.0,
+							"Circle Chance": 0.4000000059604645,
+							"Distance": 1200.0,
+							"Interval": 1.0,
+							"Speed": 216.0
+						},
+						"Transform": {
+							"Position": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Rotation": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						}
+					},
+					"name": "Enemy Spawner"
+				}
+			],
+			"locked": false,
+			"name": "Enemies",
+			"visible": true
+		},
+		{
+			"entities": [
+				{
+					"components": {
+						"Health": {
+							"Health": 100.0
+						},
 						"Player": {
-							"Max Health": 100,
-							"Speed": 12.5
+							"Attack Damage": 50.0,
+							"Attack Duration": 0.4000000059604645,
+							"Attack Interval": 1.5
 						},
 						"Sprite": {
 							"Color": [
-								0.25,
-								0.75,
-								1.0,
+								0.800000011920929,
+								0.800000011920929,
+								0.800000011920929,
 								1.0
 							],
 							"Size": [
-								100.0,
-								100.0
+								162.0,
+								162.0
 							],
-							"Texture": "",
+							"Texture": "Frame.png",
 							"Visible": true
 						},
 						"Transform": {
@@ -48,9 +88,9 @@
 						"Camera": {
 							"Active": true,
 							"Clear Color": [
-								0.05000000074505806,
-								0.05000000074505806,
-								0.07999999821186066
+								0.019999999552965164,
+								0.019999999552965164,
+								0.019999999552965164
 							],
 							"Far": 10000.0,
 							"Field Of View": 60.0,
@@ -81,7 +121,7 @@
 				}
 			],
 			"locked": false,
-			"name": "Default",
+			"name": "Player",
 			"visible": true
 		}
 	],

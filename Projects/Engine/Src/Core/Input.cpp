@@ -331,12 +331,18 @@ void Input::SetView(const glm::vec2& min, const glm::vec2& size)
     s_ViewSize = size;
 }
 
-glm::vec2 Input::GetMousePosInView() const
+glm::vec2 Input::GetViewSize() const
 {
     if (s_ViewSize.x > 0.f && s_ViewSize.y > 0.f)
-        return (s_MousePos - s_ViewMin) / s_ViewSize;
+        return s_ViewSize;
     const glm::vec2 windowSize((float)Display::Get()->GetWidth(), (float)Display::Get()->GetHeight());
-    return s_MousePos / glm::max(windowSize, glm::vec2(1.f));
+    return glm::max(windowSize, glm::vec2(1.f));
+}
+
+glm::vec2 Input::GetMousePosInView() const
+{
+    const bool hasView = s_ViewSize.x > 0.f && s_ViewSize.y > 0.f;
+    return (s_MousePos - (hasView ? s_ViewMin : glm::vec2(0.f))) / GetViewSize();
 }
 
 bool Input::IsBlockedByUI(bool atCursor)

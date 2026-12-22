@@ -39,10 +39,12 @@ namespace RS
 		struct RenderItem
 		{
 			std::string text;
-			uint x, y;
-			float scale;
+			float x = 0.f, y = 0.f;
+			float scale = 1.f;	// 1: FontSize.
 			Color32 color;
 		};
+
+		static constexpr float FontSize = 48.f;	// Pixels.
 
 	public:
 		static std::shared_ptr<TextRenderer> Get();
@@ -53,6 +55,9 @@ namespace RS
 		bool AddFont(const std::string& fontPath);
 
 		void RenderText(const std::string& txt, uint posX, uint posY, float scale, const glm::vec3& color);
+
+		// How far the text goes to the right, in pixels. 0 before Init.
+		float MeasureText(const std::string& text, float scale) const;
 
 		// The text queued since the last call.
 		std::vector<RenderItem> TakeRenderItems();

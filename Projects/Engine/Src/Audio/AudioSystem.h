@@ -19,6 +19,8 @@ namespace RS
 		void Destroy();
 
 		void Update();
+		// False in programs without the engine loop, such as the unit tests. Sounds cannot be created then.
+		bool IsInitialized() const { return m_pPortAudio != nullptr; }
 
 		void SetMasterVolume(float volume);
 		void SetStreamVolume(float volume);

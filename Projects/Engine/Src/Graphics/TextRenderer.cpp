@@ -68,7 +68,7 @@ bool RS::TextRenderer::AddFont(const std::string& fontPath)
         return false;
     }
 
-    FT_Set_Pixel_Sizes(pFace, 0, 48);
+    FT_Set_Pixel_Sizes(pFace, 0, (FT_UInt)FontSize);
     FT_GlyphSlot slot = pFace->glyph;
 
     RHI::Device* pDevice = RHI::GetDevice();
@@ -120,11 +120,22 @@ void RS::TextRenderer::RenderText(const std::string& txt, uint posX, uint posY, 
 {
     RenderItem item;
     item.text = txt;
-    item.x = posX;
-    item.y = posY;
+    item.x = (float)posX;
+    item.y = (float)posY;
     item.scale = scale;
     item.color = Color::ToColor32(color);
     m_RenderItems.push_back(item);
+}
+
+float RS::TextRenderer::MeasureText(const std::string& text, float scale) const
+{
+    float width = 0.f;
+    for (char c : text)
+    {
+        if (auto it = m_Characters.find(c); it != m_Characters.end())
+            width += (it->second.Advance >> 6) * scale;
+    }
+    return width;
 }
 
 bool RS::TextRenderer::CreatePipeline(Format targetFormat)
@@ -234,8 +245,8 @@ void RS::TextRenderer::Render(RHI::CommandContext& context, const RHI::Ref<RHI::
         TextConstants constants = { projection, Color::ToVec3(item.color), g_Threshold };
         context.SetDynamicConstantBuffer(c_ParamConstants, constants);
 
-        float x = (float)item.x;
-        const float y = (float)item.y;
+        float x = item.x;
+        const float y = item.y;
         for (char c : item.text)
         {
             auto it = m_Characters.find(c);
