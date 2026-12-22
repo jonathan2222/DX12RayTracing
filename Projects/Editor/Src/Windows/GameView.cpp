@@ -2,6 +2,7 @@
 #include "GameView.h"
 
 #include "../Editor.h"
+#include "Audio/AudioSystem.h"
 #include "ColliderOverlay.h"
 #include "EditorWidgets.h"
 #include "Core/Input.h"
@@ -228,6 +229,10 @@ void RSE::GameView::DrawToolbar()
 	}
 	ImGui::Checkbox("Colliders", &m_ShowColliders);
 	ImGui::SetItemTooltip("Show the outlines of all colliders over the game.\n%s", ColliderColorsText);
+	AudioSystem* pAudio = AudioSystem::Get();
+	if (ImGui::Button(pAudio->IsMuted() ? ICON_FA_VOLUME_XMARK "###Mute" : ICON_FA_VOLUME_HIGH "###Mute"))
+		pAudio->SetMuted(!pAudio->IsMuted());
+	ImGui::SetItemTooltip(pAudio->IsMuted() ? "Hear sounds again" : "Mute all sounds until the editor is closed");
 	ImGui::TextDisabled("%u x %u", m_WantedWidth, m_WantedHeight);
 	if (pEditor->GameHasInput())
 		ImGui::TextDisabled("|  The game has the keyboard and mouse. Escape gives them back.");

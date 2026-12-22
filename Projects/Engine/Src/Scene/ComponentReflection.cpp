@@ -120,6 +120,23 @@ namespace RS
 			.Field("Cast Shadows", &LightComponent::castShadows).Tooltip("Needs a GPU with ray tracing. Costs more.")
 			.Field("Enabled", &LightComponent::enabled);
 
+		Register<SoundComponent>("Sound")
+			.Asset("File", &SoundComponent::file, AssetKind::Sound)
+			.Field("Volume", &SoundComponent::volume, FieldHint::None, 0.005f).Range(0.f, 100.f).Tooltip("1: as in the file.")
+			.Field("Pitch", &SoundComponent::pitch, FieldHint::None, 0.01f).Range(0.01f, 100.f).Tooltip("2: twice as fast, and an octave higher.")
+			.Field("Loop", &SoundComponent::loop)
+			.Field("Play On Start", &SoundComponent::playOnStart).Tooltip("Or else only when the game asks for it.")
+			.Enum("Volume Group", &SoundComponent::group, { {"Effects", SoundGroup::Effects}, {"Music", SoundGroup::Music}, {"Interface", SoundGroup::Interface} })
+				.Tooltip("The game can turn each group up or down, for example from its options.")
+			.Field("Low Pass", &SoundComponent::lowPass, FieldHint::None, 20.f).Range(0.f, 24000.f)
+				.Tooltip("Hz. What is higher is made softer, which sounds muffled. 0: off.")
+			.Field("3D", &SoundComponent::is3D).Tooltip("It comes from where the entity is, and fades with the distance.")
+			.Field("Min Distance", &SoundComponent::minDistance, FieldHint::None, 0.1f).Range(0.f).Tooltip("Of a 3D sound: full volume up to here.")
+			.Field("Max Distance", &SoundComponent::maxDistance, FieldHint::None, 0.5f).Range(0.f).Tooltip("Of a 3D sound: silent from here on.");
+
+		Register<ListenerComponent>("Listener")
+			.Field("Active", &ListenerComponent::active).Tooltip("3D sounds are heard from here. Without a listener: from the camera.");
+
 		Register<CameraComponent>("Camera")
 			.Field("Active", &CameraComponent::active)
 			.Field("Priority", &CameraComponent::priority).Tooltip("The active camera with the highest one is used.")

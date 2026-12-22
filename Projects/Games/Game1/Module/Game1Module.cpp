@@ -60,7 +60,6 @@ namespace Game1
 				RS::SystemRegistry::Register<SpawnerSystem>();
 				RS::SystemRegistry::Register<CombatSystem>();
 				RS::SystemRegistry::Register<HudSystem>();
-				RS::SystemRegistry::Register<MusicSystem>();
 			}
 		};
 	}

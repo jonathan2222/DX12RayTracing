@@ -2,6 +2,7 @@
 #include "FieldWidgets.h"
 
 #include "../Editor.h"
+#include "Audio/AudioSystem.h"
 #include "EditorWidgets.h"
 #include "GUI/IconsFontAwesome6.h"
 #include "Physics/CollisionLayers.h"
@@ -44,7 +45,7 @@ namespace
 			"A built-in mesh (@Cube, @Sphere, @Plane) or an FBX file in the Models asset folder, for example Suzanne.fbx." };
 		static const AssetSource s_Level{ "Levels/", { LevelSerializer::FileExtension }, "File in the Levels folder",
 			"A file in the Levels asset folder, for example Main.level.json." };
-		static const AssetSource s_Sound{ RS_AUDIO_PATH, { ".mp3", ".wav" }, "File in the Audio folder",
+		static const AssetSource s_Sound{ RS_AUDIO_PATH, { ".mp3", ".wav", ".flac" }, "File in the Audio folder",
 			"A file in the Audio asset folder, for example Music/Theme.mp3." };
 		static const AssetSource s_Prefab{ "Prefabs/", { Prefabs::FileExtension }, "File in the Prefabs folder",
 			"A file in the Prefabs asset folder, for example Square.prefab.json." };
@@ -112,7 +113,7 @@ namespace
 
 	bool DrawFloats(const FieldInfo& field, void* pValue, int count)
 	{
-		const char* pFormat = field.hint == FieldHint::Angle ? "%.1f deg" : "%.2f";
+		const char* pFormat = field.hint == FieldHint::Angle ? "%.1f deg" : field.dragSpeed < 0.01f ? "%.3f" : "%.2f";
 		if (!field.HasRange())
 			return ImGui::DragScalarN("##v", ImGuiDataType_Float, pValue, count, field.dragSpeed, nullptr, nullptr, pFormat);
 		const float min = (float)std::max(field.min, -(double)FLT_MAX);
@@ -253,7 +254,8 @@ namespace
 		const ImGuiID id = ImGui::GetID("##v");
 		std::string& text = s_EditingId == id ? s_Editing : (s_Scratch = value);
 		const bool canEdit = field.assetKind == AssetKind::Material;	// A second button.
-		const float buttonSpace = canEdit ? ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x : 0.f;
+		const bool canPlay = field.assetKind == AssetKind::Sound;
+		const float buttonSpace = canEdit || canPlay ? ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x : 0.f;
 		ImGui::SetNextItemWidth(std::max(WidthBeforeButton() - buttonSpace, 20.f));
 		RSE::Widgets::InputString("##v", text, 0, source.hint);
 		if (ImGui::IsItemActivated())
@@ -297,6 +299,17 @@ namespace
 			if (ImGui::Button(ICON_FA_PEN, ImVec2(ImGui::GetFrameHeight(), 0)))
 				RSE::Editor::Get()->ShowMaterial(value);
 			ImGui::SetItemTooltip(value.empty() ? "Open the Materials window" : "Edit the material");
+		}
+		if (canPlay)
+		{
+			AudioSystem* pAudio = AudioSystem::Get();
+			const bool isPlaying = !value.empty() && pAudio->GetPreview() == value;
+			ImGui::SameLine();
+			ImGui::BeginDisabled(value.empty());
+			if (ImGui::Button(isPlaying ? ICON_FA_STOP "###Play" : ICON_FA_PLAY "###Play", ImVec2(ImGui::GetFrameHeight(), 0)))
+				isPlaying ? pAudio->StopPreview() : pAudio->PlayPreview(value);
+			ImGui::EndDisabled();
+			ImGui::SetItemTooltip(isPlaying ? "Stop" : "Listen to the file, turned down and without the settings below");
 		}
 		return changed;
 	}

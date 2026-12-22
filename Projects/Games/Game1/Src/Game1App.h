@@ -11,7 +11,6 @@
 #include "glm/vec2.hpp"
 #include "glm/vec3.hpp"
 
-#include "Audio/Sound.h"
 #include "Graphics/TextRenderer.h"
 
 class Game1App : public RS::IDisplaySizeChange
@@ -101,8 +100,4 @@ private:
 
 	uint m_PlayerMaxHealth = 100;
 	int m_PlayerCurrentHealth = 100;
-
-	// Sounds
-	RS::Sound* pButtonOnSound = nullptr;
-	RS::Sound* pBackgroundSound = nullptr;
 };

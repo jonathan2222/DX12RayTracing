@@ -242,6 +242,7 @@ void RSE::Canvas::Render()
 		{
 			DrawCollider(overlay, *pLevel, selection.entity, 2.f);
 			DrawLight(overlay, *pLevel, selection.entity, 1.5f);
+			DrawSound(overlay, *pLevel, selection.entity, 1.5f);
 		}
 	}
 	DrawSelection(pDrawList);
@@ -620,6 +621,11 @@ void RSE::Canvas::DrawEntityMarkers(ImDrawList* pDrawList) const
 					? ImGui::GetColorU32(ImVec4(pLight->color.r, pLight->color.g, pLight->color.b, 0.95f)) : IM_COL32(150, 150, 160, 200));
 				return;
 			}
+			if (registry.Has<SoundComponent>(entity) && !registry.Has<MeshComponent>(entity))
+			{
+				drawIcon(ICON_FA_VOLUME_HIGH, IM_COL32(170, 215, 255, 230));
+				return;
+			}
 			const float r = 5.f;
 			const ImVec2 points[4] = { ImVec2(p.x, p.y - r), ImVec2(p.x + r, p.y), ImVec2(p.x, p.y + r), ImVec2(p.x - r, p.y) };
 			pDrawList->AddConvexPolyFilled(points, 4, layer.locked ? IM_COL32(150, 150, 150, 120) : IM_COL32(200, 200, 220, 180));
@@ -930,7 +936,8 @@ RSE::Canvas::PickResult RSE::Canvas::PickEntity(const glm::vec2& viewportPixel) 
 				if (m_Camera.WorldToViewport(glm::vec3(pWorld->matrix[3]), pixel))
 				{
 					const float pixelDistance = glm::length(pixel - viewportPixel);
-					const float radius = registry.Has<CameraComponent>(entity) || registry.Has<LightComponent>(entity) ? s_CameraPickRadius : s_MarkerPickRadius;
+					const float radius = registry.Has<CameraComponent>(entity) || registry.Has<LightComponent>(entity) || registry.Has<SoundComponent>(entity)
+						? s_CameraPickRadius : s_MarkerPickRadius;
 					if (pixelDistance <= radius && pixelDistance <= nearestMarkerDistance)
 					{
 						nearestMarkerDistance = pixelDistance;

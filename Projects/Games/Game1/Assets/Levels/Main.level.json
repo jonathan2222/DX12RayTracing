@@ -55,7 +55,20 @@
 						"Player": {
 							"Attack Damage": 50.0,
 							"Attack Duration": 0.4000000059604645,
-							"Attack Interval": 1.5
+							"Attack Interval": 1.5,
+							"Move Speed": 1400.0
+						},
+						"Sound": {
+							"3D": false,
+							"File": "SoundEffects/ButtonOn.mp3",
+							"Loop": false,
+							"Low Pass": 0.0,
+							"Max Distance": 50.0,
+							"Min Distance": 1.0,
+							"Pitch": 1.0,
+							"Play On Start": false,
+							"Volume": 0.014999999664723873,
+							"Volume Group": "Effects"
 						},
 						"Sprite": {
 							"Color": [
@@ -128,6 +141,41 @@
 					},
 					"id": 8942517593287993,
 					"name": "Camera"
+				},
+				{
+					"components": {
+						"Sound": {
+							"3D": false,
+							"File": "Music/MedievalMusic.mp3",
+							"Loop": true,
+							"Low Pass": 11000.0,
+							"Max Distance": 50.0,
+							"Min Distance": 1.0,
+							"Pitch": 1.0,
+							"Play On Start": true,
+							"Volume": 0.017999999225139618,
+							"Volume Group": "Music"
+						},
+						"Transform": {
+							"Position": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Rotation": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						}
+					},
+					"id": 3487161708739252,
+					"name": "Music"
 				}
 			],
 			"locked": false,
@@ -137,7 +185,26 @@
 	],
 	"name": "Main",
 	"settings": {
-		"dimension": "2D"
+		"dimension": "2D",
+		"gravity": [
+			0.0,
+			-9.8100004196167,
+			0.0
+		],
+		"lighting": {
+			"Ambient Intensity": 0.25,
+			"Exposure": 0.0,
+			"Ground Color": [
+				0.6200000047683716,
+				0.5799999833106995,
+				0.5400000214576721
+			],
+			"Sky Color": [
+				0.8600000143051147,
+				0.9200000166893005,
+				1.0
+			]
+		}
 	},
 	"version": 3
 }

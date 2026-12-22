@@ -69,6 +69,8 @@ Engine commands (tool name = command name with `_` for `.`):
 | `material.reload` | Reads all material files again, after changing them by hand. |
 | `physics.state` | How many bodies the playing level has, how many are awake and how many pairs touch. With `entity` also what that one touches and whether it is asleep. |
 | `physics.raycast` | What a ray from `origin` in `direction` hits, nearest first, with the point, the normal and the distance. |
+| `audio.state` | The sound output, the volumes, and the sounds that play now with how far they are. |
+| `audio.set_volumes` | Sets `volumes` (Master, Effects, Music, Interface) or `muted` until the application ends. |
 | `scene.save_level` / `scene.load_level` / `scene.list_levels` | JSON level files (`Assets/Levels/*.level.json` by default; see `Scene/LevelSerializer.h`). `scene.get_tree` reports the level's file and whether it has unsaved changes. |
 | `scene.list_prefabs` / `scene.create_prefab` / `scene.place_prefab` | Prefabs (`Assets/Prefabs/*.prefab.json`; see `Scene/Prefab.h`). `create_prefab` makes an entity of the level a prefab and its first instance. `scene.load_level` opens a prefab to edit it. |
 | `scene.apply_prefab` / `scene.revert_prefab` / `scene.unpack_prefab` | Write what an instance overrides to its prefab, or go back to the prefab: everything, or one entity's name, component or field. Unpacking makes an instance ordinary entities. `scene.get_entity` shows the instance and the overrides under `prefab`. |

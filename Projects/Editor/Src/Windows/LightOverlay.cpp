@@ -23,6 +23,14 @@ namespace
 		}
 	}
 
+	void DrawSphere(const RSE::WorldOverlay& overlay, const glm::vec3& center, float radius, ImU32 color, float thickness)
+	{
+		const glm::vec3 x(radius, 0.f, 0.f), y(0.f, radius, 0.f), z(0.f, 0.f, radius);
+		DrawCircle(overlay, center, x, y, color, thickness);
+		DrawCircle(overlay, center, x, z, color, thickness);
+		DrawCircle(overlay, center, y, z, color, thickness);
+	}
+
 	// How many world units one pixel is, where 'position' is.
 	float GetUnitsPerPixel(const RSE::WorldOverlay& overlay, const glm::vec3& position)
 	{
@@ -30,6 +38,16 @@ namespace
 		const float w = (m * glm::vec4(position, 1.f)).w;
 		return std::abs(w) / glm::length(glm::vec3(m[0][0], m[1][0], m[2][0])) * 2.f / std::max(overlay.size.x, 1.f);
 	}
+}
+
+void RSE::DrawSound(const WorldOverlay& overlay, const Level& level, ECS::Entity entity, float thickness)
+{
+	const SoundComponent* pSound = level.GetRegistry().TryGet<SoundComponent>(entity);
+	if (!pSound || !pSound->is3D)
+		return;
+	const glm::vec3 position(GetRenderMatrix(level.GetRegistry(), entity)[3]);
+	DrawSphere(overlay, position, std::max(pSound->maxDistance, pSound->minDistance), IM_COL32(130, 200, 255, 230), thickness);
+	DrawSphere(overlay, position, pSound->minDistance, IM_COL32(130, 200, 255, 110), thickness);
 }
 
 void RSE::DrawLight(const WorldOverlay& overlay, const Level& level, ECS::Entity entity, float thickness)
@@ -68,13 +86,8 @@ void RSE::DrawLight(const WorldOverlay& overlay, const Level& level, ECS::Entity
 		break;
 	}
 	case LightType::Point:
-	{
-		const float range = pLight->range;
-		DrawCircle(overlay, position, glm::vec3(range, 0.f, 0.f), glm::vec3(0.f, range, 0.f), color, thickness);
-		DrawCircle(overlay, position, glm::vec3(range, 0.f, 0.f), glm::vec3(0.f, 0.f, range), color, thickness);
-		DrawCircle(overlay, position, glm::vec3(0.f, range, 0.f), glm::vec3(0.f, 0.f, range), color, thickness);
+		DrawSphere(overlay, position, pLight->range, color, thickness);
 		break;
-	}
 	case LightType::Spot:
 	{
 		const float outer = glm::radians(std::clamp(pLight->outerAngle, 0.1f, 179.f) * 0.5f);

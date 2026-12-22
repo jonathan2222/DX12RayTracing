@@ -20,8 +20,8 @@ project "Engine"
 
     EngineIncludes()
 
-	-- Not in EngineIncludes: the rest of the engine and the games use Src/Physics, not Jolt.
-	externalincludedirs { "%{includeDir.jolt}" }
+	-- Not in EngineIncludes: the rest of the engine and the games use Src/Physics, not Jolt, and Src/Audio, not miniaudio.
+	externalincludedirs { "%{includeDir.jolt}", "%{includeDir.miniaudio}" }
 	DefineJolt()
 
 	EngineLinks()

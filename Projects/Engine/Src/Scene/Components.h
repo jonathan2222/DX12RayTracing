@@ -11,6 +11,7 @@
 	its fields in Scene/ComponentReflection.cpp.
 */
 
+#include "Audio/AudioSystem.h"
 #include "ECS/Entity.h"
 #include "Maths/GLMDefines.h"
 
@@ -99,6 +100,27 @@ namespace RS
 		float		outerAngle = 45.f;				// none outside.
 		bool		castShadows = true;
 		bool		enabled = true;
+	};
+
+	// Plays a sound file while the level plays (Audio/SoundSystem.h).
+	struct SoundComponent
+	{
+		std::string	file;							// In the Audio folder.
+		float		volume = 1.f;					// 1: as in the file.
+		float		pitch = 1.f;					// 2: twice as fast, and an octave higher.
+		bool		loop = false;
+		bool		playOnStart = true;				// Else only when the game asks for it.
+		SoundGroup	group = SoundGroup::Effects;
+		float		lowPass = 0.f;					// Hz. What is higher is made softer. 0: off.
+		bool		is3D = false;					// It comes from where the entity is.
+		float		minDistance = 1.f;				// 3D: full volume up to here,
+		float		maxDistance = 50.f;				// and silent from here on. World units.
+	};
+
+	// Where 3D sounds are heard from. Without an active one that is the active camera.
+	struct ListenerComponent
+	{
+		bool		active = true;
 	};
 
 	// What the player can see the level through (Scene/Camera.h). It looks along the entity's -Z axis with +Y up; the

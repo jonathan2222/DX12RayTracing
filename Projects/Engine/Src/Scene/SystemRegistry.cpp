@@ -1,6 +1,7 @@
 #include "PreCompiled.h"
 #include "Scene/SystemRegistry.h"
 
+#include "Audio/SoundSystem.h"
 #include "Physics/PhysicsSystem.h"
 #include "Scene/Systems.h"
 
@@ -22,6 +23,7 @@ namespace RS
 			entries.push_back({ typeid(TransformSystem), []() -> std::unique_ptr<ECS::System> { return std::make_unique<TransformSystem>(); } });
 			entries.push_back({ typeid(PhysicsSystem), []() -> std::unique_ptr<ECS::System> { return std::make_unique<PhysicsSystem>(); } });
 			entries.push_back({ typeid(PhysicsInterpolationSystem), []() -> std::unique_ptr<ECS::System> { return std::make_unique<PhysicsInterpolationSystem>(); } });
+			entries.push_back({ typeid(SoundSystem), []() -> std::unique_ptr<ECS::System> { return std::make_unique<SoundSystem>(); } });
 			return entries;
 		}
 

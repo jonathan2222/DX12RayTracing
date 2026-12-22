@@ -45,20 +45,4 @@ namespace Game1
 		RS::ECS::SystemPhase GetPhase() const override { return RS::ECS::SystemPhase::Late; }
 		void Update(const RS::ECS::SystemContext& context) override;
 	};
-
-	// Plays the music while the game runs.
-	class MusicSystem final : public RS::ECS::System
-	{
-	public:
-		const char* GetName() const override { return "Game1 Music"; }
-		void OnStart(const RS::ECS::SystemContext& context) override;
-		void OnStop(const RS::ECS::SystemContext& context) override;
-		void Update(const RS::ECS::SystemContext& context) override;
-		// The only way to notice that the game is paused.
-		bool RunsWhileEditing() const override { return true; }
-
-	private:
-		bool m_IsStarted = false;
-		bool m_IsPlaying = false;
-	};
 }

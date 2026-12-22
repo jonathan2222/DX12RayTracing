@@ -98,7 +98,7 @@ void EngineLoop::Init()
     Profiler::Init();
 #endif
 
-    AudioSystem::Get()->Init();
+    AudioSystem::Get()->Init({ .silent = LaunchArguments::Contains(LaunchParams::noSound) });
 
     // Workers for ParallelFor (transforms, extraction). After the profiler, which names their threads.
     if (!LaunchArguments::Contains(LaunchParams::singleThreadedJobs))

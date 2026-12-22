@@ -13,8 +13,7 @@ function EngineIncludes()
 		"%{includeDir.json}",
 		"%{includeDir.glfw}",
 		"%{includeDir.renderdoc}",
-		"%{includeDir.freetype2}",
-		"%{includeDir.PortAudio}"
+		"%{includeDir.freetype2}"
 	}
 end
 
@@ -30,8 +29,7 @@ function EngineLinks()
 			"dbghelp.lib", -- Callstacks in the log.
 			"dxguid.lib",
 			"%{libDir.dxc}dxcompiler.lib",
-			"%{libDir.freetype2}windows/x64/DebugStatic/freetype.lib",
-			"%{libDir.PortAudio}Debug/portaudio_static_x64.lib"
+			"%{libDir.freetype2}windows/x64/DebugStatic/freetype.lib"
 		}
 
 	filter "configurations:Release"
@@ -45,8 +43,7 @@ function EngineLinks()
 			"dbghelp.lib", -- Callstacks in the log.
 			"dxguid.lib", -- IIDs and DXGI_DEBUG_ALL are used in every configuration.
 			"%{libDir.dxc}dxcompiler.lib",
-			"%{libDir.freetype2}windows/x64/ReleaseStatic/freetype.lib",
-			"%{libDir.PortAudio}Release/portaudio_static_x64.lib"
+			"%{libDir.freetype2}windows/x64/ReleaseStatic/freetype.lib"
 		}
 	filter "configurations:Production"
 		links
@@ -59,8 +56,7 @@ function EngineLinks()
 			"dbghelp.lib", -- Callstacks in the log.
 			"dxguid.lib", -- IIDs and DXGI_DEBUG_ALL are used in every configuration.
 			"%{libDir.dxc}dxcompiler.lib",
-			"%{libDir.freetype2}windows/x64/ReleaseStatic/freetype.lib",
-			"%{libDir.PortAudio}Release/portaudio_static_x64.lib"
+			"%{libDir.freetype2}windows/x64/ReleaseStatic/freetype.lib"
 		}
 	filter {}
 end

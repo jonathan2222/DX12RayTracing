@@ -22,7 +22,6 @@
 #include "Render/Renderer.h"
 
 #include "Audio/AudioSystem.h"
-#include "Audio/Filters/LowpassFilter.h"
 #include "Profiler/Profiler.h"
 
 RS_ADD_GLOBAL_CONSOLE_VAR(float, "Game1App.player.borderWidth", g_PlayerBorderWidth, 0.1f, "Player Border Width");
@@ -121,8 +120,7 @@ void Game1App::Tick(const RS::FrameStats& frameStats)
     
     if (firstAttackFrame)
     {
-        if (pButtonOnSound)
-            pButtonOnSound->Play();
+        RS::AudioSystem::Get()->Play("SoundEffects/ButtonOn.mp3", { .volume = 0.015f });
         // Damage entities
         for (uint i : m_EntitiesThatOverlapPlayer)
         {
@@ -264,19 +262,8 @@ void Game1App::Init()
     CreateRenderTargets(RS::Display::Get()->GetWidth(), RS::Display::Get()->GetHeight());
 
     // Audio
-    std::string audioBasePath = RS::Engine::GetDataFilePath(false) + RS_AUDIO_PATH;
-    pButtonOnSound = RS::AudioSystem::Get()->CreateSound(audioBasePath + "SoundEffects/ButtonOn.mp3");
-    if (pButtonOnSound)
-        pButtonOnSound->SetVolume(0.015f);
-
-    pBackgroundSound = RS::AudioSystem::Get()->CreateSound(audioBasePath + "Music/MedievalMusic.mp3");
-    if (pBackgroundSound)
-    {
-        pBackgroundSound->SetVolume(0.018f);
-        pBackgroundSound->SetLoop(true);
-        pBackgroundSound->AddFilter(new RS::LowpassFilter());
-        pBackgroundSound->Play();
-    }
+    RS::AudioSystem::Get()->Preload("SoundEffects/ButtonOn.mp3");
+    RS::AudioSystem::Get()->Play("Music/MedievalMusic.mp3", { .volume = 0.018f, .loop = true, .group = RS::SoundGroup::Music, .lowPass = 11000.f });
 }
 
 void Game1App::CreateBindingLayout()

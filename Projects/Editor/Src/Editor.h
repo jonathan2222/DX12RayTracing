@@ -99,6 +99,8 @@ namespace RSE
 			std::optional<glm::vec3> worldPosition = std::nullopt);
 		// Its range suits the size of what the Canvas shows.
 		RS::LightComponent MakeDefaultLight(RS::LightType type) const;
+		// Its distances fit what the Canvas shows, for when it is made 3D.
+		RS::SoundComponent MakeDefaultSound() const;
 		// A menu of the types of light, that adds the one that is clicked.
 		void DrawAddLightMenu(RS::ECS::Entity parent = RS::ECS::NullEntity, std::optional<glm::vec3> worldPosition = std::nullopt);
 		// Opens the Materials window with this material.

@@ -60,7 +60,7 @@ These are the defaults this roadmap uses. Change them here if needed.
 | 9 | [Input actions and gamepad](#9-input-actions-and-gamepad) | 3 | S | [Done](Plans/09-input-actions.md) |
 | 10 | [Physics](#10-physics) | 2, 7 | L | [Done](Plans/10-physics.md) |
 | 11 | [Lights and materials](#11-lights-and-materials) | 4, 7 | L | [Done](Plans/11-lights-and-materials.md) |
-| 12 | [Audio components](#12-audio-components) | 4, 7 | M | Not started |
+| 12 | [Audio components](#12-audio-components) | 4, 7 | M | [Done](Plans/12-audio-components.md) |
 | 13 | [Game UI and text](#13-game-ui-and-text) | 4, 7, 9 | L | Not started |
 | | **Part C: a comfortable editor, and shipping** | | | |
 | 14 | [Asset browser](#14-asset-browser) | 1 | L | Not started |
@@ -300,7 +300,7 @@ Do Part A in order. In Part B, step 7 comes first and the rest follow what the g
 
 ### 12. Audio components
 
-> Plan this step more thoroughly before implementing it.
+> Detailed plan: [Plans/12-audio-components.md](Plans/12-audio-components.md).
 
 **Goal:** sounds are placed and triggered as part of a level.
 
@@ -571,3 +571,15 @@ Not needed for a first game. Each needs its own place in the roadmap, and its ow
 - A sky and reflections. Metal therefore is dark where no light is mirrored in it.
 - Transparent meshes, bloom, soft shadows, compressed textures, and light on sprites.
 - Making materials from what an FBX file says about its own.
+
+### Step 12: Audio components (December 2026)
+
+**Built:** as [planned](Plans/12-audio-components.md), with miniaudio 0.11.26 (`Externals/miniaudio`, one file) instead of PortAudio. A Sound component plays a file when the level starts or when the game calls `SoundSystem::Play(context, entity)`; `SoundSystem::PlayAt` plays one at a place without an entity. 3D sounds are heard from the active camera or a Listener. Effects, Music and Interface have a volume each. Pause freezes every sound and Stop ends it. The editor plays sound files next to their name, shows how far a 3D sound is heard, and can mute the game. Game1's music and its hit sound are components in `Main.level.json`. A test plays 11000 sounds in a row: at most 8 of them are heard at once, and memory does not grow.
+
+**Changed along the way**
+- A sound at the listener itself has no side; it gets one with the distance, up to its Min Distance. Otherwise it jumps in loudness when it passes.
+- The preview in the editor is turned down. Game1's song is played at 2% in the game, so the file itself is very loud.
+
+**Left out**
+- Volumes that are saved for the player, until there is a menu to set them.
+- Reverb and other effects, sounds behind walls, music that goes on across levels, random variations, and ogg files.

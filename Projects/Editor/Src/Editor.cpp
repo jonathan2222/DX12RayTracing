@@ -1221,6 +1221,17 @@ RS::LightComponent RSE::Editor::MakeDefaultLight(RS::LightType type) const
     return light;
 }
 
+RS::SoundComponent RSE::Editor::MakeDefaultSound() const
+{
+    RS::SoundComponent sound;
+    if (m_pCanvas)
+    {
+        sound.maxDistance = std::max(std::round(m_pCanvas->GetCamera().GetVisibleHeight()), 1.f);
+        sound.minDistance = sound.maxDistance * 0.1f;
+    }
+    return sound;
+}
+
 void RSE::Editor::DrawAddLightMenu(RS::ECS::Entity parent, std::optional<glm::vec3> worldPosition)
 {
     if (!ImGui::BeginMenu(ICON_FA_LIGHTBULB " Add Light"))

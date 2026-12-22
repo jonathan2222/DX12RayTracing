@@ -270,6 +270,8 @@ void RSE::Properties::DrawEntity(Level& level, ECS::Entity entity)
 					*static_cast<CameraComponent*>(pComponent) = MakeDefaultCamera(level.GetSettings().dimension);
 				else if (info.typeId == ECS::GetComponentTypeId<LightComponent>())
 					*static_cast<LightComponent*>(pComponent) = Editor::Get()->MakeDefaultLight(LightType::Point);
+				else if (info.typeId == ECS::GetComponentTypeId<SoundComponent>())
+					*static_cast<SoundComponent*>(pComponent) = Editor::Get()->MakeDefaultSound();
 				else if (info.typeId == ECS::GetComponentTypeId<ColliderComponent>())
 					*static_cast<ColliderComponent*>(pComponent) = MakeDefaultCollider(registry, entity);
 			}

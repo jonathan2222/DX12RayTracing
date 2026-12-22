@@ -1,6 +1,8 @@
 #include "PreCompiled.h"
 #include "Scene/SceneManager.h"
 
+#include "Audio/AudioRemote.h"
+#include "Audio/AudioSystem.h"
 #include "Core/InputActions.h"
 #include "Physics/CollisionLayers.h"
 #include "Physics/PhysicsRemote.h"
@@ -38,6 +40,7 @@ void RS::SceneManager::Init(GameModule* pModule)
 	CollisionLayers::Load();
 	SceneRemote::RegisterCommands();
 	PhysicsRemote::RegisterCommands();
+	AudioRemote::RegisterCommands();
 	Materials::RegisterCommands();
 }
 
@@ -48,6 +51,7 @@ void RS::SceneManager::Release()
 	EndPlay();
 	SceneRemote::UnregisterCommands();
 	PhysicsRemote::UnregisterCommands();
+	AudioRemote::UnregisterCommands();
 	Materials::UnregisterCommands();
 	Materials::Clear();
 	m_pActiveLevel.reset();
@@ -283,6 +287,8 @@ void RS::SceneManager::EndPlay()
 		RunSystems([this]() { m_pActiveLevel->Stop(); });
 	m_IsPlaying = false;
 	SetPaused(false);
+	AudioSystem::Get()->StopGameSounds();
+	AudioSystem::Get()->ReleaseUnusedFiles(); // They may be changed before the next play.
 	m_RequestedLevel.reset();
 	m_GameState.Clear();
 	m_Text.Clear();
@@ -293,6 +299,7 @@ void RS::SceneManager::SetPaused(bool paused)
 	m_IsPaused = paused && m_IsPlaying;
 	if (!m_IsPaused)
 		m_SystemError.clear();
+	AudioSystem::Get()->SetGamePaused(m_IsPaused);
 }
 
 void RS::SceneManager::RestorePlayedLevel()
@@ -315,6 +322,7 @@ void RS::SceneManager::RunSystems(const std::function<void()>& fn)
 		RS_LOG_ERROR("A system of the level '{}' failed, so the game is paused: {}", m_pActiveLevel->GetName(), e.what());
 		m_IsPaused = true;
 		m_SystemError = e.what();
+		AudioSystem::Get()->SetGamePaused(true);
 	}
 	m_IsRunningSystems = false;
 }
@@ -345,6 +353,7 @@ bool RS::SceneManager::Step(float fixedDeltaTime)
 		Update(fixedDeltaTime);
 	const bool succeeded = !m_IsPaused;
 	m_IsPaused = true;
+	AudioSystem::Get()->SetGamePaused(true);
 	return succeeded;
 }
 

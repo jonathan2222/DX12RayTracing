@@ -1,14 +1,13 @@
 #include "PreCompiled.h"
 #include "Systems.h"
 
-#include "Audio/Sound.h"
+#include "Audio/SoundSystem.h"
 #include "Components.h"
 #include "Core/Input.h"
 #include "Core/InputActions.h"
 #include "Scene/Camera.h"
 #include "Scene/Level.h"
 #include "Scene/SceneManager.h"
-#include "Sounds.h"
 #include "Utils/Utils.h"
 
 namespace Game1
@@ -194,10 +193,7 @@ namespace Game1
 			}
 		}
 		if (hits)
-		{
-			if (Sound* pSound = Sounds::GetAttack())
-				pSound->Play();
-		}
+			SoundSystem::Play(context, playerEntity);
 
 		const Box playerBox(registry.Get<SpriteComponent>(playerEntity), registry.Get<WorldTransformComponent>(playerEntity));
 		// Only enemies and bits can be touched. Returns whether it is.
@@ -276,30 +272,5 @@ namespace Game1
 			pScenes->GetGameState().Get<Score>() = {}; // The game state is kept when a level is loaded.
 			pScenes->RequestLevel(pScenes->GetActiveLevelPath());
 		}
-	}
-
-	void MusicSystem::OnStart(const ECS::SystemContext&)
-	{
-		m_IsStarted = true;
-		m_IsPlaying = true;
-		Sounds::GetAttack(); // Loaded now, not in the first attack.
-		if (Sound* pMusic = Sounds::GetMusic())
-			pMusic->Play();
-	}
-
-	void MusicSystem::OnStop(const ECS::SystemContext&)
-	{
-		m_IsStarted = false;
-		if (Sound* pMusic = Sounds::GetMusic())
-			pMusic->Stop();
-	}
-
-	void MusicSystem::Update(const ECS::SystemContext& context)
-	{
-		if (!m_IsStarted || m_IsPlaying == context.isPlaying)
-			return;
-		m_IsPlaying = context.isPlaying;
-		if (Sound* pMusic = Sounds::GetMusic())
-			m_IsPlaying ? pMusic->Unpause() : pMusic->Pause();
 	}
 }
