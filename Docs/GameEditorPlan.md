@@ -48,7 +48,7 @@ These are the defaults this roadmap uses. Change them here if needed.
 | # | Step | Depends on | Size | Status |
 |---|---|---|---|---|
 | | **Part A: play a level** | | | |
-| 1 | [Game projects and modules](#1-game-projects-and-modules) | – | M | Not started |
+| 1 | [Game projects and modules](#1-game-projects-and-modules) | – | M | [Planned](Plans/01-game-projects-and-modules.md) |
 | 2 | [Level runtime](#2-level-runtime) | 1 | M | Not started |
 | 3 | [Play, Pause and Stop](#3-play-pause-and-stop) | 2 | M | Not started |
 | 4 | [Camera component and Game view](#4-camera-component-and-game-view) | 3 | M | Not started |
@@ -78,7 +78,7 @@ Do Part A in order. In Part B, step 7 comes first and the rest follow what the g
 
 ### 1. Game projects and modules
 
-> Plan this step more thoroughly before implementing it.
+> **Detailed plan:** [Plans/01-game-projects-and-modules.md](Plans/01-game-projects-and-modules.md)
 
 **Goal:** the editor opens a game's project, with that game's components and assets.
 
@@ -418,4 +418,4 @@ Not needed for a first game. Each needs its own place in the roadmap, and its ow
 
 ## Progress
 
-Nothing has been started.
+Nothing has been implemented yet. Step 1 is planned.
