@@ -157,6 +157,23 @@ namespace RS
 		const std::string& GetExclusiveCaptureOwner() const { return s_CaptureOwner; }
 		void AllowDuringCapture(const Key& key);
 
+		/*
+		* Who gets the keys, mouse buttons and the wheel. ImGui always sees them too, unless the mouse is locked.
+		* - Automatic:	The game, unless ImGui wants them (its windows are hovered or focused).
+		* - Game:		The game. Mouse presses and the wheel only inside the view (SetView), or while the mouse is locked.
+		* - UI:			Not the game. Its mouse stands still, and the keys and buttons it saw go down are released.
+		* Keys passed to AlwaysListenToKey reach the game anyway. An exclusive capture comes before all of this.
+		*/
+		enum class Route { Automatic, Game, UI };
+		void SetRoute(Route route);
+		Route GetRoute() const { return s_Route; }
+
+		// Where the game's picture is, in window pixels. A size of 0 (the default): the whole window.
+		void SetView(const glm::vec2& min, const glm::vec2& size);
+		// The mouse in the game's picture: (0, 0) is its top left corner and (1, 1) its bottom right one. Outside of the
+		// picture it is less than 0 or more than 1.
+		glm::vec2 GetMousePosInView() const;
+
 		void CenterMouse() const;
 		void LockMouse() const;
 		void UnlockMouse() const;
@@ -181,9 +198,12 @@ namespace RS
 			KeyState	State = KeyState::RELEASED;
 			float		TimeHeld = 0.f;
 			ModFlags	Mods = ModFlag::NONE;
+			bool		WentDown = false;	// This frame. Also when it was let go in the same frame, which State does not show.
 		};
 
 	private:
+		static void PressKey(KeyInfo& keyInfo);
+		static void ReleaseHeldKey(KeyInfo& keyInfo);	// When something takes the input from the game.
 		bool		InternalIsKeyPressed(const KeyInfo& keyInfo, ModFlags mods) const;
 		bool		InternalIsKeyClicked(const KeyInfo& keyInfo, ActiveState activeState, ModFlags mods) const;
 		bool		InternalWasKeyClickedOrHeld(const KeyInfo& keyInfo, std::function<void(void)> onClicked, std::function<void(void)> onHeld, float timePeriod, ModFlags mods);
@@ -191,6 +211,8 @@ namespace RS
 		KeyInfo& GetKeyInfo(const MB& button) const;
 
 		void UpdateKeyInfo(KeyInfo& keyInfo, float dt);
+		// Whether the route keeps an event from the game. 'atCursor': it belongs to where the cursor is (buttons, the wheel).
+		static bool IsBlockedByUI(bool atCursor);
 
 		static void KeyCallback(GLFWwindow* wnd, int key, int scancode, int action, int mods);
 		static void CursorPositionCallback(GLFWwindow* window, double xpos, double ypos);
@@ -206,6 +228,9 @@ namespace RS
 		inline static glm::vec2 s_ScrollDelta = glm::vec2(0.f);
 		inline static glm::vec2 s_RealMousePos = glm::vec2(0.f);	// Tracked even during an exclusive capture.
 		inline static bool s_MouseLocked = false;
+		inline static Route s_Route = Route::Automatic;
+		inline static glm::vec2 s_ViewMin = glm::vec2(0.f);
+		inline static glm::vec2 s_ViewSize = glm::vec2(0.f);
 
 		// Exclusive capture
 		inline static std::string s_CaptureOwner;					// Empty: no capture.

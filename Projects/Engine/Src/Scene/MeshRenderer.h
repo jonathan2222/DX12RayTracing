@@ -57,6 +57,13 @@ namespace RS
 		float		shadowBias = 0.005f;		// How far shadow rays start off the surface, in world units.
 	};
 
+	// One of several views drawn in the same frame (MeshRenderer::Extract).
+	struct MeshView
+	{
+		glm::mat4	viewProjection = glm::mat4(1.f);
+		bool		depthTest = true;			// Instead of MeshRenderOptions::depthTest.
+	};
+
 	// The meshes of one view, ready to draw: made by MeshRenderer::Extract, drawn by MeshRenderer::Draw.
 	struct MeshDrawList
 	{
@@ -108,6 +115,10 @@ namespace RS
 		// Never null.
 		std::shared_ptr<const MeshDrawList> Extract(RenderGraph& graph, const Level& level, const glm::mat4& viewProjection,
 			const MeshRenderOptions& options = {});
+		// The same for several views of the level, one list per view. The instances and the ray tracing structures are made
+		// once and shared; each view has its own culling pass and draw arguments. Cheaper than one Extract per view.
+		std::vector<std::shared_ptr<const MeshDrawList>> Extract(RenderGraph& graph, const Level& level, const std::vector<MeshView>& views,
+			const MeshRenderOptions& options = {});
 		// Records the draws of 'list' (render thread). The targets must be bound.
 		static void Draw(RGContext& context, const MeshDrawList& list);
 		// Declares what the draws of 'list' read, for the render graph pass that draws it.
@@ -122,7 +133,8 @@ namespace RS
 		uint32 GetBottomLevelStructureCount() const { return (uint32)m_BottomLevel.size(); }
 
 	private:
-		void AddPasses(RenderGraph& graph, MeshDrawList& list, std::shared_ptr<const MeshUploadData> pData);
+		// 'lists' are the views' lists: the same batches, seen differently.
+		void AddPasses(RenderGraph& graph, const std::vector<std::shared_ptr<MeshDrawList>>& lists, std::shared_ptr<const MeshUploadData> pData);
 		// The BLAS of each batch (null if not built yet), queuing builds for meshes that need one.
 		void PrepareBottomLevel(MeshDrawList& list, MeshUploadData& data);
 

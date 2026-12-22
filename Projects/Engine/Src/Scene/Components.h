@@ -75,4 +75,19 @@ namespace RS
 		bool		castShadows = true;				// Ray traced shadows (MeshRenderer).
 		bool		visible = true;
 	};
+
+	// What the player can see the level through (Scene/Camera.h). It looks along the entity's -Z axis with +Y up; the
+	// entity's scale does not matter.
+	struct CameraComponent
+	{
+		bool		active = true;
+		int32		priority = 0;					// The active camera with the highest one is used.
+		bool		orthographic = false;
+		float		fieldOfView = 60.f;				// Perspective: from bottom to top, in degrees.
+		float		orthographicSize = 1080.f;		// Orthographic: world units from bottom to top.
+		// What is nearer or farther is not drawn. Not used by an orthographic camera in a 2D level: it sees every depth.
+		float		nearPlane = 0.1f;
+		float		farPlane = 10000.f;
+		glm::vec3	clearColor = glm::vec3(0.05f, 0.05f, 0.08f);	// Where nothing is drawn.
+	};
 }

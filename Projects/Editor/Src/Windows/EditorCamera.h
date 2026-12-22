@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Maths/GLMDefines.h"
+#include "Scene/Camera.h"
+
 #include <glm/glm.hpp>
 
 namespace RSE
@@ -42,6 +44,8 @@ namespace RSE
 		glm::mat4 GetProjection() const;
 		glm::mat4 GetGizmoProjection() const;
 		glm::mat4 GetViewProjection() const { return GetProjection() * GetView(); }
+		// For drawing the level: the 2D view in draw order, the 3D view sorted by depth.
+		RS::SceneView GetSceneView(const glm::vec3& clearColor) const;
 
 		glm::vec3 GetPosition() const;
 		glm::vec3 GetForward() const;
@@ -56,6 +60,8 @@ namespace RSE
 		bool WorldToViewport(const glm::vec3& world, glm::vec2& outPixel) const;
 		// How many pixels one world unit covers at the focus.
 		float GetPixelsPerUnit() const;
+		// How many world units the view is high, at the focus.
+		float GetVisibleHeight() const { return m_ViewportSize.y / GetPixelsPerUnit(); }
 
 		// Moves the view so the scene follows the mouse by 'pixelDelta'.
 		void Pan(const glm::vec2& pixelDelta);

@@ -125,7 +125,6 @@ namespace RS
 		std::vector<GpuMeshInstance> instances;
 		std::vector<GpuMeshBatch> batches;
 		std::vector<uint32> args;			// 4 per batch.
-		std::array<glm::vec4, 6> planes;
 		bool cull = true;
 
 		// Ray traced shadows.
@@ -263,14 +262,22 @@ namespace RS
 	std::shared_ptr<const MeshDrawList> MeshRenderer::Extract(RenderGraph& graph, const Level& level, const glm::mat4& viewProjection,
 		const MeshRenderOptions& options)
 	{
+		return Extract(graph, level, std::vector<MeshView>{ { viewProjection, options.depthTest } }, options).front();
+	}
+
+	std::vector<std::shared_ptr<const MeshDrawList>> MeshRenderer::Extract(RenderGraph& graph, const Level& level, const std::vector<MeshView>& views,
+		const MeshRenderOptions& options)
+	{
 		RS_PROFILE_SCOPE_G("Renderer", "Extract Meshes", 0);
+		// The first view's list is filled below, and then copied for the others.
 		auto pList = std::make_shared<MeshDrawList>();
+		const auto emptyLists = [&]() { return std::vector<std::shared_ptr<const MeshDrawList>>(views.size(), pList); };
 		m_LastMeshCount = 0;
 		m_LastBatchCount = 0;
 		m_LastRaytracingInstanceCount = 0;
 		++m_ExtractCount;
-		if (!m_pPipeline)
-			return pList;
+		if (!m_pPipeline || views.empty())
+			return emptyLists();
 
 		Renderer* pRenderer = Renderer::Get();
 		MeshRegistry& meshes = pRenderer->GetMeshes();
@@ -395,7 +402,7 @@ namespace RS
 				++groups[entry.group].count;
 		}
 		if (meshCount == 0)
-			return pList;
+			return emptyLists();
 
 #if RS_PROFILER_ENABLED
 		collectScope.reset();
@@ -465,19 +472,12 @@ namespace RS
 				}
 			});
 
-		pData->planes = GetFrustumPlanes(viewProjection);
 		pData->cull = g_MeshCulling;
 		pData->raytracing = options.raytracedShadows && g_RaytracedShadows && m_pRaytracingPipeline;
-		const bool depthTest = options.depthTest && m_pDepthPipeline;
-		if (pData->raytracing)
-			list.pPipeline = depthTest ? m_pRaytracedDepthPipeline : m_pRaytracedPipeline;
-		else
-			list.pPipeline = depthTest ? m_pDepthPipeline : m_pPipeline;
 		list.shadowBias = options.shadowBias;
 		list.pPositions = meshes.GetPositionBuffer();
 		list.pAttributes = meshes.GetAttributeBuffer();
 		list.pIndices = meshes.GetIndexBuffer();
-		list.viewProjection = viewProjection;
 		list.lightDirection = glm::normalize(options.lightDirection);
 		list.ambient = options.ambient;
 		list.meshCount = meshCount;
@@ -491,8 +491,21 @@ namespace RS
 			m_LastRaytracingInstanceCount = pData->raytracingInstanceCount;
 		}
 
-		AddPasses(graph, list, std::move(pData));
-		return pList;
+		std::vector<std::shared_ptr<MeshDrawList>> lists{ pList };
+		for (size_t i = 1; i < views.size(); ++i)
+			lists.push_back(std::make_shared<MeshDrawList>(list));
+		for (size_t i = 0; i < views.size(); ++i)
+		{
+			lists[i]->viewProjection = views[i].viewProjection;
+			const bool depthTest = views[i].depthTest && m_pDepthPipeline;
+			if (pData->raytracing)
+				lists[i]->pPipeline = depthTest ? m_pRaytracedDepthPipeline : m_pRaytracedPipeline;
+			else
+				lists[i]->pPipeline = depthTest ? m_pDepthPipeline : m_pPipeline;
+		}
+
+		AddPasses(graph, lists, std::move(pData));
+		return std::vector<std::shared_ptr<const MeshDrawList>>(lists.begin(), lists.end());
 	}
 
 	void MeshRenderer::PrepareBottomLevel(MeshDrawList& list, MeshUploadData& data)
@@ -561,13 +574,14 @@ namespace RS
 		std::erase_if(m_BottomLevel, [&](const auto& entry) { return m_ExtractCount - entry.second.lastUsed > BottomLevelUnusedLifetime; });
 	}
 
-	void MeshRenderer::AddPasses(RenderGraph& graph, MeshDrawList& list, std::shared_ptr<const MeshUploadData> pData)
+	void MeshRenderer::AddPasses(RenderGraph& graph, const std::vector<std::shared_ptr<MeshDrawList>>& lists, std::shared_ptr<const MeshUploadData> pData)
 	{
+		const MeshDrawList& list = *lists.front(); // For what the views share.
 		const uint64 instanceCapacity = RoundUpCount(list.instanceCount);
 		const uint64 batchCapacity = RoundUpCount(list.batches.size());
 
-		// The instances, batches and draw arguments (instance counts of 0) for this frame.
-		struct UploadPassData { RGBuffer instances, batches, args, raytracingBatches; };
+		// The instances, batches and draw arguments (instance counts of 0, a buffer per view) for this frame.
+		struct UploadPassData { RGBuffer instances, batches, raytracingBatches; std::vector<RGBuffer> args; };
 		const UploadPassData& upload = graph.AddPass<UploadPassData>("Mesh Instances", RGQueue::Copy,
 			[&](RGBuilder& builder, UploadPassData& data)
 			{
@@ -577,7 +591,8 @@ namespace RS
 					RHI::ResourceState::CopyDest);
 				data.batches = builder.Write(builder.Create(RHI::BufferDesc::StructuredBuffer("Mesh Batches", batchCapacity, sizeof(GpuMeshBatch))),
 					RHI::ResourceState::CopyDest);
-				data.args = builder.Write(builder.Create(argsDesc), RHI::ResourceState::CopyDest);
+				for (size_t i = 0; i < lists.size(); ++i)
+					data.args.push_back(builder.Write(builder.Create(argsDesc), RHI::ResourceState::CopyDest));
 				if (pData->raytracingInstanceCount > 0)
 					data.raytracingBatches = builder.Write(builder.Create(RHI::BufferDesc::StructuredBuffer("Mesh Ray Tracing Batches", batchCapacity, sizeof(GpuRaytracingBatch))),
 						RHI::ResourceState::CopyDest);
@@ -586,44 +601,50 @@ namespace RS
 			{
 				ctx->UpdateBuffer(ctx.Get(data.instances), 0, pData->instances.data(), pData->instances.size() * sizeof(GpuMeshInstance));
 				ctx->UpdateBuffer(ctx.Get(data.batches), 0, pData->batches.data(), pData->batches.size() * sizeof(GpuMeshBatch));
-				ctx->UpdateBuffer(ctx.Get(data.args), 0, pData->args.data(), pData->args.size() * sizeof(uint32));
+				for (RGBuffer args : data.args)
+					ctx->UpdateBuffer(ctx.Get(args), 0, pData->args.data(), pData->args.size() * sizeof(uint32));
 				if (data.raytracingBatches.IsValid())
 					ctx->UpdateBuffer(ctx.Get(data.raytracingBatches), 0, pData->raytracingBatches.data(), pData->raytracingBatches.size() * sizeof(GpuRaytracingBatch));
 			});
 
 		// Each visible instance is appended to its batch and counted in the batch's draw arguments.
 		struct CullPassData { RGBuffer instances, batches, visible, args; };
-		const CullPassData& cull = graph.AddPass<CullPassData>("Mesh Culling", RGQueue::AsyncCompute,
-			[&](RGBuilder& builder, CullPassData& data)
-			{
-				data.instances = builder.Read(upload.instances, RHI::ResourceState::NonPixelShaderResource);
-				data.batches = builder.Read(upload.batches, RHI::ResourceState::NonPixelShaderResource);
-				data.visible = builder.Write(builder.Create(RHI::BufferDesc::StructuredBuffer("Mesh Visible Instances", instanceCapacity, sizeof(uint32), true)));
-				data.args = builder.Write(upload.args);
-			},
-			[pData, pPipeline = m_pCullPipeline, count = list.instanceCount](const CullPassData& data, RGContext& ctx)
-			{
-				MeshCullBindings bindings;
-				bindings.instances = ctx.GetRef(data.instances);
-				bindings.batches = ctx.GetRef(data.batches);
-				bindings.visible = ctx.GetRef(data.visible);
-				bindings.args = ctx.GetRef(data.args);
-				bindings.instanceCount = count;
-				bindings.cullEnabled = pData->cull ? 1u : 0u;
-				bindings.plane0 = pData->planes[0];
-				bindings.plane1 = pData->planes[1];
-				bindings.plane2 = pData->planes[2];
-				bindings.plane3 = pData->planes[3];
-				bindings.plane4 = pData->planes[4];
-				bindings.plane5 = pData->planes[5];
-				ctx->SetPipeline(*pPipeline);
-				ctx->SetBindings(bindings);
-				ctx->Dispatch1D(count, 64);
-			});
+		for (size_t i = 0; i < lists.size(); ++i)
+		{
+			MeshDrawList& view = *lists[i];
+			const CullPassData& cull = graph.AddPass<CullPassData>("Mesh Culling", RGQueue::AsyncCompute,
+				[&](RGBuilder& builder, CullPassData& data)
+				{
+					data.instances = builder.Read(upload.instances, RHI::ResourceState::NonPixelShaderResource);
+					data.batches = builder.Read(upload.batches, RHI::ResourceState::NonPixelShaderResource);
+					data.visible = builder.Write(builder.Create(RHI::BufferDesc::StructuredBuffer("Mesh Visible Instances", instanceCapacity, sizeof(uint32), true)));
+					data.args = builder.Write(upload.args[i]);
+				},
+				[pPipeline = m_pCullPipeline, planes = GetFrustumPlanes(view.viewProjection), enabled = pData->cull, count = list.instanceCount](
+					const CullPassData& data, RGContext& ctx)
+				{
+					MeshCullBindings bindings;
+					bindings.instances = ctx.GetRef(data.instances);
+					bindings.batches = ctx.GetRef(data.batches);
+					bindings.visible = ctx.GetRef(data.visible);
+					bindings.args = ctx.GetRef(data.args);
+					bindings.instanceCount = count;
+					bindings.cullEnabled = enabled ? 1u : 0u;
+					bindings.plane0 = planes[0];
+					bindings.plane1 = planes[1];
+					bindings.plane2 = planes[2];
+					bindings.plane3 = planes[3];
+					bindings.plane4 = planes[4];
+					bindings.plane5 = planes[5];
+					ctx->SetPipeline(*pPipeline);
+					ctx->SetBindings(bindings);
+					ctx->Dispatch1D(count, 64);
+				});
 
-		list.instances = cull.instances;
-		list.visible = cull.visible;
-		list.args = cull.args;
+			view.instances = cull.instances;
+			view.visible = cull.visible;
+			view.args = cull.args;
+		}
 
 		if (!pData->raytracing)
 			return;
@@ -702,7 +723,8 @@ namespace RS
 				inputs.instanceCount = count;
 				ctx->BuildAccelerationStructure(inputs, ctx.Get(data.scene), ctx.Get(data.scratch));
 			});
-		list.scene = topLevel.scene;
+		for (const std::shared_ptr<MeshDrawList>& pView : lists)
+			pView->scene = topLevel.scene;
 	}
 
 	void MeshRenderer::Draw(RGContext& context, const MeshDrawList& list)

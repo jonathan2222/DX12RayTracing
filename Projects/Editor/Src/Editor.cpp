@@ -10,6 +10,7 @@
 #include "Windows/ConsoleInspector.h"
 #include "Windows/LifetimeTracker.h"
 #include "Windows/Canvas.h"
+#include "Windows/GameView.h"
 #include "Windows/Hierarchy.h"
 #include "Windows/Properties.h"
 #include "Windows/HistoryWindow.h"
@@ -20,6 +21,7 @@
 #include "Project/Project.h"
 #include "Render/Renderer.h"
 #include "Core/Remote/RemoteControl.h"
+#include "Scene/Camera.h"
 #include "Scene/LevelSerializer.h"
 #include "Scene/SceneManager.h"
 #include "Scene/SceneRemote.h"
@@ -98,6 +100,7 @@ void RSE::Editor::Init(RS::GameModule* pModule)
     m_LevelGeneration = pScene->GetLevelGeneration();
     RegisterRemoteCommands();
 
+    m_SceneRenderer.Init(SceneColorFormat, SceneDepthFormat);
     RegisterEditorWindows();
 
     for (EditorWindow* pWindow : m_EditorWindows)
@@ -127,6 +130,9 @@ void RSE::Editor::Release()
         delete pWindow;
     }
     m_EditorWindows.clear();
+    m_pCanvas = nullptr;
+    m_pGameView = nullptr;
+    m_SceneRenderer.Release();
 
     UnregisterRemoteCommands();
     m_Selection.Clear();
@@ -155,7 +161,7 @@ void RSE::Editor::Update()
         m_PendingSteps = 0;
         pScene->Update(ImGui::GetIO().DeltaTime);
     }
-    UpdateMouseLock();
+    UpdateGameInput();
 
     // A new or loaded level (from the menu, the console or a remote command) has other entities, and an old handle
     // could name one of them: drop the selection.
@@ -242,11 +248,13 @@ void RSE::Editor::Render()
     for (std::function<void()>& action : actions)
         action();
 
-    // The canvas draws the level now, with the camera and the transforms that every window and deferred action left
-    // this frame, so the image matches the grid and gizmo drawn over it.
+    // The level is drawn now, with the cameras and the transforms that every window and deferred action left this frame,
+    // so the image matches the grid and gizmo drawn over it.
+    std::vector<RS::SceneTarget> sceneTargets;
     for (EditorWindow* pWindow : m_EditorWindows)
-        if (Canvas* pCanvas = dynamic_cast<Canvas*>(pWindow))
-            pCanvas->RenderScene();
+        if (pWindow->GetEnable())
+            pWindow->AddSceneTargets(sceneTargets);
+    m_SceneRenderer.Render(RS::Renderer::Get()->GetGraph(), GetLevel(), sceneTargets);
 
     // Debug stuff
     if (m_ShowImGuiDemoWindow)
@@ -466,7 +474,7 @@ void RSE::Editor::RenderPlayControls()
     ImGui::SetItemTooltip("Pause and run one frame (F7)");
     if (ImGui::Button(ICON_FA_STOP))
         Stop();
-    ImGui::SetItemTooltip("Stop and go back to the level as it was (Shift+F5, or Escape while the game has the mouse)");
+    ImGui::SetItemTooltip("Stop and go back to the level as it was (Shift+F5)");
     ImGui::EndDisabled();
     if (isPlaying)
         ImGui::TextUnformatted(pState);
@@ -514,25 +522,34 @@ void RSE::Editor::HandleGlobalShortcuts()
     if (m_PendingLevelChange)
         return;
 
+    // While the game has the input, only the play controls. Read as the game does: ImGui gets no keys while the mouse is
+    // locked.
+    const std::shared_ptr<RS::Input> pInput = RS::Input::Get();
+    const bool gameHasInput = m_GameHasInput;
+    const auto isPressed = [&](ImGuiKey key, RS::Key gameKey)
+        {
+            return gameHasInput ? pInput->IsKeyClicked(gameKey, RS::Input::ActiveState::RISING_EDGE) : ImGui::IsKeyPressed(key, false);
+        };
+
     // F focuses the selected entity from any window, but not while typing or while the right button flies the 3D camera
     // (W/A/S/D/Q/E).
-    if (!io.WantTextInput && !io.KeyCtrl && !io.KeyAlt && !ImGui::IsMouseDown(ImGuiMouseButton_Right) && ImGui::IsKeyPressed(ImGuiKey_F, false))
+    if (!gameHasInput && !io.WantTextInput && !io.KeyCtrl && !io.KeyAlt && !ImGui::IsMouseDown(ImGuiMouseButton_Right) && ImGui::IsKeyPressed(ImGuiKey_F, false))
         FocusSelection();
 
     const RS::SceneManager* pScene = RS::SceneManager::Get();
-    if (ImGui::IsKeyPressed(ImGuiKey_F5, false))
+    if (isPressed(ImGuiKey_F5, RS::Key::F5))
     {
-        if (io.KeyShift)
+        if (gameHasInput ? (pInput->GetKeyMods(RS::Key::F5) & RS::Input::ModFlag::SHIFT) != 0 : io.KeyShift)
             Stop();
         else
             Play();
     }
-    if (ImGui::IsKeyPressed(ImGuiKey_F6, false))
+    if (isPressed(ImGuiKey_F6, RS::Key::F6))
         SetPaused(!pScene->IsPaused());
-    if (ImGui::IsKeyPressed(ImGuiKey_F7))
+    if (gameHasInput ? isPressed(ImGuiKey_F7, RS::Key::F7) : ImGui::IsKeyPressed(ImGuiKey_F7)) // Repeats while held.
         StepFrames(1);
 
-    if (!io.KeyCtrl)
+    if (!io.KeyCtrl || gameHasInput)
         return;
 
     // Undo and redo, repeating while held. A text field being typed in has its own.
@@ -684,19 +701,21 @@ void RSE::Editor::InterceptClose()
     std::shared_ptr<RS::Display> pDisplay = RS::Display::Get();
     const bool escape = RS::Input::Get()->IsKeyPressed(RS::Key::ESCAPE);
     if (!escape)
-        m_EscapeStoppedPlay = false;
+        m_EscapeHandled = false;
     if (m_CloseConfirmed || !pDisplay->ShouldClose())
         return;
 
     const bool isPlaying = RS::SceneManager::Get()->IsPlaying();
-    if (isPlaying)
-        StopPlay();
-    if (escape && (isPlaying || m_EscapeStoppedPlay))
+    if (escape && (isPlaying || m_EscapeHandled))
     {
-        m_EscapeStoppedPlay = true;
+        // The input changes hands after this frame's update (UpdateGameInput), so the game sees the key too.
+        m_EscapeHandled = true;
+        TakeInputBack();
         pDisplay->CancelClose();
         return;
     }
+    if (isPlaying)
+        StopPlay();
 
     if (m_PendingLevelChange)
     {
@@ -814,7 +833,8 @@ void RSE::Editor::SaveRecentLevels()
 void RSE::Editor::RegisterEditorWindows()
 {
     RegisterEditorWindow<Hierarchy>(Hierarchy::Name, true);
-    RegisterEditorWindow<Canvas>("Canvas", true);
+    m_pCanvas = static_cast<Canvas*>(RegisterEditorWindow<Canvas>("Canvas", true));
+    m_pGameView = static_cast<GameView*>(RegisterEditorWindow<GameView>(GameView::Name, true));
     RegisterEditorWindow<Properties>(Properties::Name, true);
     RegisterEditorWindow<ConsoleInspector>("Console Inspector");
     RegisterEditorWindow<LifetimeTracker>("Lifetime Tracker");
@@ -849,6 +869,7 @@ void RSE::Editor::SetupDefaultLayout(ImGuiID dockspaceId)
     ImGui::DockBuilderDockWindow(Hierarchy::Name, leftId);
     ImGui::DockBuilderDockWindow(Properties::Name, rightId);
     ImGui::DockBuilderDockWindow("Canvas", centerId);
+    ImGui::DockBuilderDockWindow(GameView::Name, centerId);
     ImGui::DockBuilderFinish(dockspaceId);
 }
 
@@ -977,6 +998,30 @@ RS::ECS::Entity RSE::Editor::AddMeshEntity(const std::string& name, const std::s
     return entity;
 }
 
+RS::ECS::Entity RSE::Editor::AddCamera(RS::ECS::Entity parent)
+{
+    const RS::ECS::Entity entity = AddEntity("Camera", false, parent);
+    if (!entity)
+        return entity;
+
+    RS::ECS::Registry& registry = GetLevel()->GetRegistry();
+    const RS::LevelDimension dimension = GetLevel()->GetSettings().dimension;
+    registry.Add<RS::CameraComponent>(entity) = RS::MakeDefaultCamera(dimension);
+    if (parent.IsNull())
+    {
+        const bool is2D = dimension == RS::LevelDimension::TwoD;
+        if (m_pCanvas && m_pCanvas->Is2D() == is2D)
+            m_pCanvas->AlignCameraToView(entity);
+        else
+        {
+            // The Canvas shows the level as the other kind: start in front of the origin.
+            registry.Get<RS::TransformComponent>(entity).position = glm::vec3(0.f, 0.f, 1000.f);
+            RS::TransformSystem::UpdateSubtree(registry, entity);
+        }
+    }
+    return entity;
+}
+
 RS::LayerId RSE::Editor::AddLayer()
 {
     RS::Level* pLevel = GetLevel();
@@ -1039,8 +1084,16 @@ void RSE::Editor::SetPaused(bool paused)
     Defer([this, paused]()
         {
             m_PendingSteps = 0;
-            RS::SceneManager::Get()->SetPaused(paused);
+            ApplyPaused(paused);
         });
+}
+
+void RSE::Editor::ApplyPaused(bool paused)
+{
+    RS::SceneManager* pScene = RS::SceneManager::Get();
+    pScene->SetPaused(paused);
+    if (!pScene->IsPaused() && m_GiveInputOnResume)
+        GiveGameInput();
 }
 
 void RSE::Editor::StepFrames(uint32 count)
@@ -1067,12 +1120,45 @@ void RSE::Editor::StartPlay()
     m_PendingSteps = 0;
     if (pScene->IsPlaying())
     {
-        pScene->SetPaused(false);
+        ApplyPaused(false);
         return;
     }
     m_History.BeginPlay();
     m_PlayedLevelPath = pScene->GetActiveLevelPath();
     pScene->StartPlaying();
+
+    // To the game, if there is something to see.
+    m_ShowCanvasOnStop = false;
+    if (m_pGameView && m_pGameView->GetEnable() && !RS::FindActiveCamera(*GetLevel()).IsNull())
+    {
+        const ImGuiWindow* pCanvas = ImGui::FindWindowByName("Canvas");
+        const ImGuiWindow* pGame = ImGui::FindWindowByName(GameView::Name);
+        m_ShowCanvasOnStop = pCanvas && pGame && pCanvas->DockId != 0 && pCanvas->DockId == pGame->DockId && !m_pGameView->IsVisible();
+        GiveGameInput();
+    }
+}
+
+void RSE::Editor::GiveGameInput()
+{
+    const RS::SceneManager* pScene = RS::SceneManager::Get();
+    if (!pScene->IsPlaying() || pScene->IsPaused() || !m_pGameView || !m_pGameView->GetEnable())
+        return;
+    m_GameHasInput = true;
+    m_GameFocusFrames = 3; // A tab that was behind another one is shown a frame or two later.
+    ImGui::SetWindowFocus(GameView::Name);
+}
+
+void RSE::Editor::OnGameViewNotFocused()
+{
+    if (m_GameFocusFrames > 0)
+        --m_GameFocusFrames;
+    else
+        m_GameHasInput = false;
+}
+
+float RSE::Editor::GetGameAspect() const
+{
+    return m_pGameView ? m_pGameView->GetPictureAspect() : 16.f / 9.f;
 }
 
 void RSE::Editor::StopPlay()
@@ -1084,23 +1170,51 @@ void RSE::Editor::StopPlay()
     m_PendingSteps = 0;
     pScene->StopPlaying();
     m_History.EndPlay(otherLevel);
-    UpdateMouseLock();
+    UpdateGameInput();
+    if (m_ShowCanvasOnStop)
+        ImGui::SetWindowFocus("Canvas");
+    m_ShowCanvasOnStop = false;
 }
 
-void RSE::Editor::UpdateMouseLock()
+void RSE::Editor::UpdateGameInput()
 {
     const RS::SceneManager* pScene = RS::SceneManager::Get();
     std::shared_ptr<RS::Input> pInput = RS::Input::Get();
-    if (!pScene->IsPlaying())
+    const bool isPlaying = pScene->IsPlaying();
+    const bool isRunning = isPlaying && !pScene->IsPaused();
+    if (!isPlaying)
+    {
+        m_GiveInputOnResume = false;
         m_RelockMouse = false;
+    }
+    // Pausing also happens without the user, when a system fails.
+    if (!isRunning && m_GameHasInput)
+    {
+        m_GameHasInput = false;
+        m_GiveInputOnResume = isPlaying;
+    }
+    else if (isRunning)
+        m_GiveInputOnResume = false;
+    // Usually InterceptClose sees the key first, but not a tap that was over within a frame.
+    if (m_GameHasInput && pInput->IsKeyClicked(RS::Key::ESCAPE, RS::Input::ActiveState::RISING_EDGE))
+        m_GameHasInput = false;
+    if (m_pGameView && !m_pGameView->GetEnable())
+        m_GameHasInput = false; // Closed: it cannot tell that it lost the focus.
 
-    const bool isRunning = pScene->IsPlaying() && !pScene->IsPaused();
-    if (!isRunning && pInput->IsMouseLocked())
+    pInput->SetRoute(m_GameHasInput ? RS::Input::Route::Game : isPlaying ? RS::Input::Route::UI : RS::Input::Route::Automatic);
+    // The arrow keys, Space and Alt must not also move through the editor's widgets.
+    ImGuiIO& io = ImGui::GetIO();
+    if (m_GameHasInput)
+        io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
+    else
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+
+    if (!m_GameHasInput && pInput->IsMouseLocked())
     {
         pInput->UnlockMouse();
-        m_RelockMouse = pScene->IsPlaying();
+        m_RelockMouse = isPlaying;
     }
-    else if (isRunning && m_RelockMouse)
+    else if (m_GameHasInput && m_RelockMouse)
     {
         pInput->LockMouse();
         m_RelockMouse = false;
@@ -1254,9 +1368,13 @@ void RSE::Editor::RegisterRemoteCommands()
         [this, playJson, requirePlaying](const json& params, RS::RemoteControl::Reply reply)
         {
             requirePlaying();
-            m_PendingSteps = 0;
-            RS::SceneManager::Get()->SetPaused(params.value("paused", true));
-            reply.Ok(playJson());
+            const bool paused = params.value("paused", true);
+            Defer([this, playJson, paused, reply]() mutable
+                {
+                    m_PendingSteps = 0;
+                    ApplyPaused(paused);
+                    reply.Ok(playJson());
+                });
         });
 
     RS::RemoteControl::RegisterCommand({ "editor.step",

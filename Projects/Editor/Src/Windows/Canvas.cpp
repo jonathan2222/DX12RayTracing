@@ -8,8 +8,10 @@
 #include "GUI/IconsFontAwesome6.h"
 #include "Profiler/Profiler.h"
 #include "Render/Renderer.h"
+#include "Scene/Camera.h"
 #include "Scene/SceneManager.h"
 #include "Scene/SceneRemote.h"
+#include "Scene/SceneRenderer.h"
 #include "Scene/Systems.h"
 
 #include <ImGuizmo.h>
@@ -21,10 +23,10 @@ using namespace RS;
 
 namespace
 {
-	const Format s_TargetFormat = Format::RGBA8_UNORM;
-	const Format s_DepthFormat = Format::D32_FLOAT;
-	const float s_ClearColor[4] = { 0.13f, 0.13f, 0.15f, 1.0f };
+	const glm::vec3 s_ClearColor(0.13f, 0.13f, 0.15f);
 	const float s_MarkerPickRadius = 8.f;	// Pixels.
+	const float s_CameraPickRadius = 12.f;
+	const float s_CameraHeight2D = 1000.f;	// Where AlignCameraToView puts a camera above the XY plane.
 	const ImU32 s_SelectionColor = IM_COL32(255, 170, 40, 255);
 
 	// Where a ray crosses a plane, as a distance along the ray. False if it is parallel or the plane is behind.
@@ -157,8 +159,6 @@ namespace
 void RSE::Canvas::Init()
 {
 	RS_ASSERT(RHI::GetDevice(), "Canvas: the RHI device must be created before the editor windows.");
-	m_SpriteRenderer.Init(s_TargetFormat, s_DepthFormat);
-	m_MeshRenderer.Init(s_TargetFormat, s_DepthFormat);
 	CreateRenderTargets(std::max(Display::Get()->GetWidth(), 1u), std::max(Display::Get()->GetHeight(), 1u));
 	RegisterRemoteCommands();
 }
@@ -169,12 +169,11 @@ void RSE::Canvas::Release()
 	RemoteControl::UnregisterCommand("editor.canvas_view");
 	RemoteControl::UnregisterCommand("editor.gizmo");
 	RemoteControl::UnregisterCommand("editor.frame");
+	RemoteControl::UnregisterCommand("editor.align_camera");
 #endif
 	// The device keeps the GPU objects alive until the GPU is done with them.
 	m_pRenderTarget.reset();
 	m_pDepthTarget.reset();
-	m_SpriteRenderer.Release();
-	m_MeshRenderer.Release();
 }
 
 void RSE::Canvas::Update()
@@ -190,68 +189,22 @@ void RSE::Canvas::Update()
 	}
 }
 
-void RSE::Canvas::RenderScene()
+void RSE::Canvas::AddSceneTargets(std::vector<SceneTarget>& targets)
 {
-	if (!m_pRenderTarget || !GetEnable())
+	if (!m_pRenderTarget || !m_IsVisible)
 		return;
-
-	RS_PROFILE_SCOPE_G("Editor", "Canvas", 0);
-	const uint32 width = m_pRenderTarget->GetWidth();
-	const uint32 height = m_pRenderTarget->GetHeight();
 	// The camera keeps the size on screen (Render), so the overlays match; the target catches up next frame.
-
-	const bool use3D = !m_Camera.Is2D() && m_pDepthTarget;
-
-	// The meshes and sprites are collected now; the pass draws them on the render thread while the level changes for
-	// the next frame. Meshes first, so transparent sprites blend over them.
-	SpriteDrawList sprites;
-	std::shared_ptr<const MeshDrawList> pMeshes = std::make_shared<const MeshDrawList>();
-	if (Level* pLevel = Editor::Get()->GetLevel())
-	{
-		MeshRenderOptions meshOptions;
-		meshOptions.depthTest = use3D;
-		pMeshes = m_MeshRenderer.Extract(Renderer::Get()->GetGraph(), *pLevel, m_Camera.GetViewProjection(), meshOptions);
-
-		SpriteRenderOptions options;
-		if (use3D)
-		{
-			options.order = SpriteRenderOptions::Order::BackToFront;
-			options.cameraPosition = m_Camera.GetPosition();
-			options.cameraForward = m_Camera.GetForward();
-			options.depthTest = true;
-		}
-		sprites = m_SpriteRenderer.Extract(*pLevel, m_Camera.GetViewProjection(), options);
-	}
-
-	// ImGui shows the target later in the frame; the graph puts it in the state each pass needs.
-	auto pSprites = std::make_shared<const SpriteDrawList>(std::move(sprites));
-	struct CanvasPassData { RGTexture target, depth; };
-	Renderer::Get()->GetGraph().AddPass<CanvasPassData>("Canvas", RGQueue::Graphics,
-		[&](RGBuilder& builder, CanvasPassData& data)
-		{
-			data.target = builder.Write(m_pRenderTarget, RHI::ResourceState::RenderTarget);
-			if (use3D)
-				data.depth = builder.Write(m_pDepthTarget, RHI::ResourceState::DepthWrite);
-			SpriteRenderer::DeclareReads(builder, *pSprites);
-			MeshRenderer::DeclareReads(builder, *pMeshes);
-		},
-		[pSprites, pMeshes, width, height](const CanvasPassData& data, RGContext& ctx)
-		{
-			RHI::CommandContext& context = ctx.GetCommandContext();
-			RHI::Texture& target = ctx.Get(data.target);
-			RHI::Texture* pDepth = data.depth.IsValid() ? &ctx.Get(data.depth) : nullptr;
-			context.ClearColor(target, s_ClearColor);
-			if (pDepth)
-				context.ClearDepth(*pDepth);
-			context.SetRenderTarget(&target, pDepth);
-			context.SetViewportAndScissor(0, 0, width, height);
-			MeshRenderer::Draw(ctx, *pMeshes);
-			SpriteRenderer::Draw(context, *pSprites);
-		});
+	SceneTarget target;
+	target.name = "Canvas";
+	target.view = m_Camera.GetSceneView(s_ClearColor);
+	target.pColor = m_pRenderTarget;
+	target.pDepth = m_pDepthTarget;
+	targets.push_back(std::move(target));
 }
 
 void RSE::Canvas::Render()
 {
+	m_IsVisible = false;
 	ImGuizmo::BeginFrame();
 
 	// While the mouse is over the gizmo the window must not move, so dragging a handle does not drag the window.
@@ -283,6 +236,7 @@ void RSE::Canvas::Render()
 	else
 		ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), "Canvas render target is missing, see the log.");
 
+	m_IsVisible = true;
 	m_ImageMin = imageMin;
 	m_ImageSize = imageSize;
 	// The render target follows the window a frame late; the camera uses the size that is on screen.
@@ -404,8 +358,10 @@ void RSE::Canvas::DrawToolbar()
 		ImGui::TextDisabled("Zoom %.0f%%", m_Camera.zoom * 100.f);
 	else
 		ImGui::TextDisabled("Distance %.0f", m_Camera.distance);
-	ImGui::TextDisabled("|  %u sprites, %u draws, %u meshes in %u batches", m_SpriteRenderer.GetLastSpriteCount(), m_SpriteRenderer.GetLastDrawCount(),
-		m_MeshRenderer.GetLastMeshCount(), m_MeshRenderer.GetLastBatchCount());
+	const SpriteRenderer& sprites = pEditor->GetSceneRenderer().GetSpriteRenderer();
+	const MeshRenderer& meshes = pEditor->GetSceneRenderer().GetMeshRenderer();
+	ImGui::TextDisabled("|  %u sprites, %u draws, %u meshes in %u batches", sprites.GetLastSpriteCount(), sprites.GetLastDrawCount(),
+		meshes.GetLastMeshCount(), meshes.GetLastBatchCount());
 	if (ImGui::IsWindowHovered() && m_ImageSize.x > 0.f)
 	{
 		const ImVec2 mouse = ImGui::GetMousePos();
@@ -555,6 +511,9 @@ void RSE::Canvas::DrawContextMenu()
 		pEditor->Defer([pEditor, world]() { pEditor->AddEntity("Sprite", true, ECS::NullEntity, world); });
 	if (ImGui::MenuItem(ICON_FA_CUBE " Add Entity Here"))
 		pEditor->Defer([pEditor, world]() { pEditor->AddEntity("Entity", false, ECS::NullEntity, world); });
+	if (ImGui::MenuItem(ICON_FA_VIDEO " Add Camera"))
+		pEditor->Defer([pEditor]() { pEditor->AddCamera(); });
+	ImGui::SetItemTooltip("Add a camera that sees what the Canvas shows.");
 
 	const EditorSelection& selection = pEditor->GetSelection();
 	if (selection.kind == EditorSelection::Kind::Entity)
@@ -562,6 +521,12 @@ void RSE::Canvas::DrawContextMenu()
 		const ECS::Entity parent = selection.entity;
 		if (ImGui::MenuItem(ICON_FA_IMAGE " Add Child Sprite Here"))
 			pEditor->Defer([pEditor, parent, world]() { pEditor->AddEntity("Sprite", true, parent, world); });
+		if (Level* pLevel = pEditor->GetLevel(); pLevel && pLevel->GetRegistry().TryGet<CameraComponent>(selection.entity))
+		{
+			if (ImGui::MenuItem(ICON_FA_VIDEO " Align Camera to View"))
+				pEditor->Defer([this, parent]() { AlignCameraToView(parent); });
+			ImGui::SetItemTooltip("Move and turn the selected camera so that it sees what the Canvas shows.");
+		}
 		ImGui::Separator();
 		if (ImGui::MenuItem(ICON_FA_COPY " Duplicate", "Ctrl+D"))
 			pEditor->Defer([pEditor]() { pEditor->DuplicateSelection(); });
@@ -659,19 +624,90 @@ void RSE::Canvas::DrawEntityMarkers(ImDrawList* pDrawList) const
 	if (!pLevel)
 		return;
 	const ECS::Registry& registry = pLevel->GetRegistry();
+	const ECS::Entity activeCamera = FindActiveCamera(*pLevel);
+	if (!activeCamera.IsNull() && !Editor::Get()->GetSelection().IsEntity(activeCamera))
+		DrawCameraFrustum(pDrawList, activeCamera, IM_COL32(255, 255, 255, 70), 1.f);
 	pLevel->ForEachInDrawOrder([&](ECS::Entity entity, const Layer& layer, uint32)
 		{
-			if (!layer.visible || registry.Has<SpriteComponent>(entity))
+			const bool isCamera = registry.Has<CameraComponent>(entity);
+			if (!layer.visible || (registry.Has<SpriteComponent>(entity) && !isCamera))
 				return;
 			const WorldTransformComponent* pWorld = registry.TryGet<WorldTransformComponent>(entity);
 			glm::vec2 pixel;
 			if (!pWorld || !m_Camera.WorldToViewport(glm::vec3(pWorld->matrix[3]), pixel))
 				return;
 			const ImVec2 p = ViewportToScreen(pixel);
+			if (isCamera)
+			{
+				const ImVec2 size = ImGui::CalcTextSize(ICON_FA_VIDEO);
+				const ImVec2 position(p.x - size.x * 0.5f, p.y - size.y * 0.5f);
+				pDrawList->AddText(ImVec2(position.x + 1.f, position.y + 1.f), IM_COL32(0, 0, 0, 200), ICON_FA_VIDEO);
+				pDrawList->AddText(position, entity == activeCamera ? IM_COL32(255, 255, 255, 230) : IM_COL32(150, 150, 160, 200), ICON_FA_VIDEO);
+				return;
+			}
 			const float r = 5.f;
 			const ImVec2 points[4] = { ImVec2(p.x, p.y - r), ImVec2(p.x + r, p.y), ImVec2(p.x, p.y + r), ImVec2(p.x - r, p.y) };
 			pDrawList->AddConvexPolyFilled(points, 4, layer.locked ? IM_COL32(150, 150, 150, 120) : IM_COL32(200, 200, 220, 180));
 		});
+}
+
+void RSE::Canvas::DrawCameraFrustum(ImDrawList* pDrawList, ECS::Entity camera, ImU32 color, float thickness) const
+{
+	const Level* pLevel = Editor::Get()->GetLevel();
+	const std::optional<SceneView> view = pLevel ? MakeCameraView(*pLevel, camera, Editor::Get()->GetGameAspect()) : std::nullopt;
+	if (!view)
+		return;
+
+	const glm::mat4 toWorld = glm::inverse(view->GetViewProjection());
+	const auto corner = [&](int index, float depth)
+		{
+			static const glm::vec2 s_Corners[4] = { {-1.f, -1.f}, {1.f, -1.f}, {1.f, 1.f}, {-1.f, 1.f} };
+			const glm::vec4 world = toWorld * glm::vec4(s_Corners[index], depth, 1.f);
+			return glm::vec3(world) / world.w;
+		};
+	const glm::mat4 viewProjection = m_Camera.GetViewProjection();
+	const bool noDepth = pLevel->GetSettings().Is2D() && pLevel->GetRegistry().TryGet<CameraComponent>(camera)->orthographic;
+	for (int i = 0; i < 4; ++i)
+	{
+		const int next = (i + 1) % 4;
+		if (noDepth)
+		{
+			// It sees every depth: only the frame of the picture, halfway, where the camera is.
+			DrawWorldLine(pDrawList, viewProjection, corner(i, 0.5f), corner(next, 0.5f), color, thickness);
+			continue;
+		}
+		DrawWorldLine(pDrawList, viewProjection, corner(i, 1.f), corner(next, 1.f), color, thickness);	// Near
+		DrawWorldLine(pDrawList, viewProjection, corner(i, 0.f), corner(next, 0.f), color, thickness);	// Far
+		DrawWorldLine(pDrawList, viewProjection, corner(i, 1.f), corner(i, 0.f), color, thickness);
+	}
+}
+
+void RSE::Canvas::AlignCameraToView(ECS::Entity camera)
+{
+	Level* pLevel = Editor::Get()->GetLevel();
+	if (!pLevel || !pLevel->IsValid(camera))
+		return;
+	ECS::Registry& registry = pLevel->GetRegistry();
+	CameraComponent* pCamera = registry.TryGet<CameraComponent>(camera);
+	if (!pCamera)
+		return;
+
+	const float visibleHeight = m_Camera.GetVisibleHeight();
+	glm::vec3 position = m_Camera.GetPosition();
+	if (m_Camera.Is2D())
+	{
+		// The 2D view has no distance. A perspective camera gets the one from which it sees as much of the plane Z = 0.
+		const float currentZ = registry.Get<WorldTransformComponent>(camera).matrix[3].z;
+		if (!pCamera->orthographic)
+			position.z = visibleHeight * 0.5f / std::tan(glm::radians(std::clamp(pCamera->fieldOfView, 1.f, 179.f)) * 0.5f);
+		else
+			position.z = currentZ > 0.f ? currentZ : s_CameraHeight2D;
+	}
+	if (pCamera->orthographic)
+		pCamera->orthographicSize = visibleHeight;
+
+	const glm::mat4 world(glm::vec4(m_Camera.GetRight(), 0.f), glm::vec4(m_Camera.GetUp(), 0.f), glm::vec4(-m_Camera.GetForward(), 0.f), glm::vec4(position, 1.f));
+	SetWorldMatrix(camera, world, GizmoOperation::Rotate);
 }
 
 void RSE::Canvas::DrawSelection(ImDrawList* pDrawList) const
@@ -688,6 +724,8 @@ void RSE::Canvas::DrawSelection(ImDrawList* pDrawList) const
 		for (int i = 0; i < 4; ++i)
 			DrawWorldLine(pDrawList, viewProjection, corners[i], corners[(i + 1) % 4], s_SelectionColor, 2.f);
 	}
+
+	DrawCameraFrustum(pDrawList, selection.entity, s_SelectionColor, 1.5f);
 
 	// A mesh: its bounding box.
 	const ECS::Registry& registry = pLevel->GetRegistry();
@@ -878,7 +916,7 @@ RSE::Canvas::PickResult RSE::Canvas::PickEntity(const glm::vec2& viewportPixel) 
 	PickResult picked;
 	float pickedT = std::numeric_limits<float>::max();
 	ECS::Entity nearestMarker;
-	float nearestMarkerDistance = s_MarkerPickRadius;
+	float nearestMarkerDistance = std::numeric_limits<float>::max();
 	pLevel->ForEachInDrawOrder([&](ECS::Entity entity, const Layer& layer, uint32)
 		{
 			if (!layer.visible || layer.locked)
@@ -917,7 +955,8 @@ RSE::Canvas::PickResult RSE::Canvas::PickEntity(const glm::vec2& viewportPixel) 
 				if (m_Camera.WorldToViewport(glm::vec3(pWorld->matrix[3]), pixel))
 				{
 					const float pixelDistance = glm::length(pixel - viewportPixel);
-					if (pixelDistance <= nearestMarkerDistance)
+					const float radius = registry.Has<CameraComponent>(entity) ? s_CameraPickRadius : s_MarkerPickRadius;
+					if (pixelDistance <= radius && pixelDistance <= nearestMarkerDistance)
 					{
 						nearestMarkerDistance = pixelDistance;
 						nearestMarker = entity;
@@ -1076,13 +1115,13 @@ void RSE::Canvas::FollowLevel()
 
 void RSE::Canvas::CreateRenderTargets(uint32 width, uint32 height)
 {
-	m_pRenderTarget = RHI::GetDevice()->CreateTexture(RHI::TextureDesc::RenderTarget("Canvas Texture", width, height, s_TargetFormat,
-		RHI::ClearValue::Color(s_ClearColor[0], s_ClearColor[1], s_ClearColor[2], s_ClearColor[3])));
+	m_pRenderTarget = RHI::GetDevice()->CreateTexture(RHI::TextureDesc::RenderTarget("Canvas Texture", width, height, Editor::SceneColorFormat,
+		RHI::ClearValue::Color(s_ClearColor.r, s_ClearColor.g, s_ClearColor.b, 1.f)));
 	if (!m_pRenderTarget)
 		RS_LOG_ERROR("Canvas: failed to create the render target ({}x{}).", width, height);
 
 	// Reversed depth: cleared to 0 (far).
-	m_pDepthTarget = RHI::GetDevice()->CreateTexture(RHI::TextureDesc::DepthStencil("Canvas Depth", width, height, s_DepthFormat, 0.f));
+	m_pDepthTarget = RHI::GetDevice()->CreateTexture(RHI::TextureDesc::DepthStencil("Canvas Depth", width, height, Editor::SceneDepthFormat, 0.f));
 	if (!m_pDepthTarget)
 		RS_LOG_ERROR("Canvas: failed to create the depth target ({}x{}). The 3D view draws without a depth test.", width, height);
 }
@@ -1261,6 +1300,22 @@ void RSE::Canvas::RegisterRemoteCommands()
 			else
 				FrameLevel();
 			reply.Ok(GetViewJson());
+		});
+
+	RemoteControl::RegisterCommand({ "editor.align_camera",
+		"Moves and turns an entity with a Camera component so that it sees what the editor canvas shows, as Align Camera to View "
+		"does. An orthographic camera also gets the canvas's height. The answer is the entity afterwards.",
+		R"({"type":"object","properties":{"entity":{"type":"integer"}},"required":["entity"]})" },
+		[this](const nlohmann::json& params, RemoteControl::Reply reply)
+		{
+			Level* pLevel = Editor::Get()->GetLevel();
+			if (!pLevel)
+				throw std::runtime_error("No level is open.");
+			const ECS::Entity entity = SceneRemote::ReadEntity(*pLevel, params.at("entity"));
+			if (!pLevel->GetRegistry().TryGet<CameraComponent>(entity))
+				throw std::runtime_error("The entity has no Camera component.");
+			AlignCameraToView(entity);
+			reply.Ok(SceneRemote::EntityToJson(*pLevel, entity, true));
 		});
 
 	RemoteControl::RegisterCommand({ "editor.gizmo",

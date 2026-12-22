@@ -68,6 +68,8 @@ Engine commands (tool name = command name with `_` for `.`):
 | `editor.play` / `editor.pause` / `editor.step` / `editor.stop` / `editor.play_state` | Play the open level in the editor, pause or resume it, run it frame by frame, and stop, which brings the level back as it was. Each answers with the state (`editing`, `playing`, `paused`), the active level and its file. `editor.step` answers when its `frames` have run. A level cannot be saved while it is playing (Editor only). |
 | `editor.canvas_view` | The editor canvas camera: 2D or 3D mode, the 2D center and zoom, the 3D target, distance, yaw and pitch (Editor only). |
 | `editor.frame` | Fits an entity (with its children), or the whole level, in the canvas view, like the F key (Editor only). |
+| `editor.game_view` | The Game window: show it, set its aspect ratio, and give the keyboard and mouse to the game or back to the editor while playing. Answers with the picture's size, the active camera and who has the input (Editor only). |
+| `editor.align_camera` | Moves an entity with a Camera component to where the canvas view is, so it sees the same (Editor only). |
 | `editor.gizmo` | The gizmo on the selected entity: operation, world or local axes, snapping (Editor only). |
 
 Everything a user can do in the console (toggled with §) an agent can do with `console_execute`: every command

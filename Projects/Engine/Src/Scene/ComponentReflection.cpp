@@ -66,6 +66,16 @@ namespace RS
 			.Field("Color", &MeshComponent::color, FieldHint::Color)
 			.Field("Cast Shadows", &MeshComponent::castShadows)
 			.Field("Visible", &MeshComponent::visible);
+
+		Register<CameraComponent>("Camera")
+			.Field("Active", &CameraComponent::active)
+			.Field("Priority", &CameraComponent::priority)
+			.Field("Orthographic", &CameraComponent::orthographic)
+			.Field("Field Of View", &CameraComponent::fieldOfView, FieldHint::Angle, 0.25f)
+			.Field("Orthographic Size", &CameraComponent::orthographicSize, FieldHint::None, 1.f)
+			.Field("Near", &CameraComponent::nearPlane, FieldHint::None, 0.1f)
+			.Field("Far", &CameraComponent::farPlane, FieldHint::None, 10.f)
+			.Field("Clear Color", &CameraComponent::clearColor, FieldHint::Color);
 	}
 
 	const std::vector<ComponentInfo>& ComponentReflection::GetAll()

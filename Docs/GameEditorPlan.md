@@ -26,8 +26,8 @@ What to add to the editor and engine so a game can be made with them: build a le
 | Systems | `Level`'s constructor adds only the `TransformSystem`. Systems have one `Update` per frame. Systems added by hand are lost when a level is loaded, since that makes a new `Level`. |
 | Game code | Each game is an executable. The editor links only the engine, so it cannot know a game's components. |
 | Assets | One application asset folder and one engine asset folder, set in `RS::Engine`. The editor uses its own, not the game's. |
-| Cameras | The editor's own camera, Game1's `Camera2D` and Sandbox's `Camera`. None is a component. |
-| Rendering | `MeshRenderer` and `SpriteRenderer` draw a `Level` from any view-projection matrix. The code that combines them is in the editor's `Canvas`. |
+| Cameras | `CameraComponent` for levels. The editor, Game1 (`Camera2D`) and Sandbox (`Camera`) also have their own. |
+| Rendering | `MeshRenderer` and `SpriteRenderer` draw a `Level` from any view-projection matrix. `SceneRenderer` combines them, for several views of a frame at once. |
 | Lighting | One directional light and an ambient value, passed as `MeshRenderOptions`. A mesh has a texture and a color, no material. |
 | Component fields | bool, int, float, vec2, vec3, vec4 and string. |
 | Audio, text, input | `AudioSystem`, `TextRenderer` and `Input` work from code only. Input is keyboard and mouse. |
@@ -51,7 +51,7 @@ These are the defaults this roadmap uses. Change them here if needed.
 | 1 | [Game projects and modules](#1-game-projects-and-modules) | – | M | [Done](Plans/01-game-projects-and-modules.md) |
 | 2 | [Level runtime](#2-level-runtime) | 1 | M | [Done](Plans/02-level-runtime.md) |
 | 3 | [Play, Pause and Stop](#3-play-pause-and-stop) | 2 | M | [Done](Plans/03-play-pause-stop.md) |
-| 4 | [Camera component and Game view](#4-camera-component-and-game-view) | 3 | M | Not started |
+| 4 | [Camera component and Game view](#4-camera-component-and-game-view) | 3 | M | [Done](Plans/04-camera-and-game-view.md) |
 | 5 | [Standalone player](#5-standalone-player) | 1, 2, 4 | S | Not started |
 | 6 | [Milestone: a slice of Game1](#6-milestone-a-slice-of-game1) | 1–5 | M | Not started |
 | | **Part B: what most games need** | | | |
@@ -138,7 +138,7 @@ Do Part A in order. In Part B, step 7 comes first and the rest follow what the g
 
 ### 4. Camera component and Game view
 
-> Plan this step more thoroughly before implementing it.
+> Detailed plan: [Plans/04-camera-and-game-view.md](Plans/04-camera-and-game-view.md).
 
 **Goal:** the level decides what the player sees.
 
@@ -449,3 +449,15 @@ Not needed for a first game. Each needs its own place in the roadmap, and its ow
 **Left out**
 - The game gets keys only while it has locked the mouse, until the Game view of step 4.
 - Sounds keep playing on Pause and Stop unless their system stops them, until step 12.
+
+### Step 4: Camera component and Game view (December 2026)
+
+**Built:** as [planned](Plans/04-camera-and-game-view.md). The Game window shows the level through its active camera. Play gives it the keyboard and mouse, and Escape gives them back to the editor.
+
+**Deviated**
+- Escape no longer stops the game. Stop is Shift+F5 or the button.
+- `Input` missed keys and buttons that were pressed and let go within one frame when asked for the rising edge. It now sees them.
+
+**Left out**
+- A camera preview in the Canvas. Undock the Game window to see both at once.
+- Sandbox and Game1 still combine the renderers themselves. Step 5 uses `SceneRenderer` in the player.

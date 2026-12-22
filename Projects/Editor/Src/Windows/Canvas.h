@@ -2,8 +2,6 @@
 
 #include "Graphics/RHI/RHI.h"
 #include "Render/MeshAsset.h"
-#include "Scene/MeshRenderer.h"
-#include "Scene/SpriteRenderer.h"
 
 #include "EditorCamera.h"
 #include "EditorWindow.h"
@@ -36,9 +34,12 @@ namespace RSE
 		Shift + right drag pans, and W/A/S/D/Q/E move the camera while the right button is held.
 
 		Render() shows an offscreen texture (it follows the window size, in Update()) and draws the grid, the selection
-		outline and the gizmo on top with ImGui. The level is drawn into the texture by RenderScene(), which the editor
-		calls after every window and deferred edit of the frame: the image then uses the same camera and transforms as the
-		overlays, so nothing lags behind the camera or the gizmo.
+		outline and the gizmo on top with ImGui. The editor draws the level into the texture (AddSceneTargets) after every
+		window and deferred edit of the frame: the image then uses the same camera and transforms as the overlays, so
+		nothing lags behind the camera or the gizmo.
+
+		Entities with a CameraComponent show a camera icon. The camera the Game view uses shows what it sees faintly, and a
+		selected one clearly.
 	*/
 	class Canvas : public EditorWindow
 	{
@@ -55,8 +56,11 @@ namespace RSE
 		// Fits every entity of the visible layers in the view (all layers if those are empty). An empty level resets
 		// the view.
 		void FrameLevel();
-		// Draws the level into the canvas texture with the current camera (adds the passes to this frame's graph).
-		void RenderScene();
+		// Puts an entity with a CameraComponent where the view is, so it sees the same: its position, its rotation and, if it
+		// is orthographic, its size.
+		void AlignCameraToView(RS::ECS::Entity camera);
+		bool Is2D() const { return m_Camera.Is2D(); }
+		virtual void AddSceneTargets(std::vector<RS::SceneTarget>& targets) override;
 
 		// Undo history: the camera, the grid and the gizmo settings.
 		virtual nlohmann::json GetHistoryState() const override;
@@ -90,6 +94,8 @@ namespace RSE
 		void HandleShortcuts();
 		void DrawGrid(ImDrawList* pDrawList) const;
 		void DrawEntityMarkers(ImDrawList* pDrawList) const;
+		// The edges of what a camera sees.
+		void DrawCameraFrustum(ImDrawList* pDrawList, RS::ECS::Entity camera, ImU32 color, float thickness) const;
 		void DrawSelection(ImDrawList* pDrawList) const;
 		void DrawGizmo();
 		void DrawContextMenu();
@@ -122,8 +128,7 @@ namespace RSE
 		nlohmann::json GetViewJson() const;
 
 	private:
-		RS::SpriteRenderer						m_SpriteRenderer;
-		RS::MeshRenderer						m_MeshRenderer;
+		bool									m_IsVisible = false;		// Drawn this frame: open and not behind another tab.
 		RS::RHI::Ref<RS::RHI::Texture>			m_pRenderTarget;
 		RS::RHI::Ref<RS::RHI::Texture>			m_pDepthTarget;
 

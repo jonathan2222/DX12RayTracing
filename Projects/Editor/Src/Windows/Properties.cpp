@@ -4,6 +4,7 @@
 #include "../Editor.h"
 #include "EditorWidgets.h"
 #include "GUI/IconsFontAwesome6.h"
+#include "Scene/Camera.h"
 #include "Scene/ComponentReflection.h"
 #include "Scene/SceneManager.h"
 #include "Scene/Systems.h"
@@ -211,7 +212,11 @@ void RSE::Properties::DrawEntity(Level& level, ECS::Entity entity)
 				continue;
 			any = true;
 			if (ImGui::MenuItem(info.name.c_str()))
-				info.add(registry, entity);
+			{
+				void* pComponent = info.add(registry, entity);
+				if (info.typeId == ECS::GetComponentTypeId<CameraComponent>())
+					*static_cast<CameraComponent*>(pComponent) = MakeDefaultCamera(level.GetSettings().dimension);
+			}
 		}
 		if (!any)
 			ImGui::TextDisabled("The entity has every component.");

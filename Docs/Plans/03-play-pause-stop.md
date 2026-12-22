@@ -103,7 +103,7 @@ By hand with EngineMCP, using a temporary system in Game1's module: play, step, 
 
 ## For later steps
 
-- **Step 4** routes the keys to the Game view and decides whether Escape still stops the game.
+- **Step 4** routes the keys to the Game view and decides whether Escape still stops the game. (It does not: Escape gives the input back to the editor.)
 - **Step 5** decides what the standalone game does when a system fails: a paused game without an editor looks frozen.
 - **Step 7** gives entities stable ids, so the selection no longer has to be found by position.
 - **Step 12** pauses and stops sounds.

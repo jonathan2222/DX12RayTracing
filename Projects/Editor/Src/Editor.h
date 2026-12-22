@@ -7,6 +7,7 @@
 #include "EditorHistory.h"
 #include "Windows/EditorWindow.h"
 #include "Scene/Level.h"
+#include "Scene/SceneRenderer.h"
 
 #include <functional>
 #include <optional>
@@ -38,9 +39,16 @@ namespace RSE
 		bool IsLevel() const { return kind == Kind::Level; }
 	};
 
+	class Canvas;
+	class GameView;
+
 	class Editor
 	{
 	public:
+		// Of the textures in SceneTargets (EditorWindow::AddSceneTargets).
+		static constexpr RS::Format SceneColorFormat = RS::Format::RGBA8_UNORM;
+		static constexpr RS::Format SceneDepthFormat = RS::Format::D32_FLOAT;
+
 		RS_NO_COPY_AND_MOVE(Editor);
 		~Editor() = default;
 
@@ -80,6 +88,9 @@ namespace RSE
 		// AddEntity with a MeshComponent showing 'mesh' ("@Cube", an FBX file, ...), scaled to the size of a new sprite.
 		RS::ECS::Entity AddMeshEntity(const std::string& name, const std::string& mesh, RS::ECS::Entity parent = RS::ECS::NullEntity,
 			std::optional<glm::vec3> worldPosition = std::nullopt);
+		// An entity with a CameraComponent for the level's kind (MakeDefaultCamera). Without a parent it sees what the Canvas
+		// shows; otherwise it is at the parent's origin.
+		RS::ECS::Entity AddCamera(RS::ECS::Entity parent = RS::ECS::NullEntity);
 		RS::LayerId AddLayer();
 		void DeleteSelection();
 		void DuplicateSelection();
@@ -106,6 +117,20 @@ namespace RSE
 		void StepFrames(uint32 count);		// Pauses, and then runs this many frames, one per frame of the editor.
 		void Stop();
 
+		// While the level plays, either the game or the editor has the keyboard and the mouse (Input::SetRoute). Play gives
+		// them to the game, if the Game view shows it. Escape, Pause, Stop and other windows give them back to the editor.
+		bool GameHasInput() const { return m_GameHasInput; }
+		void GiveGameInput();				// Does nothing unless the level is running. Focuses the Game view.
+		void TakeInputBack() { m_GameHasInput = false; }
+		void OnGameViewNotFocused();		// The Game view calls it every frame it does not have the focus.
+
+		// ------------------------------------------------- Drawing ------------------------------------------------
+		// Draws the level for every window.
+		const RS::SceneRenderer& GetSceneRenderer() const { return m_SceneRenderer; }
+		float GetGameAspect() const;		// Width / height of the picture in the Game view.
+		// What a window keeps between sessions, per project.
+		RS::VMap& GetWindowData(const std::string& windowName) { return m_PersistentData["Windows"][windowName]; }
+
 		// ----------------------------------------------- Undo history ----------------------------------------------
 		// Everything the user changes in the editor can be undone (EditorHistory.h). These run after the windows are
 		// drawn (Defer).
@@ -121,9 +146,11 @@ namespace RSE
 
 		void StartPlay();
 		void StopPlay();
+		void ApplyPaused(bool paused);
 		void RenderPlayControls();
-		// Gives the mouse back when the game is paused or stopped, and to the game when it goes on.
-		void UpdateMouseLock();
+		// Routes the input to the game or the editor. The mouse can be locked only while the game has it: it is unlocked when
+		// the game loses the input, and locked again when it gets it back.
+		void UpdateGameInput();
 		void RenderMenuBar();
 		void RenderLevelStatus();
 		void RenderUnsavedChangesPopup();
@@ -132,8 +159,8 @@ namespace RSE
 		// Runs 'action' now if the level has no unsaved changes, otherwise after the user chose to save or discard them.
 		// Stops a level that is playing first.
 		void RequestLevelChange(std::function<void()> action);
-		// Keeps the editor open if the window is closing with unsaved changes, and asks the user instead. Escape stops a
-		// level that is playing and does not close the editor.
+		// Keeps the editor open if the window is closing with unsaved changes, and asks the user instead. While a level is
+		// playing, Escape takes the input back from the game and does not close the editor.
 		void InterceptClose();
 		// Closes the editor, after asking about unsaved changes.
 		void RequestClose();
@@ -161,6 +188,9 @@ namespace RSE
 		int m_DockTabRestoreFrames = 3;
 
 		std::vector<EditorWindow*> m_EditorWindows;
+		Canvas* m_pCanvas = nullptr;				// Two of them.
+		GameView* m_pGameView = nullptr;
+		RS::SceneRenderer m_SceneRenderer;
 
 		bool m_ShowImGuiDemoWindow;
 		bool m_ShowToastDemoWindow;
@@ -178,8 +208,12 @@ namespace RSE
 		bool m_CloseConfirmed = false;				// The user chose to close without saving.
 		std::string m_PlayedLevelPath;				// The file of the level when play started.
 		uint32 m_PendingSteps = 0;					// StepFrames: frames still to run.
-		bool m_RelockMouse = false;					// The game had locked the mouse when it was paused.
-		bool m_EscapeStoppedPlay = false;			// Until the key is released: it must not also close the editor.
+		bool m_GameHasInput = false;
+		bool m_GiveInputOnResume = false;			// The game had the input when it was paused.
+		int m_GameFocusFrames = 0;					// How long the Game view may take to get the focus.
+		bool m_ShowCanvasOnStop = false;			// Play brought the Game view in front of it.
+		bool m_RelockMouse = false;					// The game had locked the mouse when it lost the input.
+		bool m_EscapeHandled = false;				// Until the key is released: it must not also close the editor.
 		bool m_HasUnsavedChanges = false;			// The history checks it when it looks at the level.
 		EditorHistory m_History;
 		std::vector<std::string> m_RecentLevels;	// Most recent first.

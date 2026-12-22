@@ -87,6 +87,8 @@ void RSE::Hierarchy::Render()
 				pEditor->Defer([pEditor]() { pEditor->AddEntity("Sprite", true); });
 			if (ImGui::MenuItem(ICON_FA_CUBE " Add Entity"))
 				pEditor->Defer([pEditor]() { pEditor->AddEntity("Entity", false); });
+			if (ImGui::MenuItem(ICON_FA_VIDEO " Add Camera"))
+				pEditor->Defer([pEditor]() { pEditor->AddCamera(); });
 			ImGui::EndPopup();
 		}
 	}
@@ -153,6 +155,8 @@ void RSE::Hierarchy::DrawLayer(Level& level, const Layer& layer, int32 layerInde
 			pEditor->Defer([pEditor, layerId]() { pEditor->GetSelection().SelectLayer(layerId); pEditor->AddEntity("Sprite", true); });
 		if (ImGui::MenuItem(ICON_FA_CUBE " Add Entity"))
 			pEditor->Defer([pEditor, layerId]() { pEditor->GetSelection().SelectLayer(layerId); pEditor->AddEntity("Entity", false); });
+		if (ImGui::MenuItem(ICON_FA_VIDEO " Add Camera"))
+			pEditor->Defer([pEditor, layerId]() { pEditor->GetSelection().SelectLayer(layerId); pEditor->AddCamera(); });
 		ImGui::Separator();
 		if (ImGui::MenuItem("Move Up (drawn earlier)", nullptr, false, layerIndex > 0))
 			pEditor->Defer([&level, layerId, layerIndex]() { level.MoveLayer(layerId, layerIndex - 1); });
@@ -207,7 +211,8 @@ void RSE::Hierarchy::DrawEntity(Level& level, ECS::Entity entity)
 		ImGui::SetNextItemOpen(true);
 
 	const std::string& name = level.GetEntityName(entity);
-	const char* pIcon = level.GetRegistry().Has<SpriteComponent>(entity) ? ICON_FA_IMAGE : ICON_FA_CUBE;
+	const ECS::Registry& components = level.GetRegistry();
+	const char* pIcon = components.Has<CameraComponent>(entity) ? ICON_FA_VIDEO : components.Has<SpriteComponent>(entity) ? ICON_FA_IMAGE : ICON_FA_CUBE;
 	const uint64 id = entity.ToId();
 	const bool open = ImGui::TreeNodeEx((void*)(uintptr_t)id, flags, "%s %s", pIcon, name.empty() ? "(unnamed)" : name.c_str());
 
@@ -258,6 +263,8 @@ void RSE::Hierarchy::DrawEntityContextMenu(Level& level, ECS::Entity entity)
 		pEditor->Defer([pEditor, entity]() { pEditor->AddEntity("Sprite", true, entity); });
 	if (ImGui::MenuItem(ICON_FA_CUBE " Add Child Entity"))
 		pEditor->Defer([pEditor, entity]() { pEditor->AddEntity("Entity", false, entity); });
+	if (ImGui::MenuItem(ICON_FA_VIDEO " Add Child Camera"))
+		pEditor->Defer([pEditor, entity]() { pEditor->AddCamera(entity); });
 	ImGui::Separator();
 
 	const int32 siblingIndex = level.GetSiblingIndex(entity);

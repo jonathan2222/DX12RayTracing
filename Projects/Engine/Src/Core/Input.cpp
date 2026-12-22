@@ -232,18 +232,14 @@ bool Input::BeginExclusiveCapture(const char* pOwner)
         RS_LOG_INFO("[Input] Exclusive capture begins, owner '{}'", owner);
 
     // Release everything the game sees as held, so nothing gets stuck (W walking forever).
-    auto releaseHeld = [](KeyInfo& info)
-    {
-        if (info.State == KeyState::PRESSED || info.State == KeyState::FIRST_PRESSED)
-            info.State = KeyState::FIRST_RELEASED;
-    };
+
     for (auto& [key, info] : s_KeyMap)
     {
         if (std::find(s_KeysAllowedDuringCapture.begin(), s_KeysAllowedDuringCapture.end(), key) == s_KeysAllowedDuringCapture.end())
-            releaseHeld(info);
+            ReleaseHeldKey(info);
     }
     for (auto& [button, info] : s_MBMap)
-        releaseHeld(info);
+        ReleaseHeldKey(info);
 
     // Freeze the mouse for the game. s_RealMousePos keeps tracking the cursor.
     s_MousePosPre = s_MousePos;
@@ -302,6 +298,63 @@ void Input::AllowDuringCapture(const Key& key)
 {
     if (std::find(s_KeysAllowedDuringCapture.begin(), s_KeysAllowedDuringCapture.end(), key) == s_KeysAllowedDuringCapture.end())
         s_KeysAllowedDuringCapture.push_back(key);
+}
+
+void Input::SetRoute(Route route)
+{
+    if (route == s_Route)
+        return;
+    const bool fromUI = s_Route == Route::UI;
+    s_Route = route;
+    if (route == Route::UI)
+    {
+        // Release what the game sees as held, so nothing gets stuck (W walking forever).
+        for (auto& [key, info] : s_KeyMap)
+            ReleaseHeldKey(info);
+        for (auto& [button, info] : s_MBMap)
+            ReleaseHeldKey(info);
+        s_MousePosPre = s_MousePos;
+        s_MouseDelta = glm::vec2(0.f);
+        s_ScrollDelta = glm::vec2(0.f);
+    }
+    else if (fromUI && s_CaptureOwner.empty())
+    {
+        // Continue from where the cursor really is, without a jump in the delta.
+        s_MousePos = s_MousePosPre = s_RealMousePos;
+        s_MouseDelta = glm::vec2(0.f);
+    }
+}
+
+void Input::SetView(const glm::vec2& min, const glm::vec2& size)
+{
+    s_ViewMin = min;
+    s_ViewSize = size;
+}
+
+glm::vec2 Input::GetMousePosInView() const
+{
+    if (s_ViewSize.x > 0.f && s_ViewSize.y > 0.f)
+        return (s_MousePos - s_ViewMin) / s_ViewSize;
+    const glm::vec2 windowSize((float)Display::Get()->GetWidth(), (float)Display::Get()->GetHeight());
+    return s_MousePos / glm::max(windowSize, glm::vec2(1.f));
+}
+
+bool Input::IsBlockedByUI(bool atCursor)
+{
+    switch (s_Route)
+    {
+    case Route::UI:
+        return true;
+    case Route::Game:
+    {
+        if (!atCursor || s_MouseLocked || s_ViewSize.x <= 0.f || s_ViewSize.y <= 0.f)
+            return false;
+        const glm::vec2 inView = s_RealMousePos - s_ViewMin;
+        return inView.x < 0.f || inView.y < 0.f || inView.x >= s_ViewSize.x || inView.y >= s_ViewSize.y;
+    }
+    default:
+        return ImGuiRenderer::Get()->WantKeyInput();
+    }
 }
 
 void Input::CenterMouse() const
@@ -377,6 +430,8 @@ void Input::ResetState()
     s_KeyMap.clear();
     s_MBMap.clear();
     s_MousePos = s_MousePosPre = s_MouseDelta = s_ScrollDelta = s_RealMousePos = glm::vec2(0.f);
+    s_Route = Route::Automatic;
+    s_ViewMin = s_ViewSize = glm::vec2(0.f);
 }
 
 std::string Input::KeyStateToStr(KeyState state)
@@ -413,7 +468,7 @@ bool Input::InternalIsKeyPressed(const KeyInfo& keyInfo, ModFlags mods) const
 
 bool Input::InternalIsKeyClicked(const KeyInfo& keyInfo, ActiveState activeState, ModFlags mods) const
 {
-    bool pressed = keyInfo.State == (activeState == ActiveState::FALLING_EDGE ? KeyState::FIRST_RELEASED : KeyState::FIRST_PRESSED);
+    bool pressed = activeState == ActiveState::FALLING_EDGE ? keyInfo.State == KeyState::FIRST_RELEASED : keyInfo.WentDown;
     if (mods != ModFlag::IGNORED)
         pressed = pressed && ((keyInfo.Mods & mods) != 0 || keyInfo.Mods == mods);
     return pressed;
@@ -444,8 +499,22 @@ Input::KeyInfo& Input::GetKeyInfo(const MB& button) const
     return s_MBMap[button];
 }
 
+void Input::PressKey(KeyInfo& keyInfo)
+{
+    keyInfo.State = KeyState::FIRST_PRESSED;
+    keyInfo.WentDown = true;
+}
+
+void Input::ReleaseHeldKey(KeyInfo& keyInfo)
+{
+    if (keyInfo.State == KeyState::PRESSED || keyInfo.State == KeyState::FIRST_PRESSED)
+        keyInfo.State = KeyState::FIRST_RELEASED;
+    keyInfo.WentDown = false;
+}
+
 void Input::UpdateKeyInfo(KeyInfo& keyInfo, float dt)
 {
+    keyInfo.WentDown = false;
     if (keyInfo.State == KeyState::FIRST_PRESSED)
         keyInfo.State = KeyState::PRESSED;
 
@@ -478,7 +547,7 @@ void Input::KeyCallback(GLFWwindow* wnd, int key, int scancode, int action, int 
         if (IsInputLogEnabled())
             RS_LOG_INFO("[Input] Key {} ({}) {} mods={}{} -> game, allowed during capture by '{}'", ToString(rsKey, false), key, ActionToStr(action), ModsToStr(mods), wnd ? "" : " (simulated)", s_CaptureOwner);
         if (action == GLFW_PRESS)
-            s_KeyMap[rsKey].State = KeyState::FIRST_PRESSED;
+            PressKey(s_KeyMap[rsKey]);
         if (action == GLFW_RELEASE)
             s_KeyMap[rsKey].State = KeyState::FIRST_RELEASED;
         s_KeyMap[rsKey].Mods = mods;
@@ -486,19 +555,21 @@ void Input::KeyCallback(GLFWwindow* wnd, int key, int scancode, int action, int 
     }
 
     const bool alwaysListen = Input::Get()->ShouldAlwaysListenToKey(rsKey);
-    const bool imguiWants = ImGuiRenderer::Get()->WantKeyInput();
+    const bool blocked = IsBlockedByUI(false);
     if (IsInputLogEnabled())
     {
-        const char* pRoute = !imguiWants ? "game" : (alwaysListen ? "game, always listened to (ImGui wants input)" : "blocked, ImGui wants input");
+        const char* pRoute = !blocked ? "game" : (alwaysListen ? "game, always listened to (the UI has the input)" : "blocked, the UI has the input");
         RS_LOG_INFO("[Input] Key {} ({}) {} mods={}{} -> {}", ToString(rsKey, false), key, ActionToStr(action), ModsToStr(mods), wnd ? "" : " (simulated)", pRoute);
     }
 
     // The game always hears the release of a key it saw go down, or the key would stay down for it.
     const bool releasesHeldKey = action == GLFW_RELEASE && Input::Get()->InternalIsKeyPressed(s_KeyMap[rsKey], ModFlag::IGNORED);
-    if (alwaysListen || !imguiWants || releasesHeldKey)
+    if (action == GLFW_RELEASE && s_Route == Route::Game && !releasesHeldKey)
+        return; // Pressed while the UI had the input: letting go is not a click.
+    if (alwaysListen || !blocked || releasesHeldKey)
     {
         if (action == GLFW_PRESS)
-            s_KeyMap[rsKey].State = KeyState::FIRST_PRESSED;
+            PressKey(s_KeyMap[rsKey]);
         if (action == GLFW_RELEASE)
             s_KeyMap[rsKey].State = KeyState::FIRST_RELEASED;
         s_KeyMap[rsKey].Mods = mods;
@@ -513,7 +584,7 @@ void Input::CursorPositionCallback(GLFWwindow* window, double xpos, double ypos)
     s_RealMousePos.y = (float)ypos;
     if (IsCursorLogEnabled())
         RS_LOG_INFO("[Input] Cursor ({:.1f}, {:.1f}){} -> {}", xpos, ypos, window ? "" : " (simulated)", s_CaptureOwner.empty() ? "game" : "frozen for the game, captured by '" + s_CaptureOwner + "'");
-    if (s_CaptureOwner.empty())
+    if (s_CaptureOwner.empty() && s_Route != Route::UI)
         s_MousePos = s_RealMousePos;
 }
 
@@ -524,15 +595,17 @@ void Input::MouseButtonCallback(GLFWwindow* window, int button, int action, int 
     if (IsInputLogEnabled())
     {
         const std::string route = !s_CaptureOwner.empty() ? "blocked, captured by '" + s_CaptureOwner + "'"
-            : (ImGuiRenderer::Get()->WantKeyInput() ? std::string("blocked, ImGui wants input") : std::string("game"));
+            : (IsBlockedByUI(true) ? std::string("blocked, the UI has the input") : std::string("game"));
         RS_LOG_INFO("[Input] Mouse {} ({}) {} mods={} at ({:.1f}, {:.1f}){} -> {}", MouseButtonToStr(button), button, ActionToStr(action), ModsToStr(mods), s_RealMousePos.x, s_RealMousePos.y, window ? "" : " (simulated)", route);
     }
     MB ymButton = (MB)button;
     const bool releasesHeldButton = action == GLFW_RELEASE && Input::Get()->InternalIsKeyPressed(s_MBMap[ymButton], ModFlag::IGNORED);
-    if (s_CaptureOwner.empty() && (!ImGuiRenderer::Get()->WantKeyInput() || releasesHeldButton))
+    if (action == GLFW_RELEASE && s_Route == Route::Game && !releasesHeldButton)
+        return;
+    if (s_CaptureOwner.empty() && (!IsBlockedByUI(true) || releasesHeldButton))
     {
         if (action == GLFW_PRESS)
-            s_MBMap[ymButton].State = KeyState::FIRST_PRESSED;
+            PressKey(s_MBMap[ymButton]);
         if (action == GLFW_RELEASE)
             s_MBMap[ymButton].State = KeyState::FIRST_RELEASED;
         s_MBMap[ymButton].Mods = mods;
@@ -545,10 +618,10 @@ void Input::MouseScrollCallback(GLFWwindow* window, double xOffset, double yOffs
     if (IsInputLogEnabled())
     {
         const std::string route = !s_CaptureOwner.empty() ? "blocked, captured by '" + s_CaptureOwner + "'"
-            : (ImGuiRenderer::Get()->WantKeyInput() ? std::string("blocked, ImGui wants input") : std::string("game"));
+            : (IsBlockedByUI(true) ? std::string("blocked, the UI has the input") : std::string("game"));
         RS_LOG_INFO("[Input] Scroll ({:.2f}, {:.2f}){} -> {}", xOffset, yOffset, window ? "" : " (simulated)", route);
     }
-    if (s_CaptureOwner.empty() && !ImGuiRenderer::Get()->WantKeyInput())
+    if (s_CaptureOwner.empty() && !IsBlockedByUI(true))
     {
         s_ScrollDelta.x = (float)xOffset;
         s_ScrollDelta.y = (float)yOffset;

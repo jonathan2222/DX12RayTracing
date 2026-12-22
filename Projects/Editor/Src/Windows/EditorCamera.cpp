@@ -68,6 +68,18 @@ glm::mat4 RSE::EditorCamera::GetProjection() const
 	return projection;
 }
 
+RS::SceneView RSE::EditorCamera::GetSceneView(const glm::vec3& clearColor) const
+{
+	RS::SceneView view;
+	view.view = GetView();
+	view.projection = GetProjection();
+	view.position = GetPosition();
+	view.forward = GetForward();
+	view.clearColor = clearColor;
+	view.depthSorted = !Is2D();
+	return view;
+}
+
 glm::mat4 RSE::EditorCamera::GetGizmoProjection() const
 {
 	if (Is2D())

@@ -5,6 +5,13 @@
 
 #include <nlohmann/json.hpp>
 
+#include <vector>
+
+namespace RS
+{
+	struct SceneTarget;
+}
+
 namespace RSE
 {
 	class EditorWindow
@@ -27,6 +34,10 @@ namespace RSE
 		std::string GetName() const { return m_Name; }
 		bool& GetEnable() { return m_Enabled; }
 		virtual bool GetEnableRequirements() const { return true; };
+
+		// Adds the textures the window wants the level drawn into this frame. Called for every window (also closed ones)
+		// after they were all drawn and the deferred edits were made, so the picture matches what they drew over it.
+		virtual void AddSceneTargets(std::vector<RS::SceneTarget>& /*targets*/) {}
 
 		// ------------------------------------------- Undo history (EditorHistory) -------------------------------------------
 		// The state of the window that the user changes and can undo (a camera, a filter), as JSON. Compared every frame,
