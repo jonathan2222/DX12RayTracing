@@ -6,6 +6,7 @@
 #include "EditorCamera.h"
 #include "EditorWindow.h"
 #include "Scene/Level.h"
+#include "UIEditing.h"
 
 #include <nlohmann/json_fwd.hpp>
 
@@ -23,6 +24,9 @@ namespace RSE
 		- Right click: add a sprite or an entity at the cursor, duplicate or delete.
 		- F (in any editor window): focus the selected entity, fitting it and its children in the view. Delete and
 		  Ctrl+D as in the Hierarchy.
+
+		UI view: only the level's UI (Scene/UI.h), in a picture with the shape of the Game window's. UIEditing.h tells how to
+		change it. The camera of the level is kept meanwhile. Focusing an element of the UI also switches to it.
 
 		When a level opens, the view switches to the level's kind (LevelSettings: 2D or 3D) and frames all of it. It
 		switches again when that setting changes.
@@ -61,8 +65,11 @@ namespace RSE
 		// Puts an entity with a CameraComponent where the view is, so it sees the same: its position, its rotation and, if it
 		// is orthographic, its size.
 		void AlignCameraToView(RS::ECS::Entity camera);
-		const EditorCamera& GetCamera() const { return m_Camera; }
-		bool Is2D() const { return m_Camera.Is2D(); }
+		// Of the level, also while the UI is shown.
+		const EditorCamera& GetCamera() const { return m_IsUI ? m_OtherCamera : m_Camera; }
+		bool Is2D() const { return GetCamera().Is2D(); }
+		// Switches to the UI view.
+		void ShowUI();
 		virtual void AddSceneTargets(std::vector<RS::SceneTarget>& targets) override;
 
 		// Undo history: the camera, the gizmo settings and what is shown.
@@ -102,7 +109,11 @@ namespace RSE
 		void DrawSelection(ImDrawList* pDrawList) const;
 		void DrawGizmo();
 		void DrawContextMenu();
-		void SetCameraMode(EditorCamera::Mode mode);
+		void SetCameraMode(EditorCamera::Mode mode);	// Leaves the UI view.
+		void SetUI(bool ui);
+		void FrameUI();					// Fits the whole picture in the UI view.
+		void DrawUIContextItems();
+		RS::ECS::Entity GetSelectedElement() const;		// Null if what is selected is no UI.
 
 		// Draws a world space line, cut where it goes behind the camera.
 		void DrawWorldLine(ImDrawList* pDrawList, const glm::mat4& viewProjection, const glm::vec3& a, const glm::vec3& b, ImU32 color, float thickness = 1.f) const;
@@ -112,8 +123,10 @@ namespace RSE
 		// misses it.
 		glm::vec3 GetPointOnGround(const glm::vec2& viewportPixel) const;
 		PickResult PickEntity(const glm::vec2& viewportPixel) const;
-		// The four corners of the entity's sprite in world space. False if it has no sprite.
-		bool GetSpriteCorners(RS::ECS::Entity entity, glm::vec3 outCorners[4]) const;
+		// What the entity shows in its local XY plane: its sprite and its text. False if it has neither, or is UI.
+		static bool GetFlatBounds(const RS::ECS::Registry& registry, RS::ECS::Entity entity, glm::vec2& outMin, glm::vec2& outMax);
+		// The four corners of that in world space.
+		bool GetFlatCorners(RS::ECS::Entity entity, glm::vec3 outCorners[4]) const;
 		// The CPU copy of a mesh for picking, loaded the first time it is asked for. Null if it cannot be loaded.
 		const RS::MeshAsset* GetPickMesh(const std::string& name) const;
 		bool IsEntityEditable(RS::ECS::Entity entity) const;
@@ -140,6 +153,10 @@ namespace RSE
 		uint32									m_WantedHeight = 0;
 
 		EditorCamera							m_Camera;
+		EditorCamera							m_OtherCamera;				// Of the UI, or of the level while the UI is shown.
+		bool									m_IsUI = false;				// The UI view.
+		bool									m_WasUIFramed = false;
+		UIEditing								m_UIEditing;
 		bool									m_ShowGrid = true;
 		bool									m_ShowColliders = false;	// Of every entity. The selected one's always shows.
 		uint64									m_LevelGeneration = 0;		// SceneManager's, of the level the view was set up for.
@@ -157,6 +174,7 @@ namespace RSE
 		bool									m_Orbiting = false;	// Alt + left drag.
 
 		glm::vec3								m_ContextMenuWorld = glm::vec3(0.f);
+		glm::vec2								m_ContextMenuUI = glm::vec2(0.f);
 
 		// Meshes by MeshComponent name, on the CPU, for picking (the MeshRegistry keeps only the GPU copy). Null
 		// entries are meshes that could not be loaded, so they are not tried again.

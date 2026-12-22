@@ -3,7 +3,6 @@
 
 #include "RSEngine.h"
 #include "Editor.h"
-#include "Graphics/TextRenderer.h"
 #include "Project/Project.h"
 
 #include <filesystem>
@@ -64,7 +63,6 @@ int RSE::RunEditor(int argc, char* argv[], const EditorAppDesc& desc)
         });
 
     pEngineLoop->Init(); // Creates the graphics device.
-    RS::TextRenderer::Get()->Init(); // The text of the game (GameText).
     RS::ImGuiRenderer::Get()->Init();
 
     // The window layout belongs to the project. ImGui keeps only the pointer, and reads the file in the first frame.
@@ -85,7 +83,6 @@ int RSE::RunEditor(int argc, char* argv[], const EditorAppDesc& desc)
     RS::Display::Get()->RemoveOnSizeChangeCallback("EngineLoop SizeChangeCallback");
     RSE::Editor::Get()->Release();
     RS::ImGuiRenderer::Get()->Release();
-    RS::TextRenderer::Get()->Destory();
     pEngineLoop->Release();
 
     RS::Display::Get()->GetDescription().SaveToConfig();

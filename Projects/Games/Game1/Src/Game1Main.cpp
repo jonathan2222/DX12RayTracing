@@ -4,7 +4,7 @@
 #include "Game1App.h"
 
 #include "Core/Console.h"
-#include "Graphics/TextRenderer.h"
+
 #include "Render/ImGuiRenderer.h"
 
 int main(int argc, char* argv[])
@@ -33,7 +33,6 @@ int main(int argc, char* argv[])
     pEngineLoop->Init();
 
     RS::ImGuiRenderer::Get()->Init();
-    RS::TextRenderer::Get()->Init();
 
     {
         Game1App app; // Must be destroyed before the engine loop is released.
@@ -48,7 +47,6 @@ int main(int argc, char* argv[])
         pEngineLoop->additionalTickFunction = nullptr;
     }
 
-    RS::TextRenderer::Get()->Destory();
     RS::ImGuiRenderer::Get()->Release();
     pEngineLoop->Release();
 

@@ -168,6 +168,8 @@ void RSE::Editor::Update()
         m_PendingSteps = 0;
         pScene->Update(ImGui::GetIO().DeltaTime, RS::EngineLoop::Get()->GetFixedTickFraction());
     }
+    if (pScene->TakeQuitRequest())
+        StopPlay();
     UpdateGameInput();
 
     // A new or loaded level (from the menu, the console or a remote command) has other entities, and an old handle
@@ -1242,6 +1244,126 @@ void RSE::Editor::DrawAddLightMenu(RS::ECS::Entity parent, std::optional<glm::ve
         if (ImGui::MenuItem(pLabel))
             Defer([this, type = type, parent, worldPosition]() { AddLight(type, parent, worldPosition); });
     }
+    ImGui::EndMenu();
+}
+
+RS::TextComponent RSE::Editor::MakeDefaultText() const
+{
+    RS::TextComponent text;
+    if (m_pCanvas)
+    {
+        const float height = m_pCanvas->GetCamera().GetVisibleHeight();
+        text.size = height > 100.f ? std::round(height * 0.05f) : height * 0.05f;
+        text.wrapWidth = text.size * 12.f;
+    }
+    return text;
+}
+
+RS::ECS::Entity RSE::Editor::AddText(RS::ECS::Entity parent, std::optional<glm::vec3> worldPosition)
+{
+    if (parent.IsNull() && !worldPosition && m_pCanvas)
+        worldPosition = m_pCanvas->GetCamera().GetFocus();
+    const RS::ECS::Entity entity = AddEntity("Text", false, parent, worldPosition);
+    if (entity)
+        GetLevel()->GetRegistry().Add<RS::TextComponent>(entity) = MakeDefaultText();
+    return entity;
+}
+
+RS::ECS::Entity RSE::Editor::AddUI(UIKind kind, RS::ECS::Entity parent, std::optional<glm::vec2> point)
+{
+    const char* pName = kind == UIKind::Panel ? "Panel" : kind == UIKind::Image ? "Image" : kind == UIKind::Text ? "Text" : kind == UIKind::Button ? "Button"
+        : kind == UIKind::ProgressBar ? "Progress Bar" : "Group";
+    const RS::ECS::Entity entity = AddEntity(pName, false, parent);
+    if (!entity)
+        return entity;
+
+    RS::Level& level = *GetLevel();
+    RS::ECS::Registry& registry = level.GetRegistry();
+    RS::UIElementComponent element;
+    switch (kind)
+    {
+    case UIKind::Panel: // Covers what is behind it.
+        element.anchorMin = glm::vec2(0.f);
+        element.anchorMax = glm::vec2(1.f);
+        element.size = glm::vec2(0.f);
+        element.blocksInput = true;
+        registry.Add<RS::UIImageComponent>(entity).color = glm::vec4(0.f, 0.f, 0.f, 0.6f);
+        break;
+    case UIKind::Image:
+        element.size = glm::vec2(200.f);
+        registry.Add<RS::UIImageComponent>(entity);
+        break;
+    case UIKind::Text:
+        element.size = glm::vec2(400.f, 60.f);
+        registry.Add<RS::TextComponent>(entity);
+        break;
+    case UIKind::Button:
+    {
+        element.size = glm::vec2(360.f, 80.f);
+        registry.Add<RS::UIImageComponent>(entity).color = glm::vec4(0.16f, 0.2f, 0.3f, 1.f);
+        registry.Add<RS::UIButtonComponent>(entity);
+        const RS::ECS::Entity label = level.CreateEntity("Label", RS::InvalidLayerId, entity);
+        RS::UIElementComponent& labelElement = registry.Add<RS::UIElementComponent>(label);
+        labelElement.anchorMin = glm::vec2(0.f);
+        labelElement.anchorMax = glm::vec2(1.f);
+        labelElement.size = glm::vec2(0.f);
+        RS::TextComponent& text = registry.Add<RS::TextComponent>(label);
+        text.text = "Button";
+        text.size = 40.f;
+        break;
+    }
+    case UIKind::ProgressBar:
+        element.size = glm::vec2(400.f, 30.f);
+        registry.Add<RS::UIImageComponent>(entity).color = glm::vec4(0.1f, 0.1f, 0.12f, 0.8f);
+        registry.Add<RS::UIProgressBarComponent>(entity).value = 0.5f;
+        break;
+    default:
+        element.size = glm::vec2(400.f);
+        break;
+    }
+    registry.Add<RS::UIElementComponent>(entity) = element;
+
+    if (point && kind != UIKind::Panel)
+    {
+        const RS::UILayout layout = UIEditing::MakeLayout(level);
+        if (const RS::UILayout::Item* pItem = layout.Find(entity))
+        {
+            const glm::vec2 min = glm::round(*point - element.size * 0.5f);
+            RS::UIElementComponent& placed = registry.Get<RS::UIElementComponent>(entity);
+            RS::UI::SetRect(placed, pItem->parentRect, { min, min + element.size });
+            placed.position = glm::round(placed.position);
+        }
+    }
+    if (m_pCanvas)
+        m_pCanvas->ShowUI();
+    return entity;
+}
+
+void RSE::Editor::DrawAddUIItems(RS::ECS::Entity parent, std::optional<glm::vec2> point)
+{
+    for (const auto& [pLabel, kind, pTooltip] : {
+        std::tuple{ ICON_FA_FONT " Text", UIKind::Text, "" },
+        std::tuple{ ICON_FA_SQUARE " Image", UIKind::Image, "" },
+        std::tuple{ ICON_FA_HAND_POINTER " Button", UIKind::Button, "An image with a label. Give it an Action that the game asks for." },
+        std::tuple{ ICON_FA_BARS_PROGRESS " Progress Bar", UIKind::ProgressBar, "" },
+        std::tuple{ ICON_FA_WINDOW_MAXIMIZE " Panel", UIKind::Panel, "Fills its parent and blocks what is behind it, such as the background of a menu." },
+        std::tuple{ ICON_FA_OBJECT_GROUP " Group", UIKind::Group, "Shows nothing itself. What is in it moves and hides together." } })
+    {
+        if (ImGui::MenuItem(pLabel))
+            Defer([this, kind = kind, parent, point]() { AddUI(kind, parent, point); });
+        if (*pTooltip)
+            ImGui::SetItemTooltip("%s", pTooltip);
+    }
+}
+
+void RSE::Editor::DrawAddUIMenu(RS::ECS::Entity parent, std::optional<glm::vec3> worldPosition)
+{
+    if (!ImGui::BeginMenu(ICON_FA_FONT " Add Text or UI"))
+        return;
+    if (ImGui::MenuItem(ICON_FA_FONT " Text in the World"))
+        Defer([this, parent, worldPosition]() { AddText(parent, worldPosition); });
+    ImGui::SeparatorText("On the Screen");
+    DrawAddUIItems(parent);
     ImGui::EndMenu();
 }
 

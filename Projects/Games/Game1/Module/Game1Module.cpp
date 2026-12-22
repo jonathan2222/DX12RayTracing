@@ -39,6 +39,18 @@ namespace Game1
 					.Field("Velocity", &VelocityComponent::velocity, FieldHint::None, 1.f).Tooltip("World units per second.")
 					.Field("Friction", &VelocityComponent::friction, FieldHint::None, 0.01f).Range(0.f)
 						.Tooltip("The part of the velocity that is lost per second.");
+				ComponentReflection::Register<HudComponent>("Hud")
+					.Field("Kills", &HudComponent::kills).Tooltip("A Text.")
+					.Field("Health", &HudComponent::health).Tooltip("A Text.")
+					.Field("Bits", &HudComponent::bits).Tooltip("A Text.")
+					.Field("Health Bar", &HudComponent::healthBar).Tooltip("A UI Progress Bar.")
+					.Field("Full Health", &HudComponent::fullHealth, FieldHint::None, 1.f).Range(1.f).Tooltip("What the bar shows as full.")
+					.Field("Game Over", &HudComponent::gameOver).Tooltip("A UI Element that is shown when the player is dead.")
+					.Field("Result", &HudComponent::result).Tooltip("A Text for the score when the game is over.");
+				ComponentReflection::Register<MenuComponent>("Menu")
+					.Asset("Play Level", &MenuComponent::playLevel, RS::AssetKind::Level)
+						.Tooltip("Where the buttons with the action \"Play\" go, with a new score. None: this level, from its beginning.")
+					.Asset("Menu Level", &MenuComponent::menuLevel, RS::AssetKind::Level).Tooltip("Where the buttons with the action \"Menu\" go.");
 				ComponentReflection::Register<EnemySpawnerComponent>("Enemy Spawner")
 					.Field("Interval", &EnemySpawnerComponent::interval, FieldHint::None, 0.01f).Range(0.f)
 						.Tooltip("Seconds between enemies. 0: none.")
@@ -60,6 +72,7 @@ namespace Game1
 				RS::SystemRegistry::Register<SpawnerSystem>();
 				RS::SystemRegistry::Register<CombatSystem>();
 				RS::SystemRegistry::Register<HudSystem>();
+				RS::SystemRegistry::Register<MenuSystem>();
 			}
 		};
 	}

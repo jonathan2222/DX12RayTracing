@@ -110,6 +110,32 @@ namespace
 		return hit;
 	}
 
+	nlohmann::json CameraToJson(const RSE::EditorCamera& camera)
+	{
+		return {
+			{"mode", camera.Is2D() ? "2d" : "3d"},
+			{"center", { camera.center.x, camera.center.y }},
+			{"zoom", camera.zoom},
+			{"target", { camera.target.x, camera.target.y, camera.target.z }},
+			{"distance", camera.distance},
+			{"yaw", camera.yaw},
+			{"pitch", camera.pitch},
+		};
+	}
+
+	void CameraFromJson(RSE::EditorCamera& camera, const nlohmann::json& c)
+	{
+		// The mode first: switching converts between the views' values, which are then set as they were.
+		camera.SetMode(c.value("mode", std::string("3d")) == "2d" ? RSE::EditorCamera::Mode::View2D : RSE::EditorCamera::Mode::View3D);
+		if (c.contains("center")) camera.center = glm::vec2(c["center"][0].get<float>(), c["center"][1].get<float>());
+		if (c.contains("zoom")) camera.zoom = c["zoom"].get<float>();
+		if (c.contains("target")) camera.target = glm::vec3(c["target"][0].get<float>(), c["target"][1].get<float>(), c["target"][2].get<float>());
+		if (c.contains("distance")) camera.distance = c["distance"].get<float>();
+		if (c.contains("yaw")) camera.yaw = c["yaw"].get<float>();
+		if (c.contains("pitch")) camera.pitch = c["pitch"].get<float>();
+		camera.Validate();
+	}
+
 	const char* ToString(RSE::Canvas::GizmoOperation operation)
 	{
 		switch (operation)
@@ -164,6 +190,12 @@ void RSE::Canvas::AddSceneTargets(std::vector<SceneTarget>& targets)
 	target.view = m_Camera.GetSceneView(s_ClearColor);
 	target.pColor = m_pRenderTarget;
 	target.pDepth = m_pDepthTarget;
+	if (m_IsUI)
+	{
+		target.drawLevel = false;
+		target.ui = UIView{ UI::GetReferencePicture(Editor::Get()->GetGameAspect()),
+			m_Camera.GetViewProjection() * glm::scale(glm::mat4(1.f), glm::vec3(1.f, -1.f, 1.f)), GetSelectedElement() };
+	}
 	targets.push_back(std::move(target));
 }
 
@@ -206,7 +238,10 @@ void RSE::Canvas::Render()
 	m_ImageSize = imageSize;
 	// The render target follows the window a frame late; the camera uses the size that is on screen.
 	m_Camera.SetViewportSize(imageSize.x, imageSize.y);
+	m_OtherCamera.SetViewportSize(imageSize.x, imageSize.y);
 	FollowLevel();
+	if (m_IsUI && !m_WasUIFramed)
+		FrameUI();
 
 	// One button over the whole image takes the mouse, so dragging does not move the window. It is left out while the
 	// mouse is over the gizmo (unless a drag that started on it is going on): the gizmo only takes a click when no
@@ -231,8 +266,12 @@ void RSE::Canvas::Render()
 	pDrawList->PushClipRect(imageMin, ImVec2(imageMin.x + imageSize.x, imageMin.y + imageSize.y), true);
 	if (m_ShowGrid)
 		DrawGrid(pDrawList);
-	DrawEntityMarkers(pDrawList);
-	if (Level* pLevel = Editor::Get()->GetLevel())
+	Level* pShownLevel = Editor::Get()->GetLevel();
+	if (m_IsUI && pShownLevel)
+		m_UIEditing.Draw({ imageMin, m_Camera }, *pShownLevel, pDrawList);
+	else if (!m_IsUI)
+		DrawEntityMarkers(pDrawList);
+	if (Level* pLevel = m_IsUI ? nullptr : pShownLevel)
 	{
 		const WorldOverlay overlay{ pDrawList, m_Camera.GetViewProjection(), imageMin, imageSize };
 		const EditorSelection& selection = Editor::Get()->GetSelection();
@@ -245,8 +284,9 @@ void RSE::Canvas::Render()
 			DrawSound(overlay, *pLevel, selection.entity, 1.5f);
 		}
 	}
-	DrawSelection(pDrawList);
-	if (Level* pLevel = Editor::Get()->GetLevel(); pLevel && pLevel->GetEntityCount() == 0)
+	if (!m_IsUI)
+		DrawSelection(pDrawList);
+	if (Level* pLevel = Editor::Get()->GetLevel(); pLevel && pLevel->GetEntityCount() == 0 && !m_IsUI)
 	{
 		const char* pHint = "Right-click to add a sprite, or use the Hierarchy.";
 		const ImVec2 textSize = ImGui::CalcTextSize(pHint);
@@ -285,13 +325,37 @@ void RSE::Canvas::DrawToolbar()
 			return pressed;
 		};
 
-	if (toggleButton("2D", m_Camera.Is2D()))
+	if (toggleButton("2D", !m_IsUI && m_Camera.Is2D()))
 		SetCameraMode(EditorCamera::Mode::View2D);
 	ImGui::SetItemTooltip("Orthographic view of the XY plane, sprites in draw order.");
-	if (toggleButton("3D", !m_Camera.Is2D()))
+	if (toggleButton("3D", !m_IsUI && !m_Camera.Is2D()))
 		SetCameraMode(EditorCamera::Mode::View3D);
 	ImGui::SetItemTooltip("Perspective view. Right drag or Alt + left drag: orbit. Shift + right drag: pan.\nHold the right button and use W/A/S/D/Q/E to fly.");
+	if (toggleButton("UI", m_IsUI))
+		SetUI(true);
+	ImGui::SetItemTooltip("The game's UI alone, in a picture with the shape of the Game window's.\nClick to select, drag to move, and drag the handles to resize. Right-click to add.");
 	ImGui::Separator();
+	if (m_IsUI)
+	{
+		if (ImGui::Button(ICON_FA_EXPAND " Frame Picture"))
+			FrameUI();
+		if (ImGui::Button(ICON_FA_CROSSHAIRS " Focus"))
+			FrameSelection();
+		ImGui::SetItemTooltip("Fit the selected element in the view (F, in any editor window).");
+		ImGui::Checkbox("Grid", &m_ShowGrid);
+		ImGui::Checkbox("Snap", &m_GizmoSnap);
+		ImGui::SetItemTooltip("Snap to %.0f units. Hold Ctrl to toggle while dragging.", m_SnapTranslate);
+		ImGui::Separator();
+		const glm::vec2 picture = UI::GetReferencePicture(pEditor->GetGameAspect());
+		ImGui::TextDisabled("Zoom %.0f%%  |  %.0f x %.0f", m_Camera.zoom * 100.f, picture.x, picture.y);
+		if (ImGui::IsWindowHovered())
+		{
+			const glm::vec2 point = UIEditing::View{ m_ImageMin, m_Camera }.ToUI(ImGui::GetMousePos());
+			ImGui::TextDisabled("|  %.0f, %.0f", point.x, point.y);
+		}
+		ImGui::EndMenuBar();
+		return;
+	}
 
 	if (ImGui::Button(ICON_FA_PLUS " Sprite"))
 	{
@@ -356,8 +420,43 @@ void RSE::Canvas::DrawToolbar()
 
 void RSE::Canvas::SetCameraMode(EditorCamera::Mode mode)
 {
+	SetUI(false);
 	m_Camera.SetMode(mode);
 	m_DraggedEntity = ECS::NullEntity;
+}
+
+void RSE::Canvas::SetUI(bool ui)
+{
+	if (ui == m_IsUI)
+		return;
+	m_IsUI = ui;
+	std::swap(m_Camera, m_OtherCamera);
+	m_DraggedEntity = ECS::NullEntity;
+	m_Orbiting = false;
+	m_UIEditing.Reset();
+	if (m_IsUI)
+		m_Camera.SetMode(EditorCamera::Mode::View2D);
+}
+
+void RSE::Canvas::ShowUI()
+{
+	SetUI(true);
+}
+
+void RSE::Canvas::FrameUI()
+{
+	const glm::vec2 picture = UI::GetReferencePicture(Editor::Get()->GetGameAspect());
+	m_Camera.FitBox(glm::vec3(0.f, -picture.y, 0.f), glm::vec3(picture.x, 0.f, 0.f), 0.92f);
+	m_WasUIFramed = true;
+}
+
+ECS::Entity RSE::Canvas::GetSelectedElement() const
+{
+	const Level* pLevel = Editor::Get()->GetLevel();
+	const EditorSelection& selection = Editor::Get()->GetSelection();
+	const bool isElement = pLevel && selection.kind == EditorSelection::Kind::Entity && pLevel->IsValid(selection.entity) &&
+		pLevel->GetRegistry().Has<UIElementComponent>(selection.entity);
+	return isElement ? selection.entity : ECS::NullEntity;
 }
 
 void RSE::Canvas::HandleInput(bool hovered, bool active)
@@ -416,6 +515,21 @@ void RSE::Canvas::HandleInput(bool hovered, bool active)
 
 	if (!pLevel)
 		return;
+
+	if (m_IsUI)
+	{
+		const UIEditing::View view{ m_ImageMin, m_Camera };
+		m_UIEditing.HandleInput(view, *pLevel, hovered, active, m_GizmoSnap != io.KeyCtrl ? m_SnapTranslate : 0.f);
+		if (hovered && ImGui::IsMouseReleased(ImGuiMouseButton_Right) && io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Right] < 16.f)
+		{
+			m_ContextMenuUI = view.ToUI(io.MousePos);
+			const ECS::Entity picked = UIEditing::Pick(*pLevel, UIEditing::MakeLayout(*pLevel), m_ContextMenuUI);
+			if (picked)
+				pEditor->GetSelection().SelectEntity(picked);
+			ImGui::OpenPopup("CanvasContext");
+		}
+		return;
+	}
 
 	// Select, and start dragging what was clicked.
 	if (hovered && active && !m_Orbiting && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
@@ -486,6 +600,12 @@ void RSE::Canvas::DrawContextMenu()
 		return;
 
 	Editor* pEditor = Editor::Get();
+	if (m_IsUI)
+	{
+		DrawUIContextItems();
+		ImGui::EndPopup();
+		return;
+	}
 	const glm::vec3 world = m_ContextMenuWorld;
 	if (ImGui::MenuItem(ICON_FA_IMAGE " Add Sprite Here"))
 		pEditor->Defer([pEditor, world]() { pEditor->AddEntity("Sprite", true, ECS::NullEntity, world); });
@@ -496,6 +616,7 @@ void RSE::Canvas::DrawContextMenu()
 		pEditor->Defer([pEditor]() { pEditor->AddCamera(); });
 	ImGui::SetItemTooltip("Add a camera that sees what the Canvas shows.");
 	pEditor->DrawAddLightMenu(ECS::NullEntity, world);
+	pEditor->DrawAddUIMenu(ECS::NullEntity, world);
 
 	const EditorSelection& selection = pEditor->GetSelection();
 	if (selection.kind == EditorSelection::Kind::Entity)
@@ -516,6 +637,29 @@ void RSE::Canvas::DrawContextMenu()
 			pEditor->Defer([pEditor]() { pEditor->DeleteSelection(); });
 	}
 	ImGui::EndPopup();
+}
+
+void RSE::Canvas::DrawUIContextItems()
+{
+	Editor* pEditor = Editor::Get();
+	const ECS::Entity selected = GetSelectedElement();
+	ImGui::SeparatorText("Add to the Picture");
+	ImGui::PushID("Picture");
+	pEditor->DrawAddUIItems(ECS::NullEntity, m_ContextMenuUI);
+	ImGui::PopID();
+	if (selected.IsNull())
+		return;
+	ImGui::Separator();
+	if (ImGui::BeginMenu((ICON_FA_PLUS " Add to \"" + pEditor->GetLevel()->GetEntityName(selected) + "\"###AddChild").c_str()))
+	{
+		pEditor->DrawAddUIItems(selected, m_ContextMenuUI);
+		ImGui::EndMenu();
+	}
+	ImGui::Separator();
+	if (ImGui::MenuItem(ICON_FA_COPY " Duplicate", "Ctrl+D"))
+		pEditor->Defer([pEditor]() { pEditor->DuplicateSelection(); });
+	if (ImGui::MenuItem(ICON_FA_TRASH " Delete", "Del"))
+		pEditor->Defer([pEditor]() { pEditor->DeleteSelection(); });
 }
 
 void RSE::Canvas::DrawWorldLine(ImDrawList* pDrawList, const glm::mat4& viewProjection, const glm::vec3& a, const glm::vec3& b, ImU32 color, float thickness) const
@@ -596,7 +740,8 @@ void RSE::Canvas::DrawEntityMarkers(ImDrawList* pDrawList) const
 		{
 			const bool isCamera = registry.Has<CameraComponent>(entity);
 			const LightComponent* pLight = registry.TryGet<LightComponent>(entity);
-			if (!layer.visible || (registry.Has<SpriteComponent>(entity) && !isCamera && !pLight))
+			if (!layer.visible || registry.Has<UIElementComponent>(entity) ||
+				((registry.Has<SpriteComponent>(entity) || registry.Has<TextComponent>(entity)) && !isCamera && !pLight))
 				return;
 			const WorldTransformComponent* pWorld = registry.TryGet<WorldTransformComponent>(entity);
 			glm::vec2 pixel;
@@ -673,9 +818,10 @@ void RSE::Canvas::AlignCameraToView(ECS::Entity camera)
 	if (!pCamera)
 		return;
 
-	const float visibleHeight = m_Camera.GetVisibleHeight();
-	glm::vec3 position = m_Camera.GetPosition();
-	if (m_Camera.Is2D())
+	const EditorCamera& editorCamera = GetCamera();
+	const float visibleHeight = editorCamera.GetVisibleHeight();
+	glm::vec3 position = editorCamera.GetPosition();
+	if (editorCamera.Is2D())
 	{
 		// The 2D view has no distance. A perspective camera gets the one from which it sees as much of the plane Z = 0.
 		const float currentZ = registry.Get<WorldTransformComponent>(camera).matrix[3].z;
@@ -687,7 +833,7 @@ void RSE::Canvas::AlignCameraToView(ECS::Entity camera)
 	if (pCamera->orthographic)
 		pCamera->orthographicSize = visibleHeight;
 
-	const glm::mat4 world(glm::vec4(m_Camera.GetRight(), 0.f), glm::vec4(m_Camera.GetUp(), 0.f), glm::vec4(-m_Camera.GetForward(), 0.f), glm::vec4(position, 1.f));
+	const glm::mat4 world(glm::vec4(editorCamera.GetRight(), 0.f), glm::vec4(editorCamera.GetUp(), 0.f), glm::vec4(-editorCamera.GetForward(), 0.f), glm::vec4(position, 1.f));
 	SetWorldMatrix(camera, world, GizmoOperation::Rotate);
 }
 
@@ -695,11 +841,11 @@ void RSE::Canvas::DrawSelection(ImDrawList* pDrawList) const
 {
 	Level* pLevel = Editor::Get()->GetLevel();
 	const EditorSelection& selection = Editor::Get()->GetSelection();
-	if (!pLevel || selection.kind != EditorSelection::Kind::Entity || !pLevel->IsValid(selection.entity))
+	if (!pLevel || selection.kind != EditorSelection::Kind::Entity || !pLevel->IsValid(selection.entity) || GetSelectedElement())
 		return;
 
 	glm::vec3 corners[4];
-	if (GetSpriteCorners(selection.entity, corners))
+	if (GetFlatCorners(selection.entity, corners))
 	{
 		const glm::mat4 viewProjection = m_Camera.GetViewProjection();
 		for (int i = 0; i < 4; ++i)
@@ -748,7 +894,7 @@ void RSE::Canvas::DrawGizmo()
 {
 	Level* pLevel = Editor::Get()->GetLevel();
 	const EditorSelection& selection = Editor::Get()->GetSelection();
-	const bool show = pLevel && selection.kind == EditorSelection::Kind::Entity && IsEntityEditable(selection.entity);
+	const bool show = pLevel && !m_IsUI && !GetSelectedElement() && selection.kind == EditorSelection::Kind::Entity && IsEntityEditable(selection.entity);
 	ImGuizmo::Enable(show);
 	if (!show)
 	{
@@ -848,18 +994,39 @@ glm::vec3 RSE::Canvas::GetPointOnGround(const glm::vec2& viewportPixel) const
 	return m_Camera.GetFocus();
 }
 
-bool RSE::Canvas::GetSpriteCorners(ECS::Entity entity, glm::vec3 outCorners[4]) const
+bool RSE::Canvas::GetFlatBounds(const ECS::Registry& registry, ECS::Entity entity, glm::vec2& outMin, glm::vec2& outMax)
 {
-	Level* pLevel = Editor::Get()->GetLevel();
-	const ECS::Registry& registry = pLevel->GetRegistry();
 	const SpriteComponent* pSprite = registry.TryGet<SpriteComponent>(entity);
+	const TextComponent* pText = registry.TryGet<TextComponent>(entity);
+	if (registry.Has<UIElementComponent>(entity) || (!pSprite && !pText))
+		return false;
+	outMin = glm::vec2(FLT_MAX);
+	outMax = glm::vec2(-FLT_MAX);
+	if (pSprite)
+	{
+		outMax = glm::abs(pSprite->size) * 0.5f;
+		outMin = -outMax;
+	}
+	if (pText)
+	{
+		const WorldText text = MakeWorldText(*pText);
+		outMin = glm::min(outMin, text.topLeft - glm::vec2(0.f, text.layout.size.y));
+		outMax = glm::max(outMax, text.topLeft + glm::vec2(text.layout.size.x, 0.f));
+	}
+	return true;
+}
+
+bool RSE::Canvas::GetFlatCorners(ECS::Entity entity, glm::vec3 outCorners[4]) const
+{
+	const ECS::Registry& registry = Editor::Get()->GetLevel()->GetRegistry();
 	const WorldTransformComponent* pWorld = registry.TryGet<WorldTransformComponent>(entity);
-	if (!pSprite || !pWorld)
+	glm::vec2 min, max;
+	if (!pWorld || !GetFlatBounds(registry, entity, min, max))
 		return false;
 
-	static const glm::vec2 s_Corners[4] = { {-0.5f, -0.5f}, {0.5f, -0.5f}, {0.5f, 0.5f}, {-0.5f, 0.5f} };
+	const glm::vec2 corners[4] = { min, { max.x, min.y }, max, { min.x, max.y } };
 	for (int i = 0; i < 4; ++i)
-		outCorners[i] = glm::vec3(pWorld->matrix * glm::vec4(s_Corners[i] * pSprite->size, 0.f, 1.f));
+		outCorners[i] = glm::vec3(pWorld->matrix * glm::vec4(corners[i], 0.f, 1.f));
 	return true;
 }
 
@@ -903,7 +1070,7 @@ RSE::Canvas::PickResult RSE::Canvas::PickEntity(const glm::vec2& viewportPixel) 
 			if (!layer.visible || layer.locked)
 				return;
 			const WorldTransformComponent* pWorld = registry.TryGet<WorldTransformComponent>(entity);
-			if (!pWorld)
+			if (!pWorld || registry.Has<UIElementComponent>(entity))
 				return;
 
 			// Meshes: the ray against the triangles, in the mesh's own space.
@@ -927,8 +1094,8 @@ RSE::Canvas::PickResult RSE::Canvas::PickEntity(const glm::vec2& viewportPixel) 
 				}
 			}
 
-			const SpriteComponent* pSprite = registry.TryGet<SpriteComponent>(entity);
-			if (!pSprite)
+			glm::vec2 flatMin, flatMax;
+			if (!GetFlatBounds(registry, entity, flatMin, flatMax))
 			{
 				if (hasMesh)
 					return; // Picked by its triangles, not its marker.
@@ -946,7 +1113,9 @@ RSE::Canvas::PickResult RSE::Canvas::PickEntity(const glm::vec2& viewportPixel) 
 				}
 				return;
 			}
-			if (!pSprite->visible || std::abs(glm::determinant(pWorld->matrix)) < 1e-12f)
+			const SpriteComponent* pSprite = registry.TryGet<SpriteComponent>(entity);
+			const TextComponent* pText = registry.TryGet<TextComponent>(entity);
+			if (!((pSprite && pSprite->visible) || (pText && pText->visible)) || std::abs(glm::determinant(pWorld->matrix)) < 1e-12f)
 				return;
 
 			const glm::mat4 toLocal = glm::inverse(pWorld->matrix);
@@ -958,7 +1127,7 @@ RSE::Canvas::PickResult RSE::Canvas::PickEntity(const glm::vec2& viewportPixel) 
 			if (t < 0.f)
 				return;
 			const glm::vec2 hit = glm::vec2(localOrigin + localDirection * t);
-			if (std::abs(hit.x) > std::abs(pSprite->size.x) * 0.5f || std::abs(hit.y) > std::abs(pSprite->size.y) * 0.5f)
+			if (hit.x < flatMin.x || hit.y < flatMin.y || hit.x > flatMax.x || hit.y > flatMax.y)
 				return;
 
 			if (is2D || t <= pickedT * 1.0001f)
@@ -985,6 +1154,16 @@ void RSE::Canvas::FrameSelection()
 	if (!pLevel || selection.kind != EditorSelection::Kind::Entity || !pLevel->IsValid(selection.entity))
 		return;
 
+	const ECS::Entity element = GetSelectedElement();
+	SetUI(!element.IsNull());
+	if (m_IsUI)
+	{
+		const UILayout layout = UIEditing::MakeLayout(*pLevel);
+		if (const UILayout::Item* pItem = layout.Find(element))
+			m_Camera.FitBox(glm::vec3(pItem->rect.min.x, -pItem->rect.max.y, 0.f), glm::vec3(pItem->rect.max.x, -pItem->rect.min.y, 0.f), 0.6f, 100.f);
+		m_WasUIFramed = true;
+		return;
+	}
 	Bounds bounds;
 	AddEntityBounds(*pLevel, selection.entity, bounds, true);
 	FitBounds(bounds);
@@ -995,6 +1174,11 @@ void RSE::Canvas::FrameLevel()
 	Level* pLevel = Editor::Get()->GetLevel();
 	if (!pLevel)
 		return;
+	if (m_IsUI)
+	{
+		FrameUI();
+		return;
+	}
 
 	Bounds bounds;
 	for (bool visibleOnly : { true, false })
@@ -1026,11 +1210,11 @@ void RSE::Canvas::FrameLevel()
 void RSE::Canvas::AddEntityBounds(const Level& level, ECS::Entity entity, Bounds& bounds, bool withChildren) const
 {
 	const ECS::Registry& registry = level.GetRegistry();
-	if (const WorldTransformComponent* pWorld = registry.TryGet<WorldTransformComponent>(entity))
+	if (const WorldTransformComponent* pWorld = registry.TryGet<WorldTransformComponent>(entity); pWorld && !registry.Has<UIElementComponent>(entity))
 	{
 		bool hasVisual = false;
 		glm::vec3 corners[4];
-		if (GetSpriteCorners(entity, corners))
+		if (GetFlatCorners(entity, corners))
 		{
 			for (const glm::vec3& corner : corners)
 				bounds.Add(corner);
@@ -1112,15 +1296,9 @@ nlohmann::json RSE::Canvas::GetHistoryState() const
 {
 	// Both views' values: switching back to the other view finds it as it was.
 	return {
-		{"camera", {
-			{"mode", m_Camera.Is2D() ? "2d" : "3d"},
-			{"center", { m_Camera.center.x, m_Camera.center.y }},
-			{"zoom", m_Camera.zoom},
-			{"target", { m_Camera.target.x, m_Camera.target.y, m_Camera.target.z }},
-			{"distance", m_Camera.distance},
-			{"yaw", m_Camera.yaw},
-			{"pitch", m_Camera.pitch},
-		}},
+		{"camera", CameraToJson(m_Camera)},
+		{"otherCamera", CameraToJson(m_OtherCamera)},
+		{"ui", m_IsUI},
 		{"grid", m_ShowGrid},
 		{"colliders", m_ShowColliders},
 		{"gizmo", {
@@ -1133,19 +1311,12 @@ nlohmann::json RSE::Canvas::GetHistoryState() const
 
 void RSE::Canvas::SetHistoryState(const nlohmann::json& state)
 {
+	m_IsUI = state.value("ui", false);
 	if (const auto camera = state.find("camera"); camera != state.end() && camera->is_object())
-	{
-		// The mode first: switching converts between the views' values, which are then set as they were.
-		SetCameraMode(camera->value("mode", std::string("3d")) == "2d" ? EditorCamera::Mode::View2D : EditorCamera::Mode::View3D);
-		const nlohmann::json& c = *camera;
-		if (c.contains("center")) m_Camera.center = glm::vec2(c["center"][0].get<float>(), c["center"][1].get<float>());
-		if (c.contains("zoom")) m_Camera.zoom = c["zoom"].get<float>();
-		if (c.contains("target")) m_Camera.target = glm::vec3(c["target"][0].get<float>(), c["target"][1].get<float>(), c["target"][2].get<float>());
-		if (c.contains("distance")) m_Camera.distance = c["distance"].get<float>();
-		if (c.contains("yaw")) m_Camera.yaw = c["yaw"].get<float>();
-		if (c.contains("pitch")) m_Camera.pitch = c["pitch"].get<float>();
-		m_Camera.Validate();
-	}
+		CameraFromJson(m_Camera, *camera);
+	if (const auto camera = state.find("otherCamera"); camera != state.end() && camera->is_object())
+		CameraFromJson(m_OtherCamera, *camera);
+	m_UIEditing.Reset();
 	m_ShowGrid = state.value("grid", m_ShowGrid);
 	m_ShowColliders = state.value("colliders", m_ShowColliders);
 	if (const auto gizmo = state.find("gizmo"); gizmo != state.end() && gizmo->is_object())
@@ -1173,6 +1344,8 @@ std::string RSE::Canvas::DescribeHistoryChange(const nlohmann::json& before, con
 		{
 			return object.is_object() && object.contains(pKey) ? object[pKey] : nlohmann::json();
 		};
+	if (member(before, "ui") != member(after, "ui"))
+		return member(after, "ui") == true ? "Switch to the UI view" : "Leave the UI view";
 	const nlohmann::json cameraBefore = member(before, "camera");
 	const nlohmann::json cameraAfter = member(after, "camera");
 	if (cameraBefore != cameraAfter)
@@ -1204,7 +1377,7 @@ nlohmann::json RSE::Canvas::GetViewJson() const
 {
 	const glm::vec3 position = m_Camera.GetPosition();
 	nlohmann::json result = {
-		{"mode", m_Camera.Is2D() ? "2d" : "3d"},
+		{"mode", m_IsUI ? "ui" : m_Camera.Is2D() ? "2d" : "3d"},
 		{"center", { m_Camera.center.x, m_Camera.center.y }},
 		{"zoom", m_Camera.zoom},
 		{"target", { m_Camera.target.x, m_Camera.target.y, m_Camera.target.z }},
@@ -1231,9 +1404,10 @@ void RSE::Canvas::RegisterRemoteCommands()
 		"The editor canvas camera. 'mode' is '2d' (orthographic, looking down -Z; 'center' is the world XY point in the "
 		"middle of the view and 'zoom' pixels per world unit, 1 = 100%) or '3d' (perspective, orbiting 'target' at "
 		"'distance', turned by 'yaw' around +Y and 'pitch' up/down, in degrees; yaw 0 and pitch 0 look down -Z). "
-		"Switching mode keeps the same view of the XY plane. 'colliders' shows the outlines of all colliders. Give any field to change it; the answer is the view after "
+		"Switching mode keeps the same view of the XY plane. 'ui' shows only the game's UI: as '2d', where a unit is one of the UI, the top left corner of the "
+		"picture is at the origin and Y goes up. 'colliders' shows the outlines of all colliders. Give any field to change it; the answer is the view after "
 		"the change (in 2D with the visible world rectangle).",
-		R"({"type":"object","properties":{"mode":{"type":"string","enum":["2d","3d"]},)"
+		R"({"type":"object","properties":{"mode":{"type":"string","enum":["2d","3d","ui"]},)"
 		R"("center":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},"zoom":{"type":"number"},)"
 		R"("target":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"distance":{"type":"number"},)"
 		R"("yaw":{"type":"number"},"pitch":{"type":"number"},"colliders":{"type":"boolean"}}})" },
@@ -1242,12 +1416,15 @@ void RSE::Canvas::RegisterRemoteCommands()
 			if (params.contains("mode"))
 			{
 				const std::string mode = params["mode"].get<std::string>();
-				if (mode != "2d" && mode != "3d")
+				if (mode != "2d" && mode != "3d" && mode != "ui")
 				{
-					reply.Error("'mode' must be '2d' or '3d'.");
+					reply.Error("'mode' must be '2d', '3d' or 'ui'.");
 					return;
 				}
-				SetCameraMode(mode == "2d" ? EditorCamera::Mode::View2D : EditorCamera::Mode::View3D);
+				if (mode == "ui")
+					SetUI(true);
+				else
+					SetCameraMode(mode == "2d" ? EditorCamera::Mode::View2D : EditorCamera::Mode::View3D);
 			}
 			if (params.contains("center"))
 				m_Camera.center = glm::vec2(params["center"][0].get<float>(), params["center"][1].get<float>());
@@ -1282,6 +1459,7 @@ void RSE::Canvas::RegisterRemoteCommands()
 			if (params.contains("entity") && !params["entity"].is_null())
 			{
 				const ECS::Entity entity = SceneRemote::ReadEntity(*pLevel, params["entity"]);
+				SetUI(false);
 				Bounds bounds;
 				AddEntityBounds(*pLevel, entity, bounds, true);
 				FitBounds(bounds);

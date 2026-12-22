@@ -51,8 +51,11 @@ namespace
 			"A file in the Prefabs asset folder, for example Square.prefab.json." };
 		static const AssetSource s_Material{ Materials::Folder, { Materials::FileExtension }, "Texture and color only",
 			"A file in the Materials asset folder, for example Stone.material.json. Empty: the texture and the color of the component alone." };
+		static const AssetSource s_Font{ RS_FONT_PATH, { ".ttf", ".otf" }, "The default font",
+			"A file in the Fonts asset folder, for example arial.ttf. Empty: the default font. Letters that the font does not have come from the default font." };
 		switch (kind)
 		{
+		case AssetKind::Font:	return s_Font;
 		case AssetKind::Material: return s_Material;
 		case AssetKind::Prefab:	return s_Prefab;
 		case AssetKind::Mesh:	return s_Mesh;
@@ -334,6 +337,8 @@ namespace
 		case FieldType::String:
 			if (field.hint == FieldHint::CollisionLayer)
 				return DrawCollisionLayer(*static_cast<std::string*>(pValue));
+			if (field.hint == FieldHint::Multiline)
+				return RSE::Widgets::InputStringMultiline("##v", *static_cast<std::string*>(pValue));
 			return RSE::Widgets::InputString("##v", *static_cast<std::string*>(pValue));
 		case FieldType::Enum:	return DrawEnum(field, pValue);
 		case FieldType::EntityRef: return DrawEntityRef(level, *static_cast<EntityRef*>(pValue));

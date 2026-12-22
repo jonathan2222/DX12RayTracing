@@ -1,7 +1,6 @@
 #pragma once
 
 #include "Scene/Camera.h"
-#include "Scene/GameText.h"
 #include "Scene/MeshRenderer.h"
 #include "Scene/SpriteRenderer.h"
 
@@ -11,6 +10,14 @@
 
 namespace RS
 {
+	// How the level's UI is seen (Scene/UI.h).
+	struct UIView
+	{
+		glm::vec2					pictureSize = glm::vec2(1.f);	// The UI is laid out for it.
+		std::optional<glm::mat4>	viewProjection;					// From the space of the layout. None: it fills the target.
+		ECS::Entity					shown;							// Also if it is hidden (UI::MakeLayout).
+	};
+
 	// A texture to draw a level into, and how to see the level.
 	struct SceneTarget
 	{
@@ -18,7 +25,8 @@ namespace RS
 		std::optional<SceneView>	view;		// None: the texture is cleared to black.
 		RHI::Ref<RHI::Texture>		pColor;
 		RHI::Ref<RHI::Texture>		pDepth;		// For views that are depth sorted. Null: they are drawn without a depth test.
-		const GameText*				pText = nullptr;	// Drawn on top. Needs TextRenderer::Init. Only read by Render.
+		std::optional<UIView>		ui;			// None: the UI is not drawn.
+		bool						drawLevel = true;	// False: only the clear color and the UI.
 	};
 
 	/*
@@ -29,8 +37,8 @@ namespace RS
 			sceneRenderer.Render(Renderer::Get()->GetGraph(), &level, { target });
 
 		Meshes are drawn first, into an HDR texture that is then tone mapped onto the target (Tonemap.rshader) with the level's
-		exposure. Transparent sprites blend over them, and text comes last. Without meshes that first part is left out. The
-		clear color, sprites and text are shown as they are.
+		exposure. Transparent sprites and text blend over them, and the UI comes last, without a depth test. Without meshes that
+		first part is left out. The clear color, sprites, text and UI are shown as they are.
 	*/
 	class SceneRenderer
 	{

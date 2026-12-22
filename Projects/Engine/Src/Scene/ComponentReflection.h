@@ -62,6 +62,7 @@ namespace RS
 		Color,		// Vec3/Vec4: a color picker.
 		Angle,		// Float/Vec3: degrees.
 		CollisionLayer,	// String: a list of the project's collision layers.
+		Multiline,	// String: can have several lines.
 	};
 
 	// What an asset field names. Files are in the application's asset folder, else in the engine's.
@@ -73,6 +74,7 @@ namespace RS
 		Sound,		// A file in Audio.
 		Prefab,		// A file in Prefabs, as LevelCommands::SpawnPrefab takes it.
 		Material,	// A file in Materials (Render/Material.h).
+		Font,		// A file in Fonts (Render/FontCache.h).
 	};
 
 	struct EnumValue

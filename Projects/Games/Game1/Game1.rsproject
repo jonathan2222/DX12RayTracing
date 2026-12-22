@@ -4,5 +4,5 @@
 	"name": "Game1",
 	"module": "Game1",
 	"assets": "Assets",
-	"startLevel": "Main.level.json"
+	"startLevel": "Menu.level.json"
 }

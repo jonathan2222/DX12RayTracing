@@ -32,6 +32,18 @@ namespace RSE::Widgets
 		return ImGui::InputText(label, value.data(), value.capacity() + 1, flags, Detail::ResizeStringCallback, &value);
 	}
 
+	// The same with several lines. A height of 0 fits what is in it, up to 8 lines.
+	inline bool InputStringMultiline(const char* label, std::string& value, float height = 0.f, ImGuiInputTextFlags flags = 0)
+	{
+		if (height <= 0.f)
+		{
+			const float lines = (float)std::clamp<ptrdiff_t>(std::count(value.begin(), value.end(), '\n') + 1, 2, 8);
+			height = lines * ImGui::GetTextLineHeight() + ImGui::GetStyle().FramePadding.y * 2.f;
+		}
+		return ImGui::InputTextMultiline(label, value.data(), value.capacity() + 1, ImVec2(-FLT_MIN, height), flags | ImGuiInputTextFlags_CallbackResize,
+			Detail::ResizeStringCallback, &value);
+	}
+
 	// Text in bold: the editor has no bold font, so the text is drawn twice, one pixel apart. It is one item (for
 	// IsItemHovered and tooltips).
 	inline void TextBold(const std::string& text, const ImVec4& color)

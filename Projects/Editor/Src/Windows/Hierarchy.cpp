@@ -107,6 +107,7 @@ void RSE::Hierarchy::Render()
 			if (ImGui::MenuItem(ICON_FA_VIDEO " Add Camera"))
 				pEditor->Defer([pEditor]() { pEditor->AddCamera(); });
 			pEditor->DrawAddLightMenu();
+			pEditor->DrawAddUIMenu();
 			pEditor->DrawAddPrefabMenu();
 			ImGui::EndPopup();
 		}
@@ -183,6 +184,7 @@ void RSE::Hierarchy::DrawLayer(Level& level, const Layer& layer, int32 layerInde
 		if (ImGui::MenuItem(ICON_FA_VIDEO " Add Camera"))
 			pEditor->Defer([pEditor, layerId]() { pEditor->GetSelection().SelectLayer(layerId); pEditor->AddCamera(); });
 		pEditor->DrawAddLightMenu();
+		pEditor->DrawAddUIMenu();
 		pEditor->DrawAddPrefabMenu();
 		ImGui::Separator();
 		if (ImGui::MenuItem("Move Up (drawn earlier)", nullptr, false, layerIndex > 0))
@@ -241,6 +243,11 @@ void RSE::Hierarchy::DrawEntity(Level& level, ECS::Entity entity)
 	const ECS::Registry& components = level.GetRegistry();
 	const char* pIcon = components.Has<CameraComponent>(entity) ? ICON_FA_VIDEO : components.Has<SpriteComponent>(entity) ? ICON_FA_IMAGE
 		: components.Has<LightComponent>(entity) ? ICON_FA_LIGHTBULB
+		: components.Has<UIButtonComponent>(entity) ? ICON_FA_HAND_POINTER
+		: components.Has<UIProgressBarComponent>(entity) ? ICON_FA_BARS_PROGRESS
+		: components.Has<UIImageComponent>(entity) ? ICON_FA_SQUARE
+		: components.Has<TextComponent>(entity) ? ICON_FA_FONT
+		: components.Has<UIElementComponent>(entity) ? ICON_FA_OBJECT_GROUP
 		: components.Has<SoundComponent>(entity) && !components.Has<MeshComponent>(entity) ? ICON_FA_VOLUME_HIGH : ICON_FA_CUBE;
 	const PrefabInstanceComponent* pInstance = components.TryGet<PrefabInstanceComponent>(entity);
 	const bool isMissing = pInstance && Prefabs::Get(pInstance->prefab)->isMissing;
@@ -309,6 +316,7 @@ void RSE::Hierarchy::DrawEntityContextMenu(Level& level, ECS::Entity entity)
 	if (ImGui::MenuItem(ICON_FA_VIDEO " Add Child Camera"))
 		pEditor->Defer([pEditor, entity]() { pEditor->AddCamera(entity); });
 	pEditor->DrawAddLightMenu(entity);
+	pEditor->DrawAddUIMenu(entity);
 	pEditor->DrawAddPrefabMenu(entity);
 	ImGui::Separator();
 

@@ -134,6 +134,47 @@ namespace RS
 			.Field("Min Distance", &SoundComponent::minDistance, FieldHint::None, 0.1f).Range(0.f).Tooltip("Of a 3D sound: full volume up to here.")
 			.Field("Max Distance", &SoundComponent::maxDistance, FieldHint::None, 0.5f).Range(0.f).Tooltip("Of a 3D sound: silent from here on.");
 
+		Register<TextComponent>("Text")
+			.Field("Text", &TextComponent::text, FieldHint::Multiline)
+			.Asset("Font", &TextComponent::font, AssetKind::Font)
+			.Field("Size", &TextComponent::size, FieldHint::None, 0.5f).Range(0.f).Tooltip("The height of the font. World units, or pixels in a picture of 1920 x 1080 for UI.")
+			.Field("Color", &TextComponent::color, FieldHint::Color)
+			.Enum("Align", &TextComponent::align, { {"Left", TextAlign::Left}, {"Center", TextAlign::Center}, {"Right", TextAlign::Right} })
+			.Enum("Vertical Align", &TextComponent::verticalAlign, { {"Top", TextVerticalAlign::Top}, {"Middle", TextVerticalAlign::Middle}, {"Bottom", TextVerticalAlign::Bottom} })
+			.Field("Wrap", &TextComponent::wrap).Tooltip("Break lines that are too long: for the UI element, or for the Wrap Width in the world.")
+			.Field("Wrap Width", &TextComponent::wrapWidth, FieldHint::None, 1.f).Range(0.f).Tooltip("World units. Not used by UI.")
+			.Field("Line Spacing", &TextComponent::lineSpacing, FieldHint::None, 0.01f).Range(0.f)
+			.Field("Visible", &TextComponent::visible);
+
+		Register<UIElementComponent>("UI Element")
+			.Field("Anchor Min", &UIElementComponent::anchorMin, FieldHint::None, 0.005f)
+				.Tooltip("Where the element is held in its parent, or in the picture. (0, 0) is the top left corner and (1, 1) the bottom right one.\n"
+					"When Anchor Min and Max differ, the element grows and shrinks with that part of the parent.")
+			.Field("Anchor Max", &UIElementComponent::anchorMax, FieldHint::None, 0.005f)
+			.Field("Pivot", &UIElementComponent::pivot, FieldHint::None, 0.005f).Tooltip("The point of the element that Position places. (0, 0) is its top left corner.")
+			.Field("Position", &UIElementComponent::position, FieldHint::None, 1.f).Tooltip("Of the pivot, from the anchors. Pixels in a picture of 1920 x 1080. Down is positive.")
+			.Field("Size", &UIElementComponent::size, FieldHint::None, 1.f).Tooltip("When the anchors differ: how much larger than the part between them.")
+			.Field("Visible", &UIElementComponent::visible).Tooltip("Off: hides everything below it too.")
+			.Field("Blocks Input", &UIElementComponent::blocksInput).Tooltip("What is behind it cannot be clicked or chosen. For the background of a menu.");
+
+		Register<UIImageComponent>("UI Image")
+			.Asset("Texture", &UIImageComponent::texture, AssetKind::Texture)
+			.Field("Color", &UIImageComponent::color, FieldHint::Color).Tooltip("Multiplied with the texture.");
+
+		Register<UIProgressBarComponent>("UI Progress Bar")
+			.Field("Value", &UIProgressBarComponent::value, FieldHint::None, 0.005f).Range(0.f, 1.f)
+			.Field("Color", &UIProgressBarComponent::color, FieldHint::Color).Tooltip("Of the filled part. A UI Image is the background.")
+			.Asset("Texture", &UIProgressBarComponent::texture, AssetKind::Texture)
+			.Enum("Direction", &UIProgressBarComponent::direction, { {"Right", UIFillDirection::Right}, {"Left", UIFillDirection::Left},
+				{"Up", UIFillDirection::Up}, {"Down", UIFillDirection::Down} }).Tooltip("Where it goes as it fills.");
+
+		Register<UIButtonComponent>("UI Button")
+			.Field("Action", &UIButtonComponent::action).Tooltip("The game asks for this name: UISystem::WasClicked(context, \"Play\").")
+			.Field("Enabled", &UIButtonComponent::enabled)
+			.Field("Focus Color", &UIButtonComponent::focusColor, FieldHint::Color).Tooltip("Of the UI Image, when the mouse is over it or a key or a gamepad chose it.")
+			.Field("Pressed Color", &UIButtonComponent::pressedColor, FieldHint::Color)
+			.Field("Disabled Color", &UIButtonComponent::disabledColor, FieldHint::Color);
+
 		Register<ListenerComponent>("Listener")
 			.Field("Active", &ListenerComponent::active).Tooltip("3D sounds are heard from here. Without a listener: from the camera.");
 
@@ -472,6 +513,7 @@ namespace RS
 		case AssetKind::Sound:	return "sound";
 		case AssetKind::Prefab:	return "prefab";
 		case AssetKind::Material: return "material";
+		case AssetKind::Font: return "font";
 		}
 		return "unknown";
 	}

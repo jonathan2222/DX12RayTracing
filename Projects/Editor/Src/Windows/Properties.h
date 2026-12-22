@@ -24,6 +24,8 @@ namespace RSE
 		virtual void Render() override;
 
 	private:
+		// Common anchors, that keep the element where it is.
+		void DrawAnchorsButton(RS::Level& level, RS::ECS::Entity entity);
 		void DrawEntity(RS::Level& level, RS::ECS::Entity entity);
 		// The prefab that the entity comes from, and what can be done with the instance.
 		void DrawPrefab(RS::Level& level, RS::ECS::Entity entity, const RS::PrefabOverrides& overrides);

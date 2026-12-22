@@ -1,6 +1,7 @@
-// Sprites of a level (Scene/SpriteRenderer.cpp). Vertices are in world space; one draw per run of sprites that share a
-// texture. The same shader is used with and without a depth test.
-// The resources and values come from SpriteBindings in SpriteRenderer.cpp: viewProjection is a value of that struct.
+// Sprites, UI and text (Scene/SpriteRenderer.cpp). Vertices are in world space, or in the space of the UI; one draw per run
+// of them that share a texture. The same shader is used with and without a depth test.
+// The resources and values come from SpriteBindings in SpriteRenderer.cpp: viewProjection and distanceRange are values of
+// that struct.
 
 bindings SpriteBindings
 {
@@ -23,9 +24,31 @@ PSInput VertexMain(float3 position : POSITION, float4 color : COLOR, float2 uv :
     return result;
 }
 
+// How much of the pixel around 'texel' is inside of a letter. The atlas (Render/FontCache.h) has the distance to the edge.
+float GetTextCoverage(float2 texel, float2 texelsX, float2 texelsY)
+{
+    float2 atlasSize;
+    spriteTexture.GetDimensions(atlasSize.x, atlasSize.y);
+    // Four samples, since a small letter skips texels. The edge is as wide as what a sample stands for.
+    const float samplesPerTexel = 2.0 / max(0.5 * (length(texelsX) + length(texelsY)), 1e-6);
+    float coverage = 0.0;
+    for (int i = 0; i < 4; ++i)
+    {
+        const float2 offset = float2(i & 1, i >> 1) * 0.5 - 0.25;
+        const float2 uv = (texel + texelsX * offset.x + texelsY * offset.y) / atlasSize;
+        const float distance = (spriteTexture.SampleLevel(LinearClampSampler, uv, 0).r - 0.5) * distanceRange;
+        coverage += saturate(distance * samplesPerTexel + 0.5);
+    }
+    return coverage * 0.25;
+}
+
 float4 PixelMain(PSInput input) : SV_TARGET
 {
-    float4 color = spriteTexture.Sample(LinearClampSampler, input.uv) * input.color;
+    float4 color = input.color;
+    if (distanceRange > 0.0)
+        color.a *= GetTextCoverage(input.uv, ddx(input.uv), ddy(input.uv)); // 'uv' is in texels.
+    else
+        color *= spriteTexture.SampleGrad(LinearClampSampler, input.uv, ddx(input.uv), ddy(input.uv));
     clip(color.a - 1.0 / 255.0); // Fully transparent pixels write no depth, so sprites behind them still show.
     return color;
 }

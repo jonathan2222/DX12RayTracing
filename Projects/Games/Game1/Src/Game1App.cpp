@@ -16,7 +16,6 @@
 
 #include "Core/Console.h"
 
-#include "Graphics/TextRenderer.h"
 #include "Graphics/RenderCore.h"
 #include "Render/ImGuiRenderer.h"
 #include "Render/Renderer.h"
@@ -163,14 +162,14 @@ void Game1App::Tick(const RS::FrameStats& frameStats)
         }
     }
 
-    std::string score = RS::Utils::Format("Kills: {}", g_killCount);
-    RS::TextRenderer::Get()->RenderText(score, 50, (uint)(RS::Display::Get()->GetHeight() * 0.9f), 1.f, glm::vec3(0.f, 0.f, 1.f));
-    std::string health = RS::Utils::Format("Health: {}", m_PlayerCurrentHealth);
-    RS::TextRenderer::Get()->RenderText(health, 50, (uint)(RS::Display::Get()->GetHeight() * 0.9f - 50), 1.f, glm::vec3(0.f, 0.f, 1.f));
-    std::string bits = RS::Utils::Format("Bits: {}", g_BitCount);
-    RS::TextRenderer::Get()->RenderText(bits, 50, (uint)(RS::Display::Get()->GetHeight() * 0.9f - 100), 1.f, glm::vec3(0.f, 0.f, 1.f));
-
-    drawData.text = RS::TextRenderer::Get()->TakeRenderItems();
+    // In pixels from the top left corner.
+    const glm::mat4 toPicture = glm::translate(glm::mat4(1.f), glm::vec3(-1.f, 1.f, 0.f)) *
+        glm::scale(glm::mat4(1.f), glm::vec3(2.f / (float)m_pColorTarget->GetWidth(), -2.f / (float)m_pColorTarget->GetHeight(), 1.f));
+    drawData.text = m_TextRenderer.MakeList(toPicture);
+    const std::string text = RS::Utils::Format("Kills: {}\nHealth: {}\nBits: {}", g_killCount, m_PlayerCurrentHealth, g_BitCount);
+    drawData.text.AddText(RS::Renderer::Get()->GetFonts().Layout(text, {}),
+        glm::translate(glm::mat4(1.f), glm::vec3(50.f, (float)m_pColorTarget->GetHeight() * 0.06f, 0.f)), glm::vec4(0.f, 0.f, 1.f, 1.f));
+    drawData.text.Finish();
 
     auto pDrawData = std::make_shared<const DrawData>(std::move(drawData));
     RS::RenderGraph& graph = RS::Renderer::Get()->GetGraph();
@@ -180,7 +179,7 @@ void Game1App::Tick(const RS::FrameStats& frameStats)
         {
             builder.WriteRenderTarget(color);
             builder.Read(m_pQuadVertexBuffer, RS::RHI::ResourceState::VertexAndConstantBuffer);
-            RS::TextRenderer::Get()->DeclareReads(builder, pDrawData->text);
+            RS::SpriteRenderer::DeclareReads(builder, pDrawData->text);
         },
         [pDrawData, color, pEntities = m_pEntitiesPipeline, pPlayer = m_pPlayerPipeline, pQuad = m_pQuadVertexBuffer,
          numVertices = m_NumVertices](RS::RGContext& ctx)
@@ -192,7 +191,7 @@ void Game1App::Tick(const RS::FrameStats& frameStats)
             context.SetViewportAndScissor(0, 0, target.GetWidth(), target.GetHeight());
             DrawEntities(context, *pDrawData, pEntities, pQuad, numVertices);
             DrawPlayer(context, *pDrawData, pPlayer, pQuad, numVertices);
-            RS::TextRenderer::Get()->Render(context, ctx.GetRef(color), pDrawData->text);
+            RS::SpriteRenderer::Draw(context, pDrawData->text);
         });
 
     // Console and notifications on top.
@@ -239,6 +238,8 @@ void Game1App::Init()
     m_pEntitiesPipeline = CreatePipeline("Game/EntityShader.hlsl", "Game1 Entities Pipeline");
     m_pPlayerPipeline = CreatePipeline("Game/PlayerShader.hlsl", "Game1 Player Pipeline");
     RS_ASSERT(m_pEntitiesPipeline && m_pPlayerPipeline, "Game1: failed to create the pipelines. See the log for the reason.");
+
+    m_TextRenderer.Init(RS::Format::RGBA8_UNORM);
 
     // A quad, made of two triangles.
     struct Vertex

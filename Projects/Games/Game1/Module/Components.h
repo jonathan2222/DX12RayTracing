@@ -66,6 +66,25 @@ namespace Game1
 		float timer = 0.f;
 	};
 
+	// What the HudSystem fills in. None of it has to exist.
+	struct HudComponent
+	{
+		RS::EntityRef kills;			// Texts.
+		RS::EntityRef health;
+		RS::EntityRef bits;
+		RS::EntityRef healthBar;
+		float fullHealth = 100.f;
+		RS::EntityRef gameOver;			// Shown when the player is dead.
+		RS::EntityRef result;			// The text there with the score.
+	};
+
+	// Where the buttons with the actions "Play" and "Menu" go. "Quit" ends the game.
+	struct MenuComponent
+	{
+		std::string playLevel;			// None: this level, from its beginning.
+		std::string menuLevel;
+	};
+
 	// The player touches the entity, which is highlighted. Added and removed by the CombatSystem.
 	struct TouchedComponent
 	{

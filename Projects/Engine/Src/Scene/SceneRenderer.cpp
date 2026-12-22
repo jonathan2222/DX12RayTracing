@@ -2,8 +2,8 @@
 #include "Scene/SceneRenderer.h"
 
 #include "Graphics/RenderCore.h"
-#include "Graphics/TextRenderer.h"
 #include "Profiler/Profiler.h"
+#include "Scene/UI.h"
 
 namespace RS
 {
@@ -14,28 +14,6 @@ namespace RS
 			RSE_TEXTURE_BINDING(hdr);
 			RSE_SCALAR_BINDING(float, exposure);
 		};
-
-		std::vector<TextRenderer::RenderItem> MakeTextItems(const GameText& text, float width, float height)
-		{
-			std::vector<TextRenderer::RenderItem> items;
-			items.reserve(text.GetItems().size());
-			for (const GameText::Item& item : text.GetItems())
-			{
-				TextRenderer::RenderItem renderItem;
-				renderItem.text = item.text;
-				renderItem.scale = item.style.size / TextRenderer::FontSize * height / 1080.f;
-				renderItem.x = item.style.position.x * width;
-				renderItem.y = (1.f - item.style.position.y) * height; // From the bottom.
-				if (item.style.align != GameText::Align::Left)
-				{
-					const float textWidth = TextRenderer::Get()->MeasureText(item.text, renderItem.scale);
-					renderItem.x -= item.style.align == GameText::Align::Center ? textWidth * 0.5f : textWidth;
-				}
-				renderItem.color = Color::ToColor32(item.style.color);
-				items.push_back(std::move(renderItem));
-			}
-			return items;
-		}
 	}
 
 	void SceneRenderer::Init(Format colorFormat, Format depthFormat)
@@ -77,7 +55,7 @@ namespace RS
 		std::vector<MeshView> meshViews;
 		for (const SceneTarget& target : targets)
 		{
-			if (pLevel && target.view)
+			if (pLevel && target.view && target.drawLevel)
 				meshViews.push_back({ target.view->GetViewProjection(), target.view->depthSorted && target.pDepth });
 		}
 		std::vector<std::shared_ptr<const MeshDrawList>> meshLists;
@@ -89,7 +67,7 @@ namespace RS
 		{
 			if (!target.pColor)
 			{
-				if (pLevel && target.view)
+				if (pLevel && target.view && target.drawLevel)
 					++meshView;
 				continue;
 			}
@@ -101,7 +79,7 @@ namespace RS
 			glm::vec3 clearColor(0.f);
 			if (target.view)
 				clearColor = target.view->clearColor;
-			if (pLevel && target.view)
+			if (pLevel && target.view && target.drawLevel)
 			{
 				depthTest = meshViews[meshView].depthTest;
 				pMeshes = meshLists[meshView++];
@@ -116,10 +94,13 @@ namespace RS
 				pSprites = std::make_shared<const SpriteDrawList>(m_SpriteRenderer.Extract(*pLevel, target.view->GetViewProjection(), options));
 			}
 
-			std::shared_ptr<const std::vector<TextRenderer::RenderItem>> pText;
-			if (target.pText && !target.pText->GetItems().empty())
-				pText = std::make_shared<const std::vector<TextRenderer::RenderItem>>(
-					MakeTextItems(*target.pText, (float)target.pColor->GetWidth(), (float)target.pColor->GetHeight()));
+			std::shared_ptr<const SpriteDrawList> pUI;
+			if (pLevel && target.ui)
+			{
+				const UILayout layout = UI::MakeLayout(*pLevel, target.ui->pictureSize, target.ui->shown);
+				if (!layout.items.empty())
+					pUI = std::make_shared<const SpriteDrawList>(m_SpriteRenderer.ExtractUI(*pLevel, layout, target.ui->viewProjection.value_or(UI::GetProjection(layout))));
+			}
 
 			// The meshes, in HDR. They clear the depth and leave theirs for the sprites.
 			const bool hasMeshes = pMeshes && !pMeshes->IsEmpty() && m_pTonemapPipeline;
@@ -162,10 +143,10 @@ namespace RS
 						SpriteRenderer::DeclareReads(builder, *pSprites);
 					if (hasMeshes)
 						data.hdr = builder.Read(meshPass.color);
-					if (pText)
-						TextRenderer::Get()->DeclareReads(builder, *pText);
+					if (pUI)
+						SpriteRenderer::DeclareReads(builder, *pUI);
 				},
-				[pSprites, pText, clearColor, pTonemapPipeline = m_pTonemapPipeline, exposure = pLevel ? std::exp2(pLevel->GetSettings().lighting.exposure) : 1.f,
+				[pSprites, pUI, clearColor, pTonemapPipeline = m_pTonemapPipeline, exposure = pLevel ? std::exp2(pLevel->GetSettings().lighting.exposure) : 1.f,
 					width = target.pColor->GetWidth(), height = target.pColor->GetHeight()](const PassData& data, RGContext& ctx)
 				{
 					RHI::CommandContext& context = ctx.GetCommandContext();
@@ -191,8 +172,11 @@ namespace RS
 					context.SetViewportAndScissor(0, 0, width, height);
 					if (pSprites)
 						SpriteRenderer::Draw(context, *pSprites);
-					if (pText)
-						TextRenderer::Get()->Render(context, ctx.GetRef(data.color), *pText);
+					if (pUI && !pUI->IsEmpty())
+					{
+						context.SetRenderTarget(&color, nullptr);
+						SpriteRenderer::Draw(context, *pUI);
+					}
 				});
 		}
 	}

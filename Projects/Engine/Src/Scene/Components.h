@@ -123,6 +123,74 @@ namespace RS
 		bool		active = true;
 	};
 
+	enum class TextAlign : uint8 { Left, Center, Right };
+	enum class TextVerticalAlign : uint8 { Top, Middle, Bottom };
+
+	// Text. On an entity with a UIElementComponent it is in that rectangle, and lengths are its. On any other it is in the
+	// world, flat in the entity's local XY plane like a sprite, and lengths are world units.
+	struct TextComponent
+	{
+		std::string	text = "Text";					// UTF-8, with '\n' between lines.
+		std::string	font;							// File in the Fonts asset folder. Empty: the default font.
+		float		size = 48.f;					// The height of the font.
+		glm::vec4	color = glm::vec4(1.f);
+		// In the world: where the entity is in the text.
+		TextAlign	align = TextAlign::Center;
+		TextVerticalAlign verticalAlign = TextVerticalAlign::Middle;
+		bool		wrap = false;					// Breaks lines to fit in the element, or in wrapWidth.
+		float		wrapWidth = 600.f;				// Only in the world.
+		float		lineSpacing = 1.f;
+		bool		visible = true;
+	};
+
+	// Makes the entity a part of the game's UI: a rectangle in that of its parent, or in the picture if the parent is no UI
+	// (Scene/UI.h). Y goes down. The entity's transform is not used.
+	struct UIElementComponent
+	{
+		glm::vec2	anchorMin = glm::vec2(0.5f);	// The part of the parent that it follows: (0, 0) is the parent's top left
+		glm::vec2	anchorMax = glm::vec2(0.5f);	// corner and (1, 1) its bottom right one.
+		glm::vec2	pivot = glm::vec2(0.5f);		// The point of the element that 'position' places.
+		glm::vec2	position = glm::vec2(0.f);		// From the same point of the anchors' rectangle.
+		glm::vec2	size = glm::vec2(200.f, 60.f);	// How much larger than the anchors' rectangle.
+		bool		visible = true;					// So are its descendants.
+		bool		blocksInput = false;			// What is behind it cannot be clicked, nor chosen with keys or a gamepad.
+	};
+
+	struct UIImageComponent
+	{
+		std::string	texture;						// File in the Textures asset folder. Empty: plain color.
+		glm::vec4	color = glm::vec4(1.f);			// Multiplied with the texture.
+	};
+
+	enum class UIFillDirection : uint8 { Right, Left, Up, Down };
+
+	// Fills a part of the element. Its background is a UIImageComponent.
+	struct UIProgressBarComponent
+	{
+		float		value = 1.f;					// 0: empty. 1: full.
+		glm::vec4	color = glm::vec4(0.25f, 0.65f, 0.35f, 1.f);
+		std::string	texture;						// It is uncovered, not stretched.
+		UIFillDirection direction = UIFillDirection::Right;
+	};
+
+	// Can be clicked (Scene/UISystem.h). The colors replace that of the UIImageComponent.
+	struct UIButtonComponent
+	{
+		std::string	action;							// For UISystem::WasClicked. Buttons can share one.
+		bool		enabled = true;
+		glm::vec4	focusColor = glm::vec4(0.30f, 0.45f, 0.75f, 1.f);	// The mouse is over it, or the keys went to it.
+		glm::vec4	pressedColor = glm::vec4(0.20f, 0.30f, 0.55f, 1.f);
+		glm::vec4	disabledColor = glm::vec4(0.15f, 0.15f, 0.15f, 0.6f);
+	};
+
+	// Written by the UISystem while the level plays.
+	struct UIButtonStateComponent
+	{
+		bool hasFocus = false;
+		bool isPressed = false;
+		bool wasClicked = false;	// In this frame.
+	};
+
 	// What the player can see the level through (Scene/Camera.h). It looks along the entity's -Z axis with +Y up; the
 	// entity's scale does not matter.
 	struct CameraComponent

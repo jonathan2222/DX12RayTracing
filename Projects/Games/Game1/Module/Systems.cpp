@@ -8,6 +8,7 @@
 #include "Scene/Camera.h"
 #include "Scene/Level.h"
 #include "Scene/SceneManager.h"
+#include "Scene/UISystem.h"
 #include "Utils/Utils.h"
 
 namespace Game1
@@ -21,7 +22,6 @@ namespace Game1
 		constexpr float BitSpread = 108.f;		// The speed of bits away from the enemy that left them.
 		constexpr float BitFriction = 1.25f;
 		constexpr float StopSpeed = 4.f;		// Slower than this, friction stops it.
-
 
 		// The nearest point that the player of the game can see.
 		glm::vec2 KeepInPicture(const Level& level, const glm::vec2& position)
@@ -247,7 +247,6 @@ namespace Game1
 
 	void HudSystem::Update(const ECS::SystemContext& context)
 	{
-		SceneManager* pScenes = SceneManager::Get();
 		const Score score = GetScore();
 		bool isGameOver = false;
 		float health = 0.f;
@@ -257,20 +256,38 @@ namespace Game1
 				isGameOver = component.health <= 0.f;
 			});
 
-		GameText& text = pScenes->GetText();
-		const glm::vec3 color(0.35f, 0.55f, 1.f);
-		text.Draw(std::format("Kills: {}", score.kills), { .position = { 0.026f, 0.1f }, .color = color });
-		text.Draw(std::format("Health: {:.0f}", health), { .position = { 0.026f, 0.146f }, .color = color });
-		text.Draw(std::format("Bits: {}", score.bits), { .position = { 0.026f, 0.193f }, .color = color });
+		const auto setText = [&](EntityRef ref, const std::string& text)
+			{
+				if (TextComponent* pText = context.registry.TryGet<TextComponent>(context.pLevel->Resolve(ref)))
+					pText->text = text;
+			};
+		context.registry.Each<HudComponent>([&](ECS::Entity, HudComponent& hud)
+			{
+				setText(hud.kills, std::format("Kills: {}", score.kills));
+				setText(hud.health, std::format("{:.0f}", health));
+				setText(hud.bits, std::format("Bits: {}", score.bits));
+				setText(hud.result, std::format("{} kills, {} bits", score.kills, score.bits));
+				if (UIProgressBarComponent* pBar = context.registry.TryGet<UIProgressBarComponent>(context.pLevel->Resolve(hud.healthBar)))
+					pBar->value = health / std::max(hud.fullHealth, 1.f);
+				if (UIElementComponent* pGameOver = context.registry.TryGet<UIElementComponent>(context.pLevel->Resolve(hud.gameOver)))
+					pGameOver->visible = isGameOver;
+			});
+	}
 
-		if (!isGameOver)
-			return;
-		text.Draw("Game Over", { .position = { 0.5f, 0.47f }, .size = 120.f, .align = GameText::Align::Center });
-		text.Draw("Press " + InputActions::GetBindingText("Restart") + " to play again", { .position = { 0.5f, 0.55f }, .align = GameText::Align::Center });
-		if (InputActions::WasPressed("Restart"))
-		{
-			pScenes->GetGameState().Get<Score>() = {}; // The game state is kept when a level is loaded.
-			pScenes->RequestLevel(pScenes->GetActiveLevelPath());
-		}
+	void MenuSystem::Update(const ECS::SystemContext& context)
+	{
+		SceneManager* pScenes = SceneManager::Get();
+		context.registry.Each<MenuComponent>([&](ECS::Entity, MenuComponent& menu)
+			{
+				if (UISystem::WasClicked(context, "Play"))
+				{
+					GetScore() = {}; // The game state is kept when a level is loaded.
+					pScenes->RequestLevel(menu.playLevel.empty() ? pScenes->GetActiveLevelPath() : menu.playLevel);
+				}
+				else if (UISystem::WasClicked(context, "Menu"))
+					pScenes->RequestLevel(menu.menuLevel);
+			});
+		if (UISystem::WasClicked(context, "Quit"))
+			pScenes->RequestQuit();
 	}
 }

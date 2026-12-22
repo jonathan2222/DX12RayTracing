@@ -61,7 +61,7 @@ These are the defaults this roadmap uses. Change them here if needed.
 | 10 | [Physics](#10-physics) | 2, 7 | L | [Done](Plans/10-physics.md) |
 | 11 | [Lights and materials](#11-lights-and-materials) | 4, 7 | L | [Done](Plans/11-lights-and-materials.md) |
 | 12 | [Audio components](#12-audio-components) | 4, 7 | M | [Done](Plans/12-audio-components.md) |
-| 13 | [Game UI and text](#13-game-ui-and-text) | 4, 7, 9 | L | Not started |
+| 13 | [Game UI and text](#13-game-ui-and-text) | 4, 7, 9 | L | [Done](Plans/13-game-ui-and-text.md) |
 | | **Part C: a comfortable editor, and shipping** | | | |
 | 14 | [Asset browser](#14-asset-browser) | 1 | L | Not started |
 | 15 | [Multi-select, copy and paste](#15-multi-select-copy-and-paste) | 7 | M | Not started |
@@ -318,7 +318,7 @@ Do Part A in order. In Part B, step 7 comes first and the rest follow what the g
 
 ### 13. Game UI and text
 
-> Plan this step more thoroughly before implementing it.
+> Detailed plan: [Plans/13-game-ui-and-text.md](Plans/13-game-ui-and-text.md).
 
 **Goal:** a HUD and menus made in the editor.
 
@@ -583,3 +583,15 @@ Not needed for a first game. Each needs its own place in the roadmap, and its ow
 **Left out**
 - Volumes that are saved for the player, until there is a menu to set them.
 - Reverb and other effects, sounds behind walls, music that goes on across levels, random variations, and ogg files.
+
+### Step 13: Game UI and text (December 2026)
+
+**Built:** as [planned](Plans/13-game-ui-and-text.md). A Text component shows text in the level, or on the screen together with a UI Element, which has anchors, a position and a size in pixels of a 1920 x 1080 picture. UI Image, UI Progress Bar and UI Button are components of the same entity. `UISystem::WasClicked(context, "Play")` tells the game about a click with the mouse, a key or a gamepad; what the UI uses, the input actions do not see. The Canvas has a UI view to select, move and resize elements, and menus to add them; Properties has common anchors. `SceneManager::RequestQuit` ends the game, or play in the editor. Letters are kept as distance fields in one atlas (`FontCache`), so text is smooth at every size and readable at 720p and 4K. Letters several hundred pixels high get slightly rounded corners. `TextRenderer` and `GameText` are gone. Game1 starts in `Menu.level.json`, and its HUD and game over screen are entities in `Main.level.json`. `ui.state` lists the UI for the remote control.
+
+**Changed along the way**
+- A drag in the UI view moves the selected element, also when another one is on top of it; a click without a drag selects the one on top. Without this the label of a bar was moved instead of the bar.
+- An element that shows nothing, such as a group, is selected in the Hierarchy only. The HUD's group covers the whole picture and took every click.
+
+**Left out**
+- Sliders, check boxes, text fields, scrolling, lists that place their elements, and animation.
+- Images whose corners keep their size, outlines and shadows, several styles in one text, and scripts that are written from right to left or join their letters.

@@ -5,6 +5,9 @@
 #include "Profiler/Profiler.h"
 #include "Render/Renderer.h"
 #include "Scene/Systems.h"
+#include "Scene/UI.h"
+
+#include <glm/gtc/matrix_transform.hpp>
 
 namespace RS
 {
@@ -16,8 +19,51 @@ namespace RS
 		struct SpriteBindings : public RHI::ShaderBindings
 		{
 			RSE_SCALAR_BINDING(glm::mat4, viewProjection);
+			RSE_SCALAR_BINDING(float, distanceRange);	// Text: how many texels the atlas's 0 to 1 are. 0: not text.
 			RSE_TEXTURE_BINDING(spriteTexture);
 		};
+	}
+
+	void SpriteDrawList::AddQuad(const RHI::Ref<RHI::Texture>& pTexture, const glm::mat4& toWorld, const glm::vec2& min, const glm::vec2& max,
+		const glm::vec4& color, const glm::vec2& uvMin, const glm::vec2& uvMax)
+	{
+		if (batches.empty() || batches.back().pTexture != pTexture)
+			batches.push_back({ pTexture, (uint32)vertices.size(), 0 });
+		static const glm::vec2 s_Corners[6] = { {0.f, 1.f}, {1.f, 1.f}, {1.f, 0.f}, {0.f, 1.f}, {1.f, 0.f}, {0.f, 0.f} };
+		for (const glm::vec2& corner : s_Corners)
+			vertices.push_back({ glm::vec3(toWorld * glm::vec4(glm::mix(min, max, corner), 0.f, 1.f)), color, glm::mix(uvMin, uvMax, corner) });
+		batches.back().vertexCount += 6;
+	}
+
+	void SpriteDrawList::AddRectangle(const RHI::Ref<RHI::Texture>& pTexture, const glm::mat4& toWorld, const glm::vec2& min, const glm::vec2& max,
+		const glm::vec4& color, const glm::vec2& uvMin, const glm::vec2& uvMax)
+	{
+		if (!pTexture)
+			return;
+		AddQuad(pTexture, toWorld, min, max, color, uvMin, uvMax);
+		++spriteCount;
+	}
+
+	void SpriteDrawList::AddText(const TextLayout& text, const glm::mat4& toWorld, const glm::vec4& color)
+	{
+		for (const TextLayout::Glyph& glyph : text.glyphs)
+			AddQuad(nullptr, toWorld, glyph.min, glyph.max, color, glyph.uvMin, glyph.uvMax);
+		if (!text.glyphs.empty())
+			++spriteCount;
+	}
+
+	void SpriteDrawList::Finish()
+	{
+		const bool hasText = std::any_of(batches.begin(), batches.end(), [](const Batch& batch) { return !batch.pTexture; });
+		pFontAtlas = hasText ? Renderer::Get()->GetFonts().GetAtlas() : nullptr;
+	}
+
+	WorldText MakeWorldText(const TextComponent& text)
+	{
+		WorldText result;
+		result.layout = Renderer::Get()->GetFonts().Layout(text.text, UI::MakeTextStyle(text, text.wrap ? text.wrapWidth : 0.f));
+		result.topLeft = result.layout.size * glm::vec2(-UI::GetFraction(text.align), UI::GetFraction(text.verticalAlign));
+		return result;
 	}
 
 	bool SpriteRenderer::Init(Format targetFormat, Format depthFormat)
@@ -85,19 +131,24 @@ namespace RS
 		RS_PROFILE_SCOPE_G("Scene", "Extract Sprites", 0);
 		const ECS::Registry& registry = level.GetRegistry();
 
-		// The visible sprites, in draw order.
-		struct Item { const SpriteComponent* pSprite; glm::mat4 world; float depth; };
+		// The visible sprites and texts, in draw order.
+		struct Item { const SpriteComponent* pSprite; const TextComponent* pText; glm::mat4 world; float depth; };
 		std::vector<Item> items;
 		level.ForEachInDrawOrder([&](ECS::Entity entity, const Layer& layer, uint32)
 			{
 				if (!layer.visible)
 					return;
 				const SpriteComponent* pSprite = registry.TryGet<SpriteComponent>(entity);
-				if (!pSprite || !pSprite->visible || pSprite->color.a <= 0.f)
+				if (pSprite && (!pSprite->visible || pSprite->color.a <= 0.f))
+					pSprite = nullptr;
+				const TextComponent* pText = registry.TryGet<TextComponent>(entity);
+				if (pText && (!pText->visible || pText->color.a <= 0.f || pText->text.empty() || registry.Has<UIElementComponent>(entity)))
+					pText = nullptr;
+				if (!pSprite && !pText)
 					return;
 				const glm::mat4 world = GetRenderMatrix(registry, entity);
 				const float depth = glm::dot(glm::vec3(world[3]) - options.cameraPosition, options.cameraForward);
-				items.push_back({ pSprite, world, depth });
+				items.push_back({ pSprite, pText, world, depth });
 			});
 
 		const bool backToFront = options.order == SpriteRenderOptions::Order::BackToFront;
@@ -110,29 +161,74 @@ namespace RS
 		list.vertices.reserve(items.size() * 6);
 		TextureCache& textures = Renderer::Get()->GetTextures();
 
-		// Build the vertices, and the runs of sprites that share a texture.
-		static const glm::vec2 corners[6] = { {-0.5f, -0.5f}, {0.5f, -0.5f}, {0.5f, 0.5f}, {-0.5f, -0.5f}, {0.5f, 0.5f}, {-0.5f, 0.5f} };
+		// Build the vertices, and the runs of sprites that share a texture. Texture rows and text go down, Y goes up.
 		for (const Item& item : items)
 		{
-			const SpriteComponent* pSprite = item.pSprite;
-			const RHI::Ref<RHI::Texture>& pTexture = pSprite->texture.empty() ? textures.GetWhite() : textures.Get(pSprite->texture);
-			if (list.batches.empty() || list.batches.back().pTexture != pTexture)
-				list.batches.push_back({ pTexture, (uint32)list.vertices.size(), 0 });
-
-			for (const glm::vec2& corner : corners)
+			if (const SpriteComponent* pSprite = item.pSprite)
 			{
-				SpriteVertex vertex;
-				vertex.position = glm::vec3(item.world * glm::vec4(corner * pSprite->size, 0.f, 1.f));
-				vertex.color = pSprite->color;
-				vertex.uv = glm::vec2(corner.x + 0.5f, 0.5f - corner.y); // Texture rows go down, Y goes up.
-				list.vertices.push_back(vertex);
+				const glm::vec2 topLeft = pSprite->size * glm::vec2(-0.5f, 0.5f);
+				list.AddRectangle(pSprite->texture.empty() ? textures.GetWhite() : textures.Get(pSprite->texture), item.world, topLeft, -topLeft, pSprite->color);
 			}
-			list.batches.back().vertexCount += 6;
-			++list.spriteCount;
+			if (item.pText)
+			{
+				const WorldText text = MakeWorldText(*item.pText);
+				const glm::mat4 toWorld = item.world * glm::translate(glm::mat4(1.f), glm::vec3(text.topLeft, 0.f)) * glm::scale(glm::mat4(1.f), glm::vec3(1.f, -1.f, 1.f));
+				list.AddText(text.layout, toWorld, item.pText->color);
+			}
 		}
+		list.Finish();
 
 		m_LastSpriteCount = list.spriteCount;
 		m_LastDrawCount = (uint32)list.batches.size();
+		return list;
+	}
+
+	SpriteDrawList SpriteRenderer::MakeList(const glm::mat4& viewProjection) const
+	{
+		SpriteDrawList list;
+		list.pPipeline = m_pPipeline;
+		list.viewProjection = viewProjection;
+		return list;
+	}
+
+	SpriteDrawList SpriteRenderer::ExtractUI(const Level& level, const UILayout& layout, const glm::mat4& viewProjection) const
+	{
+		SpriteDrawList list = MakeList(viewProjection);
+		if (!m_pPipeline)
+			return list;
+
+		RS_PROFILE_SCOPE_G("Scene", "Extract UI", 0);
+		const ECS::Registry& registry = level.GetRegistry();
+		TextureCache& textures = Renderer::Get()->GetTextures();
+		const auto getTexture = [&](const std::string& name) -> const RHI::Ref<RHI::Texture>& { return name.empty() ? textures.GetWhite() : textures.Get(name); };
+		const glm::mat4 identity(1.f);
+		for (const UILayout::Item& item : layout.items)
+		{
+			if (!item.isVisible)
+				continue;
+			const UIRect& rect = item.rect;
+			const glm::vec2 size = rect.GetSize();
+			const UIButtonComponent* pButton = registry.TryGet<UIButtonComponent>(item.entity);
+			if (const UIImageComponent* pImage = registry.TryGet<UIImageComponent>(item.entity); pImage && size.x > 0.f && size.y > 0.f)
+			{
+				const glm::vec4 color = pButton ? UI::GetButtonColor(*pButton, registry.TryGet<UIButtonStateComponent>(item.entity), pImage->color) : pImage->color;
+				if (color.a > 0.f)
+					list.AddRectangle(getTexture(pImage->texture), identity, rect.min, rect.max, color);
+			}
+			if (const UIProgressBarComponent* pBar = registry.TryGet<UIProgressBarComponent>(item.entity); pBar && pBar->color.a > 0.f)
+			{
+				const UIRect filled = UI::GetFilledPart(*pBar, rect);
+				if (filled.GetSize().x > 0.f && filled.GetSize().y > 0.f)
+					list.AddRectangle(getTexture(pBar->texture), identity, filled.min, filled.max, pBar->color, (filled.min - rect.min) / size, (filled.max - rect.min) / size);
+			}
+			if (const TextComponent* pText = registry.TryGet<TextComponent>(item.entity); pText && pText->visible && pText->color.a > 0.f && !pText->text.empty())
+			{
+				const TextLayout text = Renderer::Get()->GetFonts().Layout(pText->text, UI::MakeTextStyle(*pText, pText->wrap ? size.x : 0.f));
+				const glm::vec2 position = rect.min + (size - text.size) * glm::vec2(UI::GetFraction(pText->align), UI::GetFraction(pText->verticalAlign));
+				list.AddText(text, glm::translate(identity, glm::vec3(position, 0.f)), pText->color);
+			}
+		}
+		list.Finish();
 		return list;
 	}
 
@@ -148,7 +244,11 @@ namespace RS
 		bindings.viewProjection = list.viewProjection;
 		for (const SpriteDrawList::Batch& batch : list.batches)
 		{
-			bindings.spriteTexture = batch.pTexture.get();
+			RHI::Texture* pTexture = batch.pTexture ? batch.pTexture.get() : list.pFontAtlas.get();
+			if (!pTexture)
+				continue;
+			bindings.spriteTexture = pTexture;
+			bindings.distanceRange = batch.pTexture ? 0.f : (float)FontCache::Spread * 2.f;
 			context.SetBindings(bindings);
 			context.Draw(batch.vertexCount, batch.firstVertex);
 		}
@@ -159,6 +259,11 @@ namespace RS
 		if (list.IsEmpty())
 			return;
 		for (const SpriteDrawList::Batch& batch : list.batches)
-			builder.Read(batch.pTexture);
+		{
+			if (batch.pTexture)
+				builder.Read(batch.pTexture);
+		}
+		if (list.pFontAtlas)
+			builder.Read(list.pFontAtlas);
 	}
 }

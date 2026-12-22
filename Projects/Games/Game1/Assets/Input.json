@@ -23,18 +23,6 @@
 			],
 			"name": "Move",
 			"type": "Axis2D"
-		},
-		{
-			"bindings": [
-				{
-					"input": "Key/Space"
-				},
-				{
-					"input": "Gamepad/A"
-				}
-			],
-			"name": "Restart",
-			"type": "Button"
 		}
 	],
 	"format": "RSInput",

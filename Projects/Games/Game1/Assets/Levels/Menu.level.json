@@ -1,0 +1,485 @@
+{
+	"format": "RSLevel",
+	"layers": [
+		{
+			"entities": [
+				{
+					"components": {
+						"Camera": {
+							"Active": true,
+							"Clear Color": [
+								0.019999999552965164,
+								0.019999999552965164,
+								0.019999999552965164
+							],
+							"Far": 10000.0,
+							"Field Of View": 60.0,
+							"Near": 0.10000000149011612,
+							"Orthographic": true,
+							"Orthographic Size": 1080.0,
+							"Priority": 0
+						},
+						"Transform": {
+							"Position": [
+								0.0,
+								0.0,
+								1000.0
+							],
+							"Rotation": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						}
+					},
+					"id": 4200000000000001,
+					"name": "Camera"
+				}
+			],
+			"locked": false,
+			"name": "Scene",
+			"visible": true
+		},
+		{
+			"entities": [
+				{
+					"children": [
+						{
+							"components": {
+								"Text": {
+									"Align": "Center",
+									"Color": [
+										0.3499999940395355,
+										0.550000011920929,
+										1.0,
+										1.0
+									],
+									"Font": "",
+									"Line Spacing": 1.0,
+									"Size": 170.0,
+									"Text": "Game1",
+									"Vertical Align": "Middle",
+									"Visible": true,
+									"Wrap": false,
+									"Wrap Width": 600.0
+								},
+								"Transform": {
+									"Position": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Rotation": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Scale": [
+										1.0,
+										1.0,
+										1.0
+									]
+								},
+								"UI Element": {
+									"Anchor Max": [
+										0.5,
+										0.5
+									],
+									"Anchor Min": [
+										0.5,
+										0.5
+									],
+									"Blocks Input": false,
+									"Pivot": [
+										0.5,
+										0.5
+									],
+									"Position": [
+										0.0,
+										-210.0
+									],
+									"Size": [
+										1400.0,
+										190.0
+									],
+									"Visible": true
+								}
+							},
+							"id": 4200000000000002,
+							"name": "Title"
+						},
+						{
+							"children": [
+								{
+									"components": {
+										"Text": {
+											"Align": "Center",
+											"Color": [
+												1.0,
+												1.0,
+												1.0,
+												1.0
+											],
+											"Font": "",
+											"Line Spacing": 1.0,
+											"Size": 44.0,
+											"Text": "Play",
+											"Vertical Align": "Middle",
+											"Visible": true,
+											"Wrap": false,
+											"Wrap Width": 600.0
+										},
+										"Transform": {
+											"Position": [
+												0.0,
+												0.0,
+												0.0
+											],
+											"Rotation": [
+												0.0,
+												0.0,
+												0.0
+											],
+											"Scale": [
+												1.0,
+												1.0,
+												1.0
+											]
+										},
+										"UI Element": {
+											"Anchor Max": [
+												1.0,
+												1.0
+											],
+											"Anchor Min": [
+												0.0,
+												0.0
+											],
+											"Blocks Input": false,
+											"Pivot": [
+												0.5,
+												0.5
+											],
+											"Position": [
+												0.0,
+												0.0
+											],
+											"Size": [
+												0.0,
+												0.0
+											],
+											"Visible": true
+										}
+									},
+									"id": 4200000000000003,
+									"name": "Label"
+								}
+							],
+							"components": {
+								"Transform": {
+									"Position": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Rotation": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Scale": [
+										1.0,
+										1.0,
+										1.0
+									]
+								},
+								"UI Button": {
+									"Action": "Play",
+									"Disabled Color": [
+										0.15000000596046448,
+										0.15000000596046448,
+										0.15000000596046448,
+										0.6000000238418579
+									],
+									"Enabled": true,
+									"Focus Color": [
+										0.30000001192092896,
+										0.44999998807907104,
+										0.75,
+										1.0
+									],
+									"Pressed Color": [
+										0.20000000298023224,
+										0.30000001192092896,
+										0.550000011920929,
+										1.0
+									]
+								},
+								"UI Element": {
+									"Anchor Max": [
+										0.5,
+										0.5
+									],
+									"Anchor Min": [
+										0.5,
+										0.5
+									],
+									"Blocks Input": false,
+									"Pivot": [
+										0.5,
+										0.5
+									],
+									"Position": [
+										0.0,
+										0.0
+									],
+									"Size": [
+										420.0,
+										90.0
+									],
+									"Visible": true
+								},
+								"UI Image": {
+									"Color": [
+										0.11999999731779099,
+										0.17000000178813934,
+										0.30000001192092896,
+										1.0
+									],
+									"Texture": ""
+								}
+							},
+							"id": 4200000000000004,
+							"name": "Play"
+						},
+						{
+							"children": [
+								{
+									"components": {
+										"Text": {
+											"Align": "Center",
+											"Color": [
+												1.0,
+												1.0,
+												1.0,
+												1.0
+											],
+											"Font": "",
+											"Line Spacing": 1.0,
+											"Size": 44.0,
+											"Text": "Quit",
+											"Vertical Align": "Middle",
+											"Visible": true,
+											"Wrap": false,
+											"Wrap Width": 600.0
+										},
+										"Transform": {
+											"Position": [
+												0.0,
+												0.0,
+												0.0
+											],
+											"Rotation": [
+												0.0,
+												0.0,
+												0.0
+											],
+											"Scale": [
+												1.0,
+												1.0,
+												1.0
+											]
+										},
+										"UI Element": {
+											"Anchor Max": [
+												1.0,
+												1.0
+											],
+											"Anchor Min": [
+												0.0,
+												0.0
+											],
+											"Blocks Input": false,
+											"Pivot": [
+												0.5,
+												0.5
+											],
+											"Position": [
+												0.0,
+												0.0
+											],
+											"Size": [
+												0.0,
+												0.0
+											],
+											"Visible": true
+										}
+									},
+									"id": 4200000000000005,
+									"name": "Label"
+								}
+							],
+							"components": {
+								"Transform": {
+									"Position": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Rotation": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Scale": [
+										1.0,
+										1.0,
+										1.0
+									]
+								},
+								"UI Button": {
+									"Action": "Quit",
+									"Disabled Color": [
+										0.15000000596046448,
+										0.15000000596046448,
+										0.15000000596046448,
+										0.6000000238418579
+									],
+									"Enabled": true,
+									"Focus Color": [
+										0.30000001192092896,
+										0.44999998807907104,
+										0.75,
+										1.0
+									],
+									"Pressed Color": [
+										0.20000000298023224,
+										0.30000001192092896,
+										0.550000011920929,
+										1.0
+									]
+								},
+								"UI Element": {
+									"Anchor Max": [
+										0.5,
+										0.5
+									],
+									"Anchor Min": [
+										0.5,
+										0.5
+									],
+									"Blocks Input": false,
+									"Pivot": [
+										0.5,
+										0.5
+									],
+									"Position": [
+										0.0,
+										110.0
+									],
+									"Size": [
+										420.0,
+										90.0
+									],
+									"Visible": true
+								},
+								"UI Image": {
+									"Color": [
+										0.11999999731779099,
+										0.17000000178813934,
+										0.30000001192092896,
+										1.0
+									],
+									"Texture": ""
+								}
+							},
+							"id": 4200000000000006,
+							"name": "Quit"
+						}
+					],
+					"components": {
+						"Menu": {
+							"Menu Level": "",
+							"Play Level": "Main.level.json"
+						},
+						"Transform": {
+							"Position": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Rotation": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						},
+						"UI Element": {
+							"Anchor Max": [
+								1.0,
+								1.0
+							],
+							"Anchor Min": [
+								0.0,
+								0.0
+							],
+							"Blocks Input": false,
+							"Pivot": [
+								0.5,
+								0.5
+							],
+							"Position": [
+								0.0,
+								0.0
+							],
+							"Size": [
+								0.0,
+								0.0
+							],
+							"Visible": true
+						}
+					},
+					"id": 4200000000000007,
+					"name": "Main Menu"
+				}
+			],
+			"locked": false,
+			"name": "UI",
+			"visible": true
+		}
+	],
+	"name": "Menu",
+	"settings": {
+		"dimension": "2D",
+		"gravity": [
+			0.0,
+			-9.8100004196167,
+			0.0
+		],
+		"lighting": {
+			"Ambient Intensity": 0.25,
+			"Exposure": 0.0,
+			"Ground Color": [
+				0.6200000047683716,
+				0.5799999833106995,
+				0.5400000214576721
+			],
+			"Sky Color": [
+				0.8600000143051147,
+				0.9200000166893005,
+				1.0
+			]
+		}
+	},
+	"version": 3
+}

@@ -37,11 +37,20 @@ namespace Game1
 		void FixedUpdate(const RS::ECS::SystemContext& context) override;
 	};
 
-	// The score, game over, and starting again.
+	// Shows the health and the score, and game over.
 	class HudSystem final : public RS::ECS::System
 	{
 	public:
 		const char* GetName() const override { return "Game1 HUD"; }
+		RS::ECS::SystemPhase GetPhase() const override { return RS::ECS::SystemPhase::Late; }
+		void Update(const RS::ECS::SystemContext& context) override;
+	};
+
+	// The buttons of the menus.
+	class MenuSystem final : public RS::ECS::System
+	{
+	public:
+		const char* GetName() const override { return "Game1 Menu"; }
 		RS::ECS::SystemPhase GetPhase() const override { return RS::ECS::SystemPhase::Late; }
 		void Update(const RS::ECS::SystemContext& context) override;
 	};

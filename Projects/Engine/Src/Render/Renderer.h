@@ -4,6 +4,7 @@
 #include "Render/ImGuiRenderer.h"
 #include "Render/MeshRegistry.h"
 #include "Render/RenderGraph.h"
+#include "Render/FontCache.h"
 #include "Render/TextureCache.h"
 
 #include <atomic>
@@ -86,6 +87,8 @@ namespace RS
 		MeshRegistry& GetMeshes() { return m_Meshes; }
 		// Textures by file name or registered name (see TextureCache.h). Game thread only.
 		TextureCache& GetTextures() { return m_Textures; }
+		// The letters of text (see FontCache.h). Game thread only. Also works before Init, for measuring text.
+		FontCache& GetFonts() { return m_Fonts; }
 		// Adds a custom pass to the graph: 'execute' records with automatic state tracking on the render thread.
 		void AddPass(const std::string& name, PassFunction execute);
 		// The texture shown this frame (needs TextureUsage::ShaderResource and RenderTarget, for ImGui). The ImGui of
@@ -160,6 +163,7 @@ namespace RS
 		RGResourcePool m_ResourcePool;
 		MeshRegistry m_Meshes;			// Game thread (the upload pass runs on the render thread).
 		TextureCache m_Textures;		// Game thread.
+		FontCache m_Fonts;				// Game thread.
 		RGSettings m_GraphSettings;		// Game thread. Copied into each FrameData.
 
 		std::atomic<bool> m_GraphDumpRequested = false;

@@ -8,6 +8,7 @@
 #include "Scene/Level.h"
 #include "Scene/LevelSerializer.h"
 #include "Scene/SceneManager.h"
+#include "Scene/UISystem.h"
 #include "Scene/SystemRegistry.h"
 #include "Scene/Systems.h"
 
@@ -127,15 +128,16 @@ TEST_CASE("Every level has the module's systems", "[Scene][Runtime]")
 		const auto CheckSystems = [](Level& level)
 		{
 			const auto& systems = level.GetSystems().GetSystems();
-			REQUIRE(systems.size() == 8);
-			CHECK(dynamic_cast<EarlySystem*>(systems[0].get()));
-			CHECK(dynamic_cast<PhysicsSystem*>(systems[1].get())); // The game's logic sees this step's result.
-			CHECK(dynamic_cast<FirstSystem*>(systems[2].get()));
-			CHECK(dynamic_cast<SecondSystem*>(systems[3].get()));
-			CHECK(dynamic_cast<TransformSystem*>(systems[4].get()));
-			CHECK(dynamic_cast<PhysicsInterpolationSystem*>(systems[5].get())); // So a camera can follow what is drawn.
-			CHECK(dynamic_cast<SoundSystem*>(systems[6].get()));
-			CHECK(dynamic_cast<LateSystem*>(systems[7].get()));
+			REQUIRE(systems.size() == 9);
+			CHECK(dynamic_cast<UISystem*>(systems[0].get()));
+			CHECK(dynamic_cast<EarlySystem*>(systems[1].get()));
+			CHECK(dynamic_cast<PhysicsSystem*>(systems[2].get())); // The game's logic sees this step's result.
+			CHECK(dynamic_cast<FirstSystem*>(systems[3].get()));
+			CHECK(dynamic_cast<SecondSystem*>(systems[4].get()));
+			CHECK(dynamic_cast<TransformSystem*>(systems[5].get()));
+			CHECK(dynamic_cast<PhysicsInterpolationSystem*>(systems[6].get())); // So a camera can follow what is drawn.
+			CHECK(dynamic_cast<SoundSystem*>(systems[7].get()));
+			CHECK(dynamic_cast<LateSystem*>(systems[8].get()));
 		};
 
 		const std::string path = scope.SaveLevel("Systems");
@@ -153,7 +155,7 @@ TEST_CASE("Every level has the module's systems", "[Scene][Runtime]")
 		CHECK(s_Calls == std::vector<std::string>{ "fixed0", "fixed1", "fixed2", "fixed3", "update0", "update1", "update2", "update3" });
 	}
 	Level level("After");
-	CHECK(level.GetSystems().GetSystems().size() == 4);
+	CHECK(level.GetSystems().GetSystems().size() == 5);
 	CHECK(level.GetSystems().Get<TransformSystem>());
 }
 
@@ -584,28 +586,6 @@ TEST_CASE("Pause and step", "[Scene][Runtime][Play]")
 	scenes.SetPaused(true);
 	scenes.StopPlaying();
 	CHECK_FALSE(scenes.IsPaused());
-}
-
-TEST_CASE("Game text", "[Scene][Runtime][Play]")
-{
-	SceneScope scope;
-	SceneManager& scenes = *scope.pScenes;
-	GameText& text = scenes.GetText();
-	scenes.NewLevel("Text");
-	scenes.StartPlaying();
-	text.Draw("Old", {});
-	scenes.Update(0.1f); // The systems draw it anew.
-	CHECK(text.GetItems().empty());
-	text.Draw("Score", { .size = 20.f });
-	scenes.SetPaused(true);
-	scenes.Update(0.1f);
-	REQUIRE(text.GetItems().size() == 1); // Still on screen.
-	CHECK(text.GetItems()[0].text == "Score");
-	CHECK(scenes.Step(0.1f));
-	CHECK(text.GetItems().empty());
-	text.Draw("Score", {});
-	scenes.StopPlaying();
-	CHECK(text.GetItems().empty());
 }
 
 TEST_CASE("Starting the played level over", "[Scene][Runtime][Play]")

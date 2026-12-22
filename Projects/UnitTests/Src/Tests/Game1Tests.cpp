@@ -10,6 +10,7 @@
 #include "Scene/Level.h"
 #include "Scene/Prefab.h"
 #include "Scene/SceneManager.h"
+#include "Scene/UISystem.h"
 
 // The rules of Game1 (Projects/Games/Game1/Module), without a window or sound.
 using namespace RS;
@@ -91,6 +92,19 @@ namespace
 		size_t Count()
 		{
 			return GetRegistry().GetEntitiesWith<T>().size();
+		}
+		void PressKey(Key key)
+		{
+			Input::SimulateKeyEvent(key, 1);
+			Run(Step);
+			Input::SimulateKeyEvent(key, 0);
+			Run(Step);
+		}
+		const std::string& GetText(const std::string& entity) { return GetRegistry().Get<TextComponent>(GetLevel().FindEntity(entity)).text; }
+		std::string GetFocus()
+		{
+			const ECS::Entity focus = UISystem::GetFocus(GetLevel());
+			return focus ? GetLevel().GetEntityName(focus) : "";
 		}
 		float GetHealth() { return GetRegistry().Get<HealthComponent>(player).health; }
 		Score GetScore() { return pScenes->GetGameState().Get<Score>(); }
@@ -219,26 +233,6 @@ TEST_CASE("Game1: keys and a gamepad", "[Game1]")
 	scope.MoveMouse(glm::vec2(500.f, 0.f));
 	scope.Run(Step);
 	CHECK(isNear(getPosition(), glm::vec2(500.f, 0.f)));
-
-	scope.Run(2.f);
-	REQUIRE(scope.GetHealth() < 0.f);
-	const auto hasText = [&](const std::string& text)
-		{
-			const auto& items = scope.pScenes->GetText().GetItems();
-			return std::any_of(items.begin(), items.end(), [&](const auto& item) { return item.text == text; });
-		};
-	CHECK(hasText("Press Space to play again"));
-	const uint64 generation = scope.pScenes->GetLevelGeneration();
-	gamepad = {};
-	gamepad.buttons[(size_t)GamepadButton::B] = true;
-	Input::SimulateGamepad(gamepad);
-	scope.Run(Step);
-	CHECK(hasText("Press A to play again"));
-	CHECK(scope.pScenes->GetLevelGeneration() == generation);
-	gamepad.buttons[(size_t)GamepadButton::A] = true;
-	Input::SimulateGamepad(gamepad);
-	scope.Run(Step);
-	CHECK(scope.pScenes->GetLevelGeneration() != generation);
 }
 
 TEST_CASE("Game1: its level and prefabs", "[Game1]")
@@ -272,30 +266,82 @@ TEST_CASE("Game1: game over and starting again", "[Game1]")
 	scope.AddEnemy(glm::vec2(0.f), 60.f, 1000.f);
 	scope.AddEnemy(glm::vec2(10.f), 60.f, 50.f);
 	scope.Play();
-	const size_t hudLines = scope.pScenes->GetText().GetItems().size();
-	const uint64 firstGeneration = scope.pScenes->GetLevelGeneration();
-	Input::SimulateKeyEvent(Key::SPACE, 1); // Does nothing yet.
-	scope.Run(Step);
-	Input::SimulateKeyEvent(Key::SPACE, 0);
-	scope.Run(Step);
-	CHECK(scope.pScenes->GetLevelGeneration() == firstGeneration);
-
-	scope.Run(1.6f);
+	scope.Run(1.7f);
 	CHECK(scope.GetHealth() == -20.f);
 	CHECK(scope.GetScore().kills == 1);
-	CHECK(scope.pScenes->GetText().GetItems().size() > hudLines);
 	CHECK_FALSE(scope.GetRegistry().Get<SpriteComponent>(scope.player).visible);
 	scope.Run(5.f);
 	CHECK(scope.GetHealth() == -20.f); // No more attacks.
+}
 
-	const uint64 generation = scope.pScenes->GetLevelGeneration();
-	Input::SimulateKeyEvent(Key::SPACE, 1);
+TEST_CASE("Game1: its menu, HUD and game over screen", "[Game1][UI]")
+{
+	GameScope scope;
+	SceneManager& scenes = *scope.pScenes;
+	std::vector<std::string> warnings;
+	REQUIRE(scenes.LoadLevel("Menu", nullptr, &warnings));
+	CHECK(warnings.empty());
+	scenes.StartPlaying();
+	scenes.GetGameState().Get<Score>() = { .kills = 7, .bits = 9 };
 	scope.Run(Step);
-	CHECK(scope.pScenes->GetLevelGeneration() != generation);
-	scope.player = scope.GetLevel().FindEntity("Player");
-	CHECK(scope.GetHealth() == 100.f);
+	CHECK(scope.GetFocus() == "Play");
+	scope.PressKey(Key::DOWN);
+	CHECK(scope.GetFocus() == "Quit");
+	CHECK_FALSE(scenes.TakeQuitRequest());
+	scope.PressKey(Key::ENTER);
+	CHECK(scenes.TakeQuitRequest());
+	CHECK_FALSE(scenes.TakeQuitRequest());
+	scope.PressKey(Key::UP);
+
+	// With a new score.
+	scope.PressKey(Key::SPACE);
+	REQUIRE(scope.GetLevel().FindEntity("Player"));
 	CHECK(scope.GetScore().kills == 0);
-	CHECK(scope.Count<EnemyComponent>() == 2);
+	CHECK(scope.GetText("Kills") == "Kills: 0");
+	CHECK(scope.GetText("Health") == "100");
+	CHECK(scope.GetFocus() == "");
+	const auto isOver = [&]() { return scope.GetRegistry().Get<UIElementComponent>(scope.GetLevel().FindEntity("Game Over")).visible; };
+	const auto getBar = [&]() { return scope.GetRegistry().Get<UIProgressBarComponent>(scope.GetLevel().FindEntity("Health Bar")).value; };
+	CHECK_FALSE(isOver());
+	CHECK(getBar() == 1.f);
+
+	const auto die = [&]()
+		{
+			scope.player = scope.GetLevel().FindEntity("Player");
+			scenes.GetGameState().Get<Score>().kills = 3;
+			scope.GetRegistry().Get<HealthComponent>(scope.player).health = 25.f;
+			scope.Run(Step);
+			CHECK(getBar() == 0.25f);
+			CHECK(scope.GetText("Health") == "25");
+			scope.GetRegistry().Get<HealthComponent>(scope.player).health = -5.f;
+			scope.Run(2.f * Step);
+			CHECK(isOver());
+			CHECK(scope.GetText("Result") == "3 kills, 0 bits");
+			CHECK(scope.GetText("Health") == "0");
+			CHECK(scope.GetFocus() == "Play Again");
+		};
+	die();
+	const uint64 generation = scenes.GetLevelGeneration();
+	GamepadState gamepad;
+	gamepad.buttons[(size_t)GamepadButton::A] = true;
+	Input::SimulateGamepad(gamepad);
+	scope.Run(2.f * Step);
+	Input::SimulateGamepad(GamepadState());
 	scope.Run(Step);
-	CHECK(scope.pScenes->GetText().GetItems().size() == hudLines);
+	CHECK(scenes.GetLevelGeneration() == generation + 1);
+	CHECK_FALSE(isOver());
+	CHECK(scope.GetScore().kills == 0);
+	CHECK(getBar() == 1.f);
+
+	// With the mouse: the button is a little below the middle of the picture.
+	die();
+	const glm::vec2 menuButton(0.f, -160.f);
+	scope.MoveMouse(menuButton);
+	Input::SimulateMouseButtonEvent(MB::LEFT, 1);
+	scope.Run(Step);
+	CHECK(scope.GetLevel().GetName() == "Main");
+	CHECK(scope.GetFocus() == "Main Menu");
+	Input::SimulateMouseButtonEvent(MB::LEFT, 0);
+	scope.Run(2.f * Step);
+	CHECK(scope.GetLevel().GetName() == "Menu");
 }

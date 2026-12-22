@@ -39,6 +39,19 @@ namespace RS
 		std::string s_LoadError;
 		std::vector<std::string> s_LoadWarnings;
 		bool s_IsFixedUpdate = false;
+		std::function<void()> s_Filter;
+		std::vector<InputSource> s_Consumed;
+
+		bool IsUsed(const InputSource& source)
+		{
+			const Input::SourceState state = Input::Get()->GetSourceState(source);
+			return state.value != glm::vec2(0.f) || state.wentDown;
+		}
+
+		bool IsConsumed(const InputSource& source)
+		{
+			return std::find(s_Consumed.begin(), s_Consumed.end(), source) != s_Consumed.end();
+		}
 
 		glm::vec2 ToVector(InputDirection direction)
 		{
@@ -59,7 +72,7 @@ namespace RS
 			bool isOtherDown = false;		// One that was already down.
 			for (const InputBinding& binding : action.bindings)
 			{
-				if (!InputAction::Fits(action.type, binding.source))
+				if (!InputAction::Fits(action.type, binding.source) || IsConsumed(binding.source))
 					continue;
 				const Input::SourceState source = Input::Get()->GetSourceState(binding.source);
 				glm::vec2 sourceValue = source.value * binding.scale;
@@ -379,6 +392,7 @@ namespace RS
 		s_UnknownActions.clear();
 		s_LoadError.clear();
 		s_LoadWarnings.clear();
+		s_Consumed.clear();
 		s_IsFixedUpdate = false;
 		Input::Get()->SetStickDeadZone(Input::DefaultStickDeadZone);
 	}
@@ -393,8 +407,22 @@ namespace RS
 		return s_LoadWarnings;
 	}
 
+	void InputActions::SetInputFilter(std::function<void()> filter)
+	{
+		s_Filter = std::move(filter);
+	}
+
+	void InputActions::Consume(const InputSource& source)
+	{
+		if (IsUsed(source) && !IsConsumed(source))
+			s_Consumed.push_back(source);
+	}
+
 	void InputActions::Update()
 	{
+		std::erase_if(s_Consumed, [](const InputSource& source) { return !IsUsed(source); });
+		if (s_Filter)
+			s_Filter();
 		for (const InputAction& action : s_Actions)
 			UpdateState(action, s_States[action.name]);
 	}

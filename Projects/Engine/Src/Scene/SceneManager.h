@@ -1,7 +1,6 @@
 #pragma once
 
 #include "Scene/GameState.h"
-#include "Scene/GameText.h"
 #include "Scene/Level.h"
 #include "Scene/LevelSerializer.h"
 
@@ -102,8 +101,10 @@ namespace RS
 		void RequestLevel(const std::string& path) { m_RequestedLevel = path; }
 		// What the game remembers outside its entities, across levels.
 		GameState& GetGameState() { return m_GameState; }
-		// Text on the game's picture, drawn anew every update.
-		GameText& GetText() { return m_Text; }
+		// The game wants to end: the player closes, and the editor stops playing. After this frame.
+		void RequestQuit() { m_IsQuitRequested = m_IsPlaying; }
+		// For the application, once per frame. True once per request.
+		bool TakeQuitRequest() { return std::exchange(m_IsQuitRequested, false); }
 
 		// Once per fixed tick (EngineLoop::GetFixedDeltaTime). Does nothing unless playing.
 		void FixedUpdate(float fixedDeltaTime);
@@ -125,6 +126,8 @@ namespace RS
 		void EndPlay();
 		// Calls 'fn', which runs systems of the active level. While playing, an exception is logged and pauses the game.
 		void RunSystems(const std::function<void()>& fn);
+		// The UI sees the input before the input actions do.
+		void FilterInput();
 
 		std::unique_ptr<Level> m_pActiveLevel;
 		std::string m_ActiveLevelPath;
@@ -132,8 +135,8 @@ namespace RS
 		std::unordered_map<std::string, std::string> m_SavedStatesByPath;	// The same, for every file this session.
 		uint64 m_LevelGeneration = 0;
 		GameState m_GameState;
-		GameText m_Text;
 		std::optional<std::string> m_RequestedLevel;
+		bool m_IsQuitRequested = false;
 		// The level when play started.
 		struct PlayedLevel
 		{

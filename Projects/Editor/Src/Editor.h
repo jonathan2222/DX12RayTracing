@@ -103,6 +103,16 @@ namespace RSE
 		RS::SoundComponent MakeDefaultSound() const;
 		// A menu of the types of light, that adds the one that is clicked.
 		void DrawAddLightMenu(RS::ECS::Entity parent = RS::ECS::NullEntity, std::optional<glm::vec3> worldPosition = std::nullopt);
+		// An entity with text in the world, a twentieth of what the Canvas shows high.
+		RS::ECS::Entity AddText(RS::ECS::Entity parent = RS::ECS::NullEntity, std::optional<glm::vec3> worldPosition = std::nullopt);
+		RS::TextComponent MakeDefaultText() const;
+		// UI (Scene/UI.h). Its center is at 'point' of the layout, or in the middle of its parent. The Canvas goes to its UI view.
+		enum class UIKind { Panel, Image, Text, Button, ProgressBar, Group };
+		RS::ECS::Entity AddUI(UIKind kind, RS::ECS::Entity parent = RS::ECS::NullEntity, std::optional<glm::vec2> point = std::nullopt);
+		// Items of a menu for each kind.
+		void DrawAddUIItems(RS::ECS::Entity parent, std::optional<glm::vec2> point = std::nullopt);
+		// A menu with them, and with text in the world.
+		void DrawAddUIMenu(RS::ECS::Entity parent = RS::ECS::NullEntity, std::optional<glm::vec3> worldPosition = std::nullopt);
 		// Opens the Materials window with this material.
 		void ShowMaterial(const std::string& material);
 		RS::LayerId AddLayer();

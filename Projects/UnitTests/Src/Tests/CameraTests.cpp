@@ -2,7 +2,6 @@
 #include "Catch2/catch_amalgamated.hpp"
 
 #include "Core/Input.h"
-#include "Graphics/TextRenderer.h"
 #include "Render/Renderer.h"
 #include "Scene/Camera.h"
 #include "Scene/ComponentReflection.h"
@@ -204,86 +203,6 @@ TEST_CASE("From the picture to a point in the level", "[Scene][Camera]")
 		level.Update(0.f);
 		CHECK_FALSE(ViewPointToPlane(*MakeCameraView(level, camera, 1.f), glm::vec2(0.5f)).has_value());
 	}
-}
-
-TEST_CASE("Text is drawn on the target that asks for it", "[gpu][Camera][renderer]")
-{
-	REQUIRE_TEST_DEVICE(pDevice);
-	Test::ErrorLogCounter errors;
-	Renderer::Get()->Init(RendererDesc{});
-	CHECK(TextRenderer::Get()->MeasureText("Text", 1.f) == 0.f);
-	TextRenderer::Get()->Init();
-	CHECK(TextRenderer::Get()->MeasureText("Text", 1.f) > 48.f);
-	CHECK(TextRenderer::Get()->MeasureText("Text", 2.f) == 2.f * TextRenderer::Get()->MeasureText("Text", 1.f));
-
-	SceneRenderer sceneRenderer;
-	sceneRenderer.Init(Format::RGBA8_UNORM, Format::D32_FLOAT);
-	Level level("Text");
-	// In the middle, on the right and on the left. 540 is half of the picture's height.
-	GameText text;
-	text.Draw("I", { .position = { 0.5f, 0.6f }, .size = 540.f, .color = { 0.f, 1.f, 0.f }, .align = GameText::Align::Center });
-	text.Draw("I", { .position = { 1.f, 0.6f }, .size = 540.f, .color = { 1.f, 0.f, 0.f }, .align = GameText::Align::Right });
-	text.Draw("I", { .position = { 0.f, 0.6f }, .size = 540.f, .color = { 0.f, 0.f, 1.f } });
-
-	constexpr uint32 Size = 64;
-	std::vector<SceneTarget> targets(2);
-	RHI::Ref<RHI::Buffer> readbacks[2];
-	for (size_t i = 0; i < 2; ++i)
-	{
-		targets[i].name = "Text View " + std::to_string(i);
-		targets[i].pColor = pDevice->CreateTexture(RHI::TextureDesc::RenderTarget("Text Test Target", Size, Size, Format::RGBA8_UNORM));
-		readbacks[i] = pDevice->CreateBuffer(RHI::BufferDesc::ReadbackBuffer("Text Test Readback", Size * 256));
-		REQUIRE(targets[i].pColor);
-		REQUIRE(readbacks[i]);
-	}
-	targets[0].pText = &text;
-
-	RenderGraph& graph = Renderer::Get()->GetGraph();
-	sceneRenderer.Render(graph, &level, targets);
-	text.Clear(); // The pass has its own.
-	for (size_t i = 0; i < 2; ++i)
-	{
-		const RGTexture target = graph.Import(targets[i].pColor);
-		graph.AddPass("Readback", RGQueue::Graphics,
-			[&](RGBuilder& builder)
-			{
-				builder.Read(target, RHI::ResourceState::CopySource);
-				builder.Write(readbacks[i], RHI::ResourceState::CopyDest);
-				builder.SideEffect();
-			},
-			[target, pBuffer = readbacks[i]](RGContext& ctx) { ctx->ReadbackTexture(*pBuffer, ctx.Get(target)); });
-	}
-	Renderer::Get()->SubmitFrame();
-	Renderer::Get()->Flush();
-
-	// Pixels of a color (ABGR), and their average column.
-	const auto find = [&](size_t view, uint32 color)
-		{
-			const uint8* pData = (const uint8*)readbacks[view]->Map();
-			REQUIRE(pData);
-			uint32 count = 0;
-			float sum = 0.f;
-			for (uint32 y = 0; y < Size; ++y)
-				for (uint32 x = 0; x < Size; ++x)
-					if (((const uint32*)(pData + y * 256))[x] == color) { ++count; sum += (float)x + 0.5f; }
-			readbacks[view]->Unmap();
-			return std::pair<uint32, float>(count, count > 0 ? sum / count : -1.f);
-		};
-	const auto [green, greenX] = find(0, 0xFF00FF00);
-	const auto [red, redX] = find(0, 0xFF0000FF);
-	const auto [blue, blueX] = find(0, 0xFFFF0000);
-	CHECK(green > 20);
-	CHECK(std::abs(greenX - Size * 0.5f) < 3.f);
-	CHECK(red > 20);
-	CHECK(redX > Size * 0.85f);
-	CHECK(blue > 20);
-	CHECK(blueX < Size * 0.15f);
-	CHECK(find(1, 0xFF000000).first == Size * Size);
-
-	sceneRenderer.Release();
-	TextRenderer::Get()->Destory();
-	Renderer::Get()->Release();
-	CHECK(errors.GetCount() == 0);
 }
 
 TEST_CASE("Camera component reflection", "[Scene][Camera]")

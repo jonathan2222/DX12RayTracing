@@ -78,6 +78,7 @@ namespace RS
 		m_ResourcePool.Clear();
 		m_Meshes.Release();
 		m_Textures.Clear();
+		m_Fonts.Clear();
 		m_RenderThreadId = {};
 		m_IsInitialized = false;
 

@@ -4,6 +4,7 @@
 #include "../Editor.h"
 #include "EditorWidgets.h"
 #include "FieldWidgets.h"
+#include "UIEditing.h"
 #include "GUI/IconsFontAwesome6.h"
 #include "Physics/ColliderGeometry.h"
 #include "Scene/Camera.h"
@@ -117,6 +118,59 @@ void RSE::Properties::DrawPrefab(Level& level, ECS::Entity entity, const PrefabO
 	ImGui::PopID();
 }
 
+void RSE::Properties::DrawAnchorsButton(Level& level, ECS::Entity entity)
+{
+	UIElementComponent& element = level.GetRegistry().Get<UIElementComponent>(entity);
+	const auto getChoice = [](float min, float max) { return min == 0.f && max == 1.f ? 3 : min != max ? -1 : min == 0.f ? 0 : min == 0.5f ? 1 : min == 1.f ? 2 : -1; };
+	const glm::ivec2 current(getChoice(element.anchorMin.x, element.anchorMax.x), getChoice(element.anchorMin.y, element.anchorMax.y));
+	static const char* s_Columns[4] = { "Left", "Center", "Right", "Stretch" };
+	static const char* s_Rows[4] = { "Top", "Middle", "Bottom", "Stretch" };
+
+	const std::string label = current.x < 0 || current.y < 0 ? "Custom" : current == glm::ivec2(3) ? "Stretch" : std::string(s_Rows[current.y]) + ", " + s_Columns[current.x];
+	FieldWidgets::Label("Anchors");
+	if (ImGui::Button((label + "###Anchors").c_str(), ImVec2(-FLT_MIN, 0)))
+		ImGui::OpenPopup("AnchorChoices");
+	ImGui::SetItemTooltip("What the element is held by in its parent. It stays where it is now.");
+	if (!ImGui::BeginPopup("AnchorChoices"))
+		return;
+	const float side = ImGui::GetFrameHeight() * 1.6f;
+	ImDrawList* pDrawList = ImGui::GetWindowDrawList();
+	for (int y = 0; y < 4; ++y)
+	{
+		for (int x = 0; x < 4; ++x)
+		{
+			ImGui::PushID(y * 4 + x);
+			if (x > 0)
+				ImGui::SameLine();
+			const ImVec2 min = ImGui::GetCursorScreenPos();
+			if (ImGui::Selectable("##Choice", current == glm::ivec2(x, y), ImGuiSelectableFlags_None, ImVec2(side, side)))
+			{
+				const UILayout layout = UIEditing::MakeLayout(level);
+				const glm::ivec2 choice(x, y);
+				for (int axis = 0; axis < 2; ++axis)
+				{
+					element.anchorMin[axis] = choice[axis] == 3 ? 0.f : (float)choice[axis] * 0.5f;
+					element.anchorMax[axis] = choice[axis] == 3 ? 1.f : (float)choice[axis] * 0.5f;
+					element.pivot[axis] = choice[axis] == 3 ? 0.5f : (float)choice[axis] * 0.5f;
+				}
+				if (const UILayout::Item* pItem = layout.Find(entity))
+					UI::SetRect(element, pItem->parentRect, pItem->rect);
+			}
+			ImGui::SetItemTooltip("%s, %s", s_Rows[y], s_Columns[x]);
+			// A small picture: the parent, and the element in it.
+			const float margin = side * 0.12f;
+			const float inner = side - margin * 2.f;
+			const auto getSpan = [&](int choice) { return choice == 3 ? glm::vec2(0.08f, 0.92f) : glm::vec2(0.08f, 0.46f) + (float)choice * 0.23f; };
+			const glm::vec2 spanX = getSpan(x) * inner + margin;
+			const glm::vec2 spanY = getSpan(y) * inner + margin;
+			pDrawList->AddRect(ImVec2(min.x + margin, min.y + margin), ImVec2(min.x + side - margin, min.y + side - margin), ImGui::GetColorU32(ImGuiCol_TextDisabled));
+			pDrawList->AddRectFilled(ImVec2(min.x + spanX.x, min.y + spanY.x), ImVec2(min.x + spanX.y, min.y + spanY.y), IM_COL32(110, 200, 255, 220));
+			ImGui::PopID();
+		}
+	}
+	ImGui::EndPopup();
+}
+
 void RSE::Properties::DrawEntity(Level& level, ECS::Entity entity)
 {
 	ECS::Registry& registry = level.GetRegistry();
@@ -195,6 +249,8 @@ void RSE::Properties::DrawEntity(Level& level, ECS::Entity entity)
 	{
 		if (!info.showInProperties)
 			continue;
+		if (info.typeId == ECS::GetComponentTypeId<TransformComponent>() && registry.Has<UIElementComponent>(entity))
+			continue; // UI does not use it.
 		void* pComponent = registry.GetRaw(entity, info.typeId);
 		if (!pComponent)
 			continue;
@@ -213,6 +269,8 @@ void RSE::Properties::DrawEntity(Level& level, ECS::Entity entity)
 		}
 		if (open && FieldWidgets::BeginTable("Fields"))
 		{
+			if (info.typeId == ECS::GetComponentTypeId<UIElementComponent>())
+				DrawAnchorsButton(level, entity);
 			if (FieldWidgets::DrawFields(level, info, pComponent, overrideMenu) && info.typeId == ECS::GetComponentTypeId<TransformComponent>())
 				changedTransform = true;
 			ImGui::EndTable();
@@ -270,6 +328,8 @@ void RSE::Properties::DrawEntity(Level& level, ECS::Entity entity)
 					*static_cast<CameraComponent*>(pComponent) = MakeDefaultCamera(level.GetSettings().dimension);
 				else if (info.typeId == ECS::GetComponentTypeId<LightComponent>())
 					*static_cast<LightComponent*>(pComponent) = Editor::Get()->MakeDefaultLight(LightType::Point);
+				else if (info.typeId == ECS::GetComponentTypeId<TextComponent>() && !registry.Has<UIElementComponent>(entity))
+					*static_cast<TextComponent*>(pComponent) = Editor::Get()->MakeDefaultText();
 				else if (info.typeId == ECS::GetComponentTypeId<SoundComponent>())
 					*static_cast<SoundComponent*>(pComponent) = Editor::Get()->MakeDefaultSound();
 				else if (info.typeId == ECS::GetComponentTypeId<ColliderComponent>())

@@ -181,6 +181,810 @@
 			"locked": false,
 			"name": "Player",
 			"visible": true
+		},
+		{
+			"entities": [
+				{
+					"children": [
+						{
+							"children": [
+								{
+									"components": {
+										"Text": {
+											"Align": "Center",
+											"Color": [
+												1.0,
+												1.0,
+												1.0,
+												1.0
+											],
+											"Font": "",
+											"Line Spacing": 1.0,
+											"Size": 32.0,
+											"Text": "100",
+											"Vertical Align": "Middle",
+											"Visible": true,
+											"Wrap": false,
+											"Wrap Width": 600.0
+										},
+										"Transform": {
+											"Position": [
+												0.0,
+												0.0,
+												0.0
+											],
+											"Rotation": [
+												0.0,
+												0.0,
+												0.0
+											],
+											"Scale": [
+												1.0,
+												1.0,
+												1.0
+											]
+										},
+										"UI Element": {
+											"Anchor Max": [
+												1.0,
+												1.0
+											],
+											"Anchor Min": [
+												0.0,
+												0.0
+											],
+											"Blocks Input": false,
+											"Pivot": [
+												0.5,
+												0.5
+											],
+											"Position": [
+												0.0,
+												0.0
+											],
+											"Size": [
+												0.0,
+												0.0
+											],
+											"Visible": true
+										}
+									},
+									"id": 4100000000000002,
+									"name": "Health"
+								}
+							],
+							"components": {
+								"Transform": {
+									"Position": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Rotation": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Scale": [
+										1.0,
+										1.0,
+										1.0
+									]
+								},
+								"UI Element": {
+									"Anchor Max": [
+										0.0,
+										0.0
+									],
+									"Anchor Min": [
+										0.0,
+										0.0
+									],
+									"Blocks Input": false,
+									"Pivot": [
+										0.0,
+										0.0
+									],
+									"Position": [
+										50.0,
+										60.0
+									],
+									"Size": [
+										400.0,
+										44.0
+									],
+									"Visible": true
+								},
+								"UI Image": {
+									"Color": [
+										0.10000000149011612,
+										0.10000000149011612,
+										0.14000000059604645,
+										0.8500000238418579
+									],
+									"Texture": ""
+								},
+								"UI Progress Bar": {
+									"Color": [
+										0.25,
+										0.41999998688697815,
+										0.8500000238418579,
+										1.0
+									],
+									"Direction": "Right",
+									"Texture": "",
+									"Value": 1.0
+								}
+							},
+							"id": 4100000000000004,
+							"name": "Health Bar"
+						},
+						{
+							"components": {
+								"Text": {
+									"Align": "Left",
+									"Color": [
+										0.3499999940395355,
+										0.550000011920929,
+										1.0,
+										1.0
+									],
+									"Font": "",
+									"Line Spacing": 1.0,
+									"Size": 44.0,
+									"Text": "Kills: 0",
+									"Vertical Align": "Middle",
+									"Visible": true,
+									"Wrap": false,
+									"Wrap Width": 600.0
+								},
+								"Transform": {
+									"Position": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Rotation": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Scale": [
+										1.0,
+										1.0,
+										1.0
+									]
+								},
+								"UI Element": {
+									"Anchor Max": [
+										0.0,
+										0.0
+									],
+									"Anchor Min": [
+										0.0,
+										0.0
+									],
+									"Blocks Input": false,
+									"Pivot": [
+										0.0,
+										0.0
+									],
+									"Position": [
+										50.0,
+										116.0
+									],
+									"Size": [
+										600.0,
+										54.0
+									],
+									"Visible": true
+								}
+							},
+							"id": 4100000000000001,
+							"name": "Kills"
+						},
+						{
+							"components": {
+								"Text": {
+									"Align": "Left",
+									"Color": [
+										0.3499999940395355,
+										0.550000011920929,
+										1.0,
+										1.0
+									],
+									"Font": "",
+									"Line Spacing": 1.0,
+									"Size": 44.0,
+									"Text": "Bits: 0",
+									"Vertical Align": "Middle",
+									"Visible": true,
+									"Wrap": false,
+									"Wrap Width": 600.0
+								},
+								"Transform": {
+									"Position": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Rotation": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Scale": [
+										1.0,
+										1.0,
+										1.0
+									]
+								},
+								"UI Element": {
+									"Anchor Max": [
+										0.0,
+										0.0
+									],
+									"Anchor Min": [
+										0.0,
+										0.0
+									],
+									"Blocks Input": false,
+									"Pivot": [
+										0.0,
+										0.0
+									],
+									"Position": [
+										50.0,
+										170.0
+									],
+									"Size": [
+										600.0,
+										54.0
+									],
+									"Visible": true
+								}
+							},
+							"id": 4100000000000003,
+							"name": "Bits"
+						}
+					],
+					"components": {
+						"Hud": {
+							"Bits": 4100000000000003,
+							"Full Health": 100.0,
+							"Game Over": 4100000000000005,
+							"Health": 4100000000000002,
+							"Health Bar": 4100000000000004,
+							"Kills": 4100000000000001,
+							"Result": 4100000000000006
+						},
+						"Transform": {
+							"Position": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Rotation": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						},
+						"UI Element": {
+							"Anchor Max": [
+								1.0,
+								1.0
+							],
+							"Anchor Min": [
+								0.0,
+								0.0
+							],
+							"Blocks Input": false,
+							"Pivot": [
+								0.5,
+								0.5
+							],
+							"Position": [
+								0.0,
+								0.0
+							],
+							"Size": [
+								0.0,
+								0.0
+							],
+							"Visible": true
+						}
+					},
+					"id": 4100000000000007,
+					"name": "HUD"
+				},
+				{
+					"children": [
+						{
+							"components": {
+								"Text": {
+									"Align": "Center",
+									"Color": [
+										1.0,
+										1.0,
+										1.0,
+										1.0
+									],
+									"Font": "",
+									"Line Spacing": 1.0,
+									"Size": 130.0,
+									"Text": "Game Over",
+									"Vertical Align": "Middle",
+									"Visible": true,
+									"Wrap": false,
+									"Wrap Width": 600.0
+								},
+								"Transform": {
+									"Position": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Rotation": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Scale": [
+										1.0,
+										1.0,
+										1.0
+									]
+								},
+								"UI Element": {
+									"Anchor Max": [
+										0.5,
+										0.5
+									],
+									"Anchor Min": [
+										0.5,
+										0.5
+									],
+									"Blocks Input": false,
+									"Pivot": [
+										0.5,
+										0.5
+									],
+									"Position": [
+										0.0,
+										-190.0
+									],
+									"Size": [
+										1400.0,
+										150.0
+									],
+									"Visible": true
+								}
+							},
+							"id": 4100000000000008,
+							"name": "Title"
+						},
+						{
+							"components": {
+								"Text": {
+									"Align": "Center",
+									"Color": [
+										0.3499999940395355,
+										0.550000011920929,
+										1.0,
+										1.0
+									],
+									"Font": "",
+									"Line Spacing": 1.0,
+									"Size": 48.0,
+									"Text": "0 kills, 0 bits",
+									"Vertical Align": "Middle",
+									"Visible": true,
+									"Wrap": false,
+									"Wrap Width": 600.0
+								},
+								"Transform": {
+									"Position": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Rotation": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Scale": [
+										1.0,
+										1.0,
+										1.0
+									]
+								},
+								"UI Element": {
+									"Anchor Max": [
+										0.5,
+										0.5
+									],
+									"Anchor Min": [
+										0.5,
+										0.5
+									],
+									"Blocks Input": false,
+									"Pivot": [
+										0.5,
+										0.5
+									],
+									"Position": [
+										0.0,
+										-80.0
+									],
+									"Size": [
+										1400.0,
+										60.0
+									],
+									"Visible": true
+								}
+							},
+							"id": 4100000000000006,
+							"name": "Result"
+						},
+						{
+							"children": [
+								{
+									"components": {
+										"Text": {
+											"Align": "Center",
+											"Color": [
+												1.0,
+												1.0,
+												1.0,
+												1.0
+											],
+											"Font": "",
+											"Line Spacing": 1.0,
+											"Size": 44.0,
+											"Text": "Play Again",
+											"Vertical Align": "Middle",
+											"Visible": true,
+											"Wrap": false,
+											"Wrap Width": 600.0
+										},
+										"Transform": {
+											"Position": [
+												0.0,
+												0.0,
+												0.0
+											],
+											"Rotation": [
+												0.0,
+												0.0,
+												0.0
+											],
+											"Scale": [
+												1.0,
+												1.0,
+												1.0
+											]
+										},
+										"UI Element": {
+											"Anchor Max": [
+												1.0,
+												1.0
+											],
+											"Anchor Min": [
+												0.0,
+												0.0
+											],
+											"Blocks Input": false,
+											"Pivot": [
+												0.5,
+												0.5
+											],
+											"Position": [
+												0.0,
+												0.0
+											],
+											"Size": [
+												0.0,
+												0.0
+											],
+											"Visible": true
+										}
+									},
+									"id": 4100000000000009,
+									"name": "Label"
+								}
+							],
+							"components": {
+								"Transform": {
+									"Position": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Rotation": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Scale": [
+										1.0,
+										1.0,
+										1.0
+									]
+								},
+								"UI Button": {
+									"Action": "Play",
+									"Disabled Color": [
+										0.15000000596046448,
+										0.15000000596046448,
+										0.15000000596046448,
+										0.6000000238418579
+									],
+									"Enabled": true,
+									"Focus Color": [
+										0.30000001192092896,
+										0.44999998807907104,
+										0.75,
+										1.0
+									],
+									"Pressed Color": [
+										0.20000000298023224,
+										0.30000001192092896,
+										0.550000011920929,
+										1.0
+									]
+								},
+								"UI Element": {
+									"Anchor Max": [
+										0.5,
+										0.5
+									],
+									"Anchor Min": [
+										0.5,
+										0.5
+									],
+									"Blocks Input": false,
+									"Pivot": [
+										0.5,
+										0.5
+									],
+									"Position": [
+										0.0,
+										50.0
+									],
+									"Size": [
+										420.0,
+										90.0
+									],
+									"Visible": true
+								},
+								"UI Image": {
+									"Color": [
+										0.11999999731779099,
+										0.17000000178813934,
+										0.30000001192092896,
+										1.0
+									],
+									"Texture": ""
+								}
+							},
+							"id": 4100000000000010,
+							"name": "Play Again"
+						},
+						{
+							"children": [
+								{
+									"components": {
+										"Text": {
+											"Align": "Center",
+											"Color": [
+												1.0,
+												1.0,
+												1.0,
+												1.0
+											],
+											"Font": "",
+											"Line Spacing": 1.0,
+											"Size": 44.0,
+											"Text": "Main Menu",
+											"Vertical Align": "Middle",
+											"Visible": true,
+											"Wrap": false,
+											"Wrap Width": 600.0
+										},
+										"Transform": {
+											"Position": [
+												0.0,
+												0.0,
+												0.0
+											],
+											"Rotation": [
+												0.0,
+												0.0,
+												0.0
+											],
+											"Scale": [
+												1.0,
+												1.0,
+												1.0
+											]
+										},
+										"UI Element": {
+											"Anchor Max": [
+												1.0,
+												1.0
+											],
+											"Anchor Min": [
+												0.0,
+												0.0
+											],
+											"Blocks Input": false,
+											"Pivot": [
+												0.5,
+												0.5
+											],
+											"Position": [
+												0.0,
+												0.0
+											],
+											"Size": [
+												0.0,
+												0.0
+											],
+											"Visible": true
+										}
+									},
+									"id": 4100000000000011,
+									"name": "Label"
+								}
+							],
+							"components": {
+								"Transform": {
+									"Position": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Rotation": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Scale": [
+										1.0,
+										1.0,
+										1.0
+									]
+								},
+								"UI Button": {
+									"Action": "Menu",
+									"Disabled Color": [
+										0.15000000596046448,
+										0.15000000596046448,
+										0.15000000596046448,
+										0.6000000238418579
+									],
+									"Enabled": true,
+									"Focus Color": [
+										0.30000001192092896,
+										0.44999998807907104,
+										0.75,
+										1.0
+									],
+									"Pressed Color": [
+										0.20000000298023224,
+										0.30000001192092896,
+										0.550000011920929,
+										1.0
+									]
+								},
+								"UI Element": {
+									"Anchor Max": [
+										0.5,
+										0.5
+									],
+									"Anchor Min": [
+										0.5,
+										0.5
+									],
+									"Blocks Input": false,
+									"Pivot": [
+										0.5,
+										0.5
+									],
+									"Position": [
+										0.0,
+										160.0
+									],
+									"Size": [
+										420.0,
+										90.0
+									],
+									"Visible": true
+								},
+								"UI Image": {
+									"Color": [
+										0.11999999731779099,
+										0.17000000178813934,
+										0.30000001192092896,
+										1.0
+									],
+									"Texture": ""
+								}
+							},
+							"id": 4100000000000012,
+							"name": "Main Menu"
+						}
+					],
+					"components": {
+						"Menu": {
+							"Menu Level": "Menu.level.json",
+							"Play Level": ""
+						},
+						"Transform": {
+							"Position": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Rotation": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						},
+						"UI Element": {
+							"Anchor Max": [
+								1.0,
+								1.0
+							],
+							"Anchor Min": [
+								0.0,
+								0.0
+							],
+							"Blocks Input": true,
+							"Pivot": [
+								0.5,
+								0.5
+							],
+							"Position": [
+								0.0,
+								0.0
+							],
+							"Size": [
+								0.0,
+								0.0
+							],
+							"Visible": false
+						},
+						"UI Image": {
+							"Color": [
+								0.0,
+								0.0,
+								0.0,
+								0.6499999761581421
+							],
+							"Texture": ""
+						}
+					},
+					"id": 4100000000000005,
+					"name": "Game Over"
+				}
+			],
+			"locked": false,
+			"name": "UI",
+			"visible": true
 		}
 	],
 	"name": "Main",

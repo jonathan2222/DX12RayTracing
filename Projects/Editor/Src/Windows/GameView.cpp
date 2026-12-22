@@ -74,8 +74,8 @@ void RSE::GameView::AddSceneTargets(std::vector<SceneTarget>& targets)
 	target.name = "Game View";
 	target.pColor = m_pRenderTarget;
 	target.pDepth = m_pDepthTarget;
-	target.pText = &SceneManager::Get()->GetText();
 	// The picture's shape on screen, not the texture's: that follows a frame later.
+	target.ui = UIView{ glm::vec2((float)m_WantedWidth, (float)m_WantedHeight) };
 	if (const Level* pLevel = Editor::Get()->GetLevel())
 		target.view = MakeCameraView(*pLevel, FindActiveCamera(*pLevel), GetPictureAspect());
 	targets.push_back(std::move(target));

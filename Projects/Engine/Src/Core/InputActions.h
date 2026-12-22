@@ -6,6 +6,7 @@
 #include <glm/glm.hpp>
 #include <nlohmann/json_fwd.hpp>
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -80,8 +81,8 @@ namespace RS
 		float GetAxis(const std::string& action);
 		// Right and up are positive. Mouse movement is in pixels, is added on top, and can be longer than 1.
 		glm::vec2 GetAxis2D(const std::string& action);
-		// What the player has to use, such as "Space", for the device they used last. Empty if the action has no binding. On
-		// some keyboards it is not ASCII, which GameText cannot draw yet.
+		// What the player has to use, such as "Space", for the device they used last. UTF-8. Empty if the action has no
+		// binding.
 		std::string GetBindingText(const std::string& action);
 
 		// ------------------------------------------------ The actions ------------------------------------------------
@@ -106,6 +107,12 @@ namespace RS
 		// What was wrong with the file in Load. Saving loses what the warnings are about.
 		const std::string& GetLoadError();
 		const std::vector<std::string>& GetLoadWarnings();
+
+		// ----------------------------------------------- For the game's UI -----------------------------------------------
+		// Called at the start of Update, so before the actions see the input of the frame. Null removes it.
+		void SetInputFilter(std::function<void()> filter);
+		// No action sees this input until it is let go. For the filter. Does nothing if it is not used now.
+		void Consume(const InputSource& source);
 
 		// ---------------------------------------------- For the engine loop ----------------------------------------------
 		// Once per frame, after Input::PreUpdate and before anything reads the actions.

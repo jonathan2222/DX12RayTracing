@@ -4,6 +4,7 @@
 #include "Audio/SoundSystem.h"
 #include "Physics/PhysicsSystem.h"
 #include "Scene/Systems.h"
+#include "Scene/UISystem.h"
 
 #include <vector>
 
@@ -20,6 +21,7 @@ namespace RS
 		std::vector<Entry> MakeEngineEntries()
 		{
 			std::vector<Entry> entries;
+			entries.push_back({ typeid(UISystem), []() -> std::unique_ptr<ECS::System> { return std::make_unique<UISystem>(); } });
 			entries.push_back({ typeid(TransformSystem), []() -> std::unique_ptr<ECS::System> { return std::make_unique<TransformSystem>(); } });
 			entries.push_back({ typeid(PhysicsSystem), []() -> std::unique_ptr<ECS::System> { return std::make_unique<PhysicsSystem>(); } });
 			entries.push_back({ typeid(PhysicsInterpolationSystem), []() -> std::unique_ptr<ECS::System> { return std::make_unique<PhysicsInterpolationSystem>(); } });

@@ -12,6 +12,8 @@
 #include "Scene/Prefab.h"
 #include "Scene/SceneRemote.h"
 #include "Scene/SystemRegistry.h"
+#include "Scene/UIRemote.h"
+#include "Scene/UISystem.h"
 
 #include <nlohmann/json.hpp>
 
@@ -37,10 +39,12 @@ void RS::SceneManager::Init(GameModule* pModule)
 		pModule->RegisterSystems();
 	}
 	InputActions::Load();
+	InputActions::SetInputFilter([this]() { FilterInput(); });
 	CollisionLayers::Load();
 	SceneRemote::RegisterCommands();
 	PhysicsRemote::RegisterCommands();
 	AudioRemote::RegisterCommands();
+	UIRemote::RegisterCommands();
 	Materials::RegisterCommands();
 }
 
@@ -52,12 +56,14 @@ void RS::SceneManager::Release()
 	SceneRemote::UnregisterCommands();
 	PhysicsRemote::UnregisterCommands();
 	AudioRemote::UnregisterCommands();
+	UIRemote::UnregisterCommands();
 	Materials::UnregisterCommands();
 	Materials::Clear();
 	m_pActiveLevel.reset();
 	Prefabs::ClearCache();
 	m_RequestedLevel.reset();
 	SystemRegistry::Reset();
+	InputActions::SetInputFilter(nullptr);
 	InputActions::Clear();
 	CollisionLayers::Clear();
 	m_ActiveLevelPath.clear();
@@ -183,7 +189,6 @@ void RS::SceneManager::ReplaceLevel(std::unique_ptr<Level> pLevel)
 	if (m_pActiveLevel && m_pActiveLevel->IsPlaying())
 		RunSystems([this]() { m_pActiveLevel->Stop(); });
 	m_pActiveLevel = std::move(pLevel);
-	m_Text.Clear();
 	++m_LevelGeneration;
 }
 
@@ -265,6 +270,7 @@ void RS::SceneManager::StartPlaying()
 	m_IsPlaying = true;
 	SetPaused(false);
 	m_RequestedLevel.reset();
+	m_IsQuitRequested = false;
 	m_GameState.Clear();
 	StartActiveLevel();
 }
@@ -290,8 +296,8 @@ void RS::SceneManager::EndPlay()
 	AudioSystem::Get()->StopGameSounds();
 	AudioSystem::Get()->ReleaseUnusedFiles(); // They may be changed before the next play.
 	m_RequestedLevel.reset();
+	m_IsQuitRequested = false;
 	m_GameState.Clear();
-	m_Text.Clear();
 }
 
 void RS::SceneManager::SetPaused(bool paused)
@@ -325,6 +331,12 @@ void RS::SceneManager::RunSystems(const std::function<void()>& fn)
 		AudioSystem::Get()->SetGamePaused(true);
 	}
 	m_IsRunningSystems = false;
+}
+
+void RS::SceneManager::FilterInput()
+{
+	if (m_pActiveLevel && m_pActiveLevel->IsPlaying() && !m_IsPaused)
+		UISystem::ProcessInput(*m_pActiveLevel);
 }
 
 void RS::SceneManager::StartActiveLevel()
@@ -361,8 +373,6 @@ void RS::SceneManager::Update(float deltaTime, float fixedFraction)
 {
 	if (m_pActiveLevel && !m_IsPaused)
 		StartActiveLevel();
-	if (!m_IsPaused)
-		m_Text.Clear();
 	if (m_pActiveLevel)
 		RunSystems([&]()
 			{
@@ -371,6 +381,8 @@ void RS::SceneManager::Update(float deltaTime, float fixedFraction)
 				else
 					m_pActiveLevel->Update(deltaTime, fixedFraction);
 			});
+	if (m_pActiveLevel && !m_IsPaused)
+		UISystem::EndFrame(*m_pActiveLevel);
 
 	if (m_RequestedLevel && !m_IsPaused)
 	{

@@ -11,7 +11,7 @@
 #include "glm/vec2.hpp"
 #include "glm/vec3.hpp"
 
-#include "Graphics/TextRenderer.h"
+#include "Scene/SpriteRenderer.h"
 
 class Game1App : public RS::IDisplaySizeChange
 {
@@ -54,6 +54,7 @@ private:
 	RS::RHI::Ref<RS::RHI::GraphicsPipeline> m_pPlayerPipeline;
 	RS::RHI::Ref<RS::RHI::Buffer> m_pQuadVertexBuffer;
 	RS::RHI::Ref<RS::RHI::Texture> m_pColorTarget;
+	RS::SpriteRenderer m_TextRenderer;
 
 	struct RootParameter
 	{
@@ -86,7 +87,7 @@ private:
 		bool drawPlayer = false;
 		glm::mat4 playerTransform;
 		float playerBorderWidth = 0.f;
-		std::vector<RS::TextRenderer::RenderItem> text;
+		RS::SpriteDrawList text;
 	};
 
 	// Game data
