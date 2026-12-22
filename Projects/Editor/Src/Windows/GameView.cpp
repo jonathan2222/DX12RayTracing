@@ -266,7 +266,7 @@ nlohmann::json RSE::GameView::GetStateJson() const
 	if (const Level* pLevel = Editor::Get()->GetLevel())
 	{
 		if (const ECS::Entity camera = FindActiveCamera(*pLevel); !camera.IsNull())
-			result["camera"] = { {"entity", camera.ToId()}, {"name", pLevel->GetEntityName(camera)} };
+			result["camera"] = { {"entity", pLevel->GetId(camera)}, {"name", pLevel->GetEntityName(camera)} };
 	}
 	return result;
 }

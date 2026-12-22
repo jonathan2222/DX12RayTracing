@@ -2,6 +2,7 @@
 
 #include "Types.h"
 #include "Maths/GLMDefines.h"
+#include "Scene/EntityRef.h"
 
 #include <glm/glm.hpp>
 
@@ -51,7 +52,8 @@ namespace Game1
 	{
 		float interval = 1.f;			// Seconds.
 		float distance = 1200.f;		// The circle's radius. It should be outside the picture.
-		float aimRadius = 270.f;		// They fly towards a point this far from the spawner.
+		RS::EntityRef flyPast;			// What they fly past. None: the spawner.
+		float aimRadius = 270.f;		// They fly towards a point this far from it.
 		float speed = 216.f;
 		float circleChance = 0.4f;		// 0 to 1. The rest are squares.
 

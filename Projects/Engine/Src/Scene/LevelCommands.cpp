@@ -9,13 +9,13 @@ namespace RS
 	ECS::Entity LevelCommands::CreateEntity(const std::string& name, LayerId layer, ECS::Entity parent)
 	{
 		// Creating touches no component pool, so it is safe while iterating.
-		const ECS::Entity entity = GetRegistry().Create();
+		const ECS::Entity entity = m_Level.CreateHandle();
 		Defer([this, entity, name, layer, parent](Level& level)
 			{
 				if (level.InitEntity(entity, name, layer, parent))
 					m_Created.push_back(entity);
 				else
-					level.GetRegistry().Destroy(entity);
+					level.DestroyHandle(entity);
 			});
 		return entity;
 	}

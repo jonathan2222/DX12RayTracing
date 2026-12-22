@@ -1,10 +1,12 @@
 #include "PreCompiled.h"
 #include "Scene/Level.h"
 
+#include "Scene/ComponentReflection.h"
 #include "Scene/SystemRegistry.h"
 #include "Scene/Systems.h"
 
 #include <algorithm>
+#include <random>
 
 namespace RS
 {
@@ -38,6 +40,8 @@ namespace RS
 	Level::Level(const std::string& name)
 		: m_Name(name)
 	{
+		std::random_device device;
+		m_RandomState = ((uint64)device() << 32) | device();
 		SystemRegistry::AddSystems(m_Systems);
 	}
 
@@ -162,13 +166,61 @@ namespace RS
 
 	// ----------------------------------------------------- Entities -----------------------------------------------------
 
-	ECS::Entity Level::CreateEntity(const std::string& name, LayerId layerId, ECS::Entity parent)
+	ECS::Entity Level::CreateEntity(const std::string& name, LayerId layerId, ECS::Entity parent, EntityId id)
 	{
-		const ECS::Entity entity = m_Registry.Create();
+		const ECS::Entity entity = CreateHandle(id);
 		if (InitEntity(entity, name, layerId, parent))
 			return entity;
-		m_Registry.Destroy(entity);
+		DestroyHandle(entity);
 		return ECS::NullEntity;
+	}
+
+	ECS::Entity Level::CreateHandle(EntityId id)
+	{
+		if (id == InvalidEntityId || id > MaxEntityId || m_EntitiesById.contains(id))
+			id = MakeId();
+		const ECS::Entity entity = m_Registry.Create();
+		m_EntitiesById[id] = entity;
+		m_Ids[entity] = id;
+		return entity;
+	}
+
+	void Level::DestroyHandle(ECS::Entity entity)
+	{
+		if (const auto it = m_Ids.find(entity); it != m_Ids.end())
+		{
+			m_EntitiesById.erase(it->second);
+			m_Ids.erase(it);
+		}
+		m_Registry.Destroy(entity);
+	}
+
+	EntityId Level::MakeId()
+	{
+		EntityId id;
+		do
+		{
+			// SplitMix64.
+			uint64 z = (m_RandomState += 0x9E3779B97F4A7C15ull);
+			z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+			z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+			id = (z ^ (z >> 31)) & MaxEntityId;
+		} while (id == InvalidEntityId || m_EntitiesById.contains(id));
+		return id;
+	}
+
+	EntityId Level::GetId(ECS::Entity entity) const
+	{
+		const auto it = m_Ids.find(entity);
+		return it != m_Ids.end() ? it->second : InvalidEntityId;
+	}
+
+	ECS::Entity Level::Resolve(EntityRef ref) const
+	{
+		if (ref.IsNull())
+			return ECS::NullEntity;
+		const auto it = m_EntitiesById.find(ref.id);
+		return it != m_EntitiesById.end() && IsValid(it->second) ? it->second : ECS::NullEntity;
 	}
 
 	bool Level::InitEntity(ECS::Entity entity, const std::string& name, LayerId layerId, ECS::Entity parent)
@@ -208,7 +260,7 @@ namespace RS
 		std::vector<ECS::Entity> subtree;
 		CollectSubtree(entity, subtree);
 		for (ECS::Entity e : subtree)
-			m_Registry.Destroy(e);
+			DestroyHandle(e);
 	}
 
 	ECS::Entity Level::DuplicateEntity(ECS::Entity entity)
@@ -217,24 +269,28 @@ namespace RS
 			return ECS::NullEntity;
 
 		const int32 siblingIndex = GetSiblingIndex(entity);
-		ECS::Entity copy = DuplicateRecursive(entity, GetParent(entity), GetLayerOf(entity));
+		std::unordered_map<EntityId, EntityId> copies;
+		ECS::Entity copy = DuplicateRecursive(entity, GetParent(entity), GetLayerOf(entity), copies);
 		if (copy)
 			SetSiblingIndex(copy, siblingIndex + 1);
+		for (const auto& [sourceId, copyId] : copies)
+			ComponentReflection::RemapReferences(m_Registry, m_EntitiesById.at(copyId), copies);
 		return copy;
 	}
 
-	ECS::Entity Level::DuplicateRecursive(ECS::Entity source, ECS::Entity newParent, LayerId layerId)
+	ECS::Entity Level::DuplicateRecursive(ECS::Entity source, ECS::Entity newParent, LayerId layerId, std::unordered_map<EntityId, EntityId>& outCopies)
 	{
 		ECS::Entity copy = CreateEntity(GetEntityName(source), layerId, newParent);
 		if (!copy)
 			return ECS::NullEntity;
+		outCopies[GetId(source)] = GetId(copy);
 
 		const ECS::ComponentTypeId exclude[] = { ECS::GetComponentTypeId<HierarchyComponent>() };
 		m_Registry.CopyComponents(source, copy, exclude);
 
 		const std::vector<ECS::Entity> children = GetChildren(source); // Copy: creating entities may reallocate.
 		for (ECS::Entity child : children)
-			DuplicateRecursive(child, copy, layerId);
+			DuplicateRecursive(child, copy, layerId, outCopies);
 
 		TransformSystem::UpdateSubtree(m_Registry, copy);
 		return copy;

@@ -67,15 +67,15 @@ namespace Game1
 			}
 		};
 
-		void SpawnEnemy(Level& level, LayerId layer, const glm::vec2& center, const EnemySpawnerComponent& spawner)
+		void SpawnEnemy(Level& level, LayerId layer, const glm::vec2& center, const glm::vec2& flyPast, const EnemySpawnerComponent& spawner)
 		{
 			const EnemyType& type = Utils::Rand01() < spawner.circleChance ? CircleEnemy : SquareEnemy;
-			const glm::vec2 offset = RandomDirection() * spawner.distance;
-			const glm::vec2 path = RandomDirection() * spawner.aimRadius - offset;
+			const glm::vec2 start = center + RandomDirection() * spawner.distance;
+			const glm::vec2 path = flyPast + RandomDirection() * spawner.aimRadius - start;
 
 			LevelCommands& commands = level.GetCommands();
 			const ECS::Entity entity = commands.CreateEntity(type.pName, layer);
-			commands.Add<TransformComponent>(entity, { .position = glm::vec3(center + offset, 0.f) });
+			commands.Add<TransformComponent>(entity, { .position = glm::vec3(start, 0.f) });
 			commands.Add<SpriteComponent>(entity, { .size = glm::vec2(type.size), .color = type.color, .texture = type.pTexture });
 			commands.Add<VelocityComponent>(entity, { .velocity = path / std::max(glm::length(path), 0.001f) * spawner.speed });
 			commands.Add<HealthComponent>(entity);
@@ -148,7 +148,8 @@ namespace Game1
 				if (spawner.timer >= spawner.interval)
 				{
 					spawner.timer = 0.f;
-					SpawnEnemy(level, level.GetLayerOf(spawnerEntity), center, spawner);
+					const WorldTransformComponent* pTarget = context.registry.TryGet<WorldTransformComponent>(level.Resolve(spawner.flyPast));
+					SpawnEnemy(level, level.GetLayerOf(spawnerEntity), center, pTarget ? glm::vec2(pTarget->matrix[3]) : center, spawner);
 				}
 			});
 	}

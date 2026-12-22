@@ -55,7 +55,7 @@ These are the defaults this roadmap uses. Change them here if needed.
 | 5 | [Standalone player](#5-standalone-player) | 1, 2, 4 | S | [Done](Plans/05-standalone-player.md) |
 | 6 | [Milestone: a slice of Game1](#6-milestone-a-slice-of-game1) | 1–5 | M | [Done](Plans/06-game1-slice.md) |
 | | **Part B: what most games need** | | | |
-| 7 | [Component fields and stable ids](#7-component-fields-and-stable-ids) | 2 | M | Not started |
+| 7 | [Component fields and stable ids](#7-component-fields-and-stable-ids) | 2 | M | [Done](Plans/07-fields-and-ids.md) |
 | 8 | [Prefabs](#8-prefabs) | 7 | L | Not started |
 | 9 | [Input actions and gamepad](#9-input-actions-and-gamepad) | 3 | S | Not started |
 | 10 | [Physics](#10-physics) | 2, 7 | L | Not started |
@@ -196,7 +196,7 @@ Do Part A in order. In Part B, step 7 comes first and the rest follow what the g
 
 ### 7. Component fields and stable ids
 
-> Plan this step more thoroughly before implementing it.
+> Detailed plan: [Plans/07-fields-and-ids.md](Plans/07-fields-and-ids.md).
 
 **Goal:** components can describe what games need, including "my target is that door".
 
@@ -230,6 +230,7 @@ Do Part A in order. In Part B, step 7 comes first and the rest follow what the g
 **Decide first**
 - How far to go in the first version. Copies without a link are far simpler; linked instances with overrides are what makes prefabs valuable.
 - Whether prefabs may contain prefabs. This is hard to add later if the file format does not allow for it.
+- How the ids inside a prefab become the ids of an instance. An id is unique in its level (step 7), so each instance needs its own, and references within it must follow. `Level::DuplicateEntity` does the same for copies.
 - How an override names its entity and field when the prefab has changed since.
 
 **Done when:** changing a prefab changes its instances in every level, except for overridden fields, and Game1's enemies are spawned from prefabs.
@@ -493,3 +494,16 @@ Not needed for a first game. Each needs its own place in the roadmap, and its ow
 - Things that move in fixed updates need interpolation (step 10).
 - Textures have no mipmaps, so a sprite drawn much smaller than its texture looks rough. Not in a step yet: take it with step 11, or earlier if a game needs it.
 - The rules are the old game's, and they are hard: every hit costs health and nothing gives it back. Balancing is for step 17.
+
+### Step 7: Component fields and stable ids (December 2026)
+
+**Built:** as [planned](Plans/07-fields-and-ids.md). Components can have enums, entity references, assets and lists, with ranges, tooltips and groups. Every entity has an id that is saved with the level (file version 2) and kept by undo and Stop. The remote commands use the same id.
+
+**Changed along the way**
+- The Hierarchy selects an entity when the mouse button is released, so that dragging one to a reference does not change what Properties shows.
+- Undo steps are named by comparing ids, so moving and renaming are told apart.
+- Game1's spawner has a reference, "Fly Past": which entity the enemies fly past.
+
+**Left out**
+- Lists of structs, which a list of enemy types with chances would need. Add them with step 8 if the spawner asks for it.
+- Stable ids for layers. A layer that is selected is still found by its position after undo.

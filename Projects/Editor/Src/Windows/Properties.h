@@ -4,13 +4,12 @@
 #include "ECS/Entity.h"
 #include "Scene/Level.h"
 
-namespace RS { struct FieldInfo; }
 
 namespace RSE
 {
 	/*
 		Shows and edits what is selected. For an entity: its name, layer and every component that is described in
-		Scene/ComponentReflection.cpp, with "Add Component" for the rest. For a layer: its name, visibility and lock. For the
+		Scene/ComponentReflection.h (FieldWidgets draws them), with "Add Component" for the rest. For a layer: its name, visibility and lock. For the
 		level: its name and settings (2D or 3D).
 	*/
 	class Properties : public EditorWindow
@@ -27,6 +26,6 @@ namespace RSE
 		void DrawEntity(RS::Level& level, RS::ECS::Entity entity);
 		void DrawLayer(RS::Level& level, RS::LayerId layerId);
 		void DrawLevel(RS::Level& level);
-		static bool DrawField(const RS::FieldInfo& field, void* pComponent);
+
 	};
 }

@@ -459,7 +459,7 @@ TEST_CASE("SceneManager keeps unknown data", "[Scene]")
 	file.close();
 
 #if RS_REMOTE_CONTROL_ENABLED
-	const uint64 root = pScenes->GetActiveLevel()->FindEntity("Root").ToId();
+	const EntityId root = pScenes->GetActiveLevel()->GetId(pScenes->GetActiveLevel()->FindEntity("Root"));
 	nlohmann::json response = RemoteControl::ExecuteForTest("scene.get_entity", { {"entity", root} });
 	CHECK(response["result"]["unknownComponents"] == nlohmann::json{ "Jetpack", "Marker" });
 	CHECK_FALSE(response["result"]["components"].contains("Jetpack"));

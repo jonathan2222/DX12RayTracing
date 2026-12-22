@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Scene/EntityRef.h"
+
 #include <nlohmann/json.hpp>
 
 #include <map>
@@ -51,11 +53,11 @@ namespace RSE
 			bool operator==(const LevelState& other) const { return document == other.document && path == other.path; }
 		};
 
-		// Entities and layers by position, since restoring a level gives them new handles.
+		// Entities by their stable id and layers by position, since restoring a level gives them new handles.
 		struct SelectionState
 		{
 			int32 kind = 0;				// EditorSelection::Kind.
-			int64 entityIndex = -1;		// In draw order (Level::ForEachInDrawOrder).
+			RS::EntityId entity = RS::InvalidEntityId;
 			int32 layerIndex = -1;
 
 			bool operator==(const SelectionState&) const = default;
@@ -130,6 +132,5 @@ namespace RSE
 		float				m_TimeSinceWheel = 1.f;
 		float				m_LevelCheckTimer = 0.f;
 		uint64				m_SeenLevelGeneration = 0;
-		uint64				m_SeenSelectionVersion = ~0ull;
 	};
 }

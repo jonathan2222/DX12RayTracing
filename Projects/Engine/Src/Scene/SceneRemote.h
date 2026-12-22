@@ -2,7 +2,7 @@
 
 /*
 	The scene.* remote commands (see Core/Remote/RemoteControl.h): read and change the active level of the
-	SceneManager. Entities are referred to by Entity::ToId(), layers by their id.
+	SceneManager. Entities are referred to by Level::GetId(), which undo and Stop keep, and layers by their id.
 */
 
 #include "ECS/Entity.h"

@@ -6,6 +6,9 @@
 
 namespace RSE::Widgets
 {
+	// An entity that is dragged: a uint64, ECS::Entity::ToId().
+	inline constexpr const char* EntityPayload = "RSE_ENTITY";
+
 	namespace Detail
 	{
 		inline int ResizeStringCallback(ImGuiInputTextCallbackData* pData)

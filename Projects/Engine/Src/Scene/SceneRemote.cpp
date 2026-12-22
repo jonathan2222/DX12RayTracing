@@ -57,36 +57,78 @@ namespace RS::SceneRemote
 			json children = json::array();
 			for (ECS::Entity child : level.GetChildren(entity))
 				children.push_back(TreeNode(level, child));
-			json node{ {"id", entity.ToId()}, {"name", level.GetEntityName(entity)} };
+			json node{ {"id", level.GetId(entity)}, {"name", level.GetEntityName(entity)} };
 			if (!children.empty())
 				node["children"] = std::move(children);
 			return node;
 		}
 
-		// Checks every component of 'components' ({"Sprite": {"Color": [...]}, ...}) before changing anything, then
-		// adds the missing ones and sets the fields.
-		void ApplyComponents(Level& level, ECS::Entity entity, const json& components)
+		// Throws if a reference in 'value', which fits the field, is not to an entity of the level.
+		void CheckReferences(const Level& level, const FieldInfo& field, const json& value)
+		{
+			if (field.type == FieldType::List)
+			{
+				for (const json& element : value)
+					CheckReferences(level, field.pList->element, element);
+			}
+			else if (field.type == FieldType::EntityRef && !value.is_null() && value != InvalidEntityId)
+				ReadEntity(level, value);
+		}
+
+		// Throws if 'components' ({"Sprite": {"Color": [...]}, ...}) cannot be set. A null entity is one still to be made.
+		void CheckComponents(Level& level, ECS::Entity entity, const json& components)
 		{
 			if (!components.is_object())
 				throw std::runtime_error("'components' must be an object: {\"<Component>\": {\"<Field>\": value}}.");
-
-			ECS::Registry& registry = level.GetRegistry();
 			for (auto it = components.begin(); it != components.end(); ++it)
 			{
 				const ComponentInfo* pInfo = ComponentReflection::Find(it.key());
 				if (!pInfo)
 					throw std::runtime_error("Unknown component '" + it.key() + "'. scene_component_types lists them.");
-				if (!registry.Has(entity, pInfo->typeId) && !pInfo->userAddable)
+				if (entity && !level.GetRegistry().Has(entity, pInfo->typeId) && !pInfo->userAddable)
 					throw std::runtime_error("Component '" + it.key() + "' cannot be added.");
 				ComponentReflection::ValidateComponentJson(*pInfo, it.value());
+				for (auto field = it.value().begin(); field != it.value().end(); ++field)
+					CheckReferences(level, *pInfo->FindField(field.key()), field.value());
 			}
+		}
 
+		// Checks every component before changing anything, then adds the missing ones and sets the fields.
+		void ApplyComponents(Level& level, ECS::Entity entity, const json& components)
+		{
+			CheckComponents(level, entity, components);
 			for (auto it = components.begin(); it != components.end(); ++it)
 			{
 				const ComponentInfo* pInfo = ComponentReflection::Find(it.key());
-				void* pComponent = pInfo->add(registry, entity);
+				void* pComponent = pInfo->add(level.GetRegistry(), entity);
 				ComponentReflection::ComponentFromJson(*pInfo, pComponent, it.value());
 			}
+		}
+
+		json FieldTypeToJson(const FieldInfo& field)
+		{
+			json result{ {"type", ComponentReflection::GetTypeName(field.type)} };
+			if (field.type == FieldType::Enum)
+			{
+				json values = json::array();
+				for (const EnumValue& value : field.enumValues)
+					values.push_back(value.name);
+				result["values"] = std::move(values);
+			}
+			else if (field.type == FieldType::Asset)
+				result["asset"] = ComponentReflection::GetAssetKindName(field.assetKind);
+			else if (field.type == FieldType::List)
+				result["element"] = FieldTypeToJson(field.pList->element);
+			else if (field.HasRange())
+			{
+				if (std::isfinite(field.min)) result["min"] = field.min;
+				if (std::isfinite(field.max)) result["max"] = field.max;
+			}
+			if (!field.tooltip.empty())
+				result["description"] = field.tooltip;
+			if (!field.group.empty())
+				result["group"] = field.group;
+			return result;
 		}
 
 		void Register(const char* name, const char* description, const char* schema, std::function<json(const json&)> handler)
@@ -100,8 +142,8 @@ namespace RS::SceneRemote
 	{
 		if (!value.is_number_unsigned() && !value.is_number_integer())
 			throw std::runtime_error("An entity id must be a number.");
-		const ECS::Entity entity = ECS::Entity::FromId(value.get<uint64>());
-		if (!level.IsValid(entity))
+		const ECS::Entity entity = level.Resolve(EntityRef{ value.get<EntityId>() });
+		if (entity.IsNull())
 			throw std::runtime_error("No entity with id " + value.dump() + " in the level.");
 		return entity;
 	}
@@ -120,14 +162,14 @@ namespace RS::SceneRemote
 	{
 		json children = json::array();
 		for (ECS::Entity child : level.GetChildren(entity))
-			children.push_back(child.ToId());
+			children.push_back(level.GetId(child));
 
 		const ECS::Entity parent = level.GetParent(entity);
 		json result{
-			{"id", entity.ToId()},
+			{"id", level.GetId(entity)},
 			{"name", level.GetEntityName(entity)},
 			{"layer", level.GetLayerOf(entity)},
-			{"parent", parent.IsNull() ? json(nullptr) : json(parent.ToId())},
+			{"parent", parent.IsNull() ? json(nullptr) : json(level.GetId(parent))},
 			{"siblingIndex", level.GetSiblingIndex(entity)},
 			{"children", std::move(children)},
 		};
@@ -154,7 +196,7 @@ namespace RS::SceneRemote
 #if RS_REMOTE_CONTROL_ENABLED
 		Register("scene.get_tree",
 			"The open level as trees: its layers in draw order (the last is on top), each with its entities nested by "
-			"parent. Entity ids are used by the other scene commands.",
+			"parent. Entity ids are used by the other scene commands. They are saved with the level, and undo and Stop keep them.",
 			R"({"type":"object","properties":{}})",
 			[](const json&) -> json
 			{
@@ -176,8 +218,9 @@ namespace RS::SceneRemote
 			});
 
 		Register("scene.component_types",
-			"The component types an entity can have, with their fields and field types (vectors are arrays of numbers). "
-			"'addable' false: added by the engine, cannot be added or removed.",
+			"The component types an entity can have, with their fields and field types. Vectors are arrays of numbers, an "
+			"'enum' is one of its 'values', an 'entity' is an entity id or null, an 'asset' is a file name, and a 'list' is an "
+			"array of 'element's. 'addable' false: added by the engine, cannot be added or removed.",
 			R"({"type":"object","properties":{}})",
 			[](const json&) -> json
 			{
@@ -186,7 +229,11 @@ namespace RS::SceneRemote
 				{
 					json fields = json::array();
 					for (const FieldInfo& field : info.fields)
-						fields.push_back({ {"name", field.name}, {"type", ComponentReflection::GetTypeName(field.type)} });
+					{
+						json fieldJson = FieldTypeToJson(field);
+						fieldJson["name"] = field.name;
+						fields.push_back(std::move(fieldJson));
+					}
 					types.push_back({ {"name", info.name}, {"addable", info.userAddable}, {"fields", std::move(fields)} });
 				}
 				return json{ {"components", std::move(types)} };
@@ -332,18 +379,7 @@ namespace RS::SceneRemote
 
 				// Check the components before creating anything.
 				if (params.contains("components"))
-				{
-					const json& components = params["components"];
-					if (!components.is_object())
-						throw std::runtime_error("'components' must be an object.");
-					for (auto it = components.begin(); it != components.end(); ++it)
-					{
-						const ComponentInfo* pInfo = ComponentReflection::Find(it.key());
-						if (!pInfo)
-							throw std::runtime_error("Unknown component '" + it.key() + "'.");
-						ComponentReflection::ValidateComponentJson(*pInfo, it.value());
-					}
-				}
+					CheckComponents(level, ECS::NullEntity, params["components"]);
 
 				ECS::Entity entity = level.CreateEntity(params.value("name", std::string("Entity")), layer, parent);
 				if (params.contains("components"))
@@ -372,7 +408,8 @@ namespace RS::SceneRemote
 			});
 
 		Register("scene.set_components",
-			"Sets component fields of an entity, adding components it does not have. Only the fields given change. "
+			"Sets component fields of an entity, adding components it does not have. Only the fields given change; a list is "
+			"replaced as a whole. "
 			R"(Example: {"entity":5,"components":{"Name":{"Name":"Player"},"Sprite":{"Color":[0,1,0,1]}}}.)",
 			R"({"type":"object","properties":{"entity":{"type":"integer"},"components":{"type":"object"}},"required":["entity","components"]})",
 			[](const json& params) -> json

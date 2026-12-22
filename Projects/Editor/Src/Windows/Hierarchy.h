@@ -10,7 +10,8 @@ namespace RSE
 		The open level as trees: one per layer, with the entities nested by parent.
 
 		- Click to select, drag an entity onto another entity to make it a child, onto a layer to make it a root of that
-		  layer, and drag a layer onto another layer to reorder the layers.
+		  layer, onto an entity reference in Properties to refer to it, and drag a layer onto another layer to reorder the
+		  layers. An entity is selected when the button is released, so dragging it leaves Properties as it is.
 		- Right-click for adding, duplicating, reordering and deleting. Delete and Ctrl+D work when the window has focus.
 		- The eye and lock buttons hide a layer or stop it from being picked in the canvas.
 	*/
@@ -41,6 +42,7 @@ namespace RSE
 
 	private:
 		std::string	m_Filter;
+		RS::ECS::Entity m_PressedEntity;		// Selected when the button is released on it.
 		uint64		m_SeenSelectionVersion = 0;
 		bool		m_RevealSelection = false;	// Open the parents of a newly selected entity and scroll to it.
 	};

@@ -51,7 +51,7 @@ namespace RS
 					components[info.name] = std::move(fields);
 			}
 
-			json node{ {"name", level.GetEntityName(entity)}, {"components", std::move(components)} };
+			json node{ {"id", level.GetId(entity)}, {"name", level.GetEntityName(entity)}, {"components", std::move(components)} };
 
 			const std::vector<ECS::Entity>& children = level.GetChildren(entity);
 			if (!children.empty())
@@ -129,9 +129,13 @@ namespace RS
 				if (!node.is_object())
 					throw std::runtime_error(where + " must be an object.");
 
-				const ECS::Entity entity = level.CreateEntity(ReadString(node, "name", "Entity", where), layer, parent);
+				const EntityId id = ReadId(node, where);
+				const ECS::Entity entity = level.CreateEntity(ReadString(node, "name", "Entity", where), layer, parent, id);
 				if (!entity)
 					throw std::runtime_error(where + ": could not create the entity.");
+				if (id != InvalidEntityId && level.GetId(entity) != id)
+					WarnStructure("Entity '" + level.GetEntityName(entity) + "' (" + where + ") has the same id as '" +
+						level.GetEntityName(level.Resolve(EntityRef{ id })) + "'; it got a new one.");
 
 				if (node.contains("components"))
 				{
@@ -188,6 +192,22 @@ namespace RS
 						WarnComponent(name, "Entity '" + entityName + "', component '" + name + "': " + e.what() + " Kept the default.");
 					}
 				}
+			}
+
+			// Invalid if there is none, or it is not one.
+			EntityId ReadId(const json& node, const std::string& where)
+			{
+				auto it = node.find("id");
+				if (it == node.end())
+					return InvalidEntityId;
+				const bool fits = it->is_number_unsigned() ? it->get<uint64>() != InvalidEntityId && it->get<uint64>() <= MaxEntityId
+					: it->is_number_integer() && it->get<int64>() > 0;
+				if (!fits)
+				{
+					WarnStructure(where + ".id is not an entity id; it got a new one.");
+					return InvalidEntityId;
+				}
+				return it->get<EntityId>();
 			}
 
 			std::string ReadString(const json& object, const char* key, const std::string& fallback, const std::string& where)

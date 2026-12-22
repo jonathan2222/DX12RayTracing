@@ -56,10 +56,10 @@ Engine commands (tool name = command name with `_` for `.`):
 | `profiler.overlay` | Shows the overlay (`full`, `hud`, `closed`) and picks its view. `full` takes the game's input. |
 | `profiler.freeze`, `profiler.reset`, `profiler.configure`, `profiler.group_visibility` | The same as the overlay's controls. |
 | `scene.get_tree` | The open level as trees: layers in draw order, each with its entities nested by parent (ids and names). |
-| `scene.component_types` | The components an entity can have, with their fields and field types. |
+| `scene.component_types` | The components an entity can have, with their fields: type, enum values, kind of asset, list element, range and description. |
 | `scene.create_entity` / `scene.destroy_entity` / `scene.duplicate_entity` | Entities. `create_entity` takes `layer` or `parent` and `components` (`{"Sprite": {"Size": [64, 64]}}`). |
-| `scene.get_entity` / `scene.find_entity` | An entity's name, layer, parent, children and component field values. `unknownComponents` names components of the level file that this application does not know; they are kept when saving. |
-| `scene.set_components` / `scene.remove_component` | Set fields (adding missing components) or remove a component. Bad input changes nothing. |
+| `scene.get_entity` / `scene.find_entity` | An entity's id (saved with the level; undo and Stop keep it), name, layer, parent, children and component field values. `unknownComponents` names components of the level file that this application does not know; they are kept when saving. |
+| `scene.set_components` / `scene.remove_component` | Set fields (adding missing components) or remove a component. A reference to an entity is its id or null. Bad input changes nothing. |
 | `scene.move_entity` | Reparent, move to a layer, or reorder among siblings. |
 | `scene.create_layer` / `scene.update_layer` / `scene.destroy_layer` / `scene.new_level` | Layers (name, visible, locked, draw order) and a fresh level (2D or 3D). |
 | `scene.update_level` | The level's name and settings: `dimension` "2D" or "3D" (`LevelSettings`), which the editor canvas follows. |

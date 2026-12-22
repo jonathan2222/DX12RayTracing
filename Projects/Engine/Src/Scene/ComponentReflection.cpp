@@ -31,6 +31,46 @@ namespace RS
 		}
 	}
 
+	const EnumValue* FieldInfo::FindEnumValue(const std::string& valueName) const
+	{
+		for (const EnumValue& enumValue : enumValues)
+		{
+			if (enumValue.name == valueName)
+				return &enumValue;
+		}
+		return nullptr;
+	}
+
+	const EnumValue* FieldInfo::FindEnumValue(int64 value) const
+	{
+		for (const EnumValue& enumValue : enumValues)
+		{
+			if (enumValue.value == value)
+				return &enumValue;
+		}
+		return nullptr;
+	}
+
+	void ListInfo::Remove(void* pField, size_t index) const
+	{
+		const size_t count = size(pField);
+		if (index >= count)
+			return;
+		Move(pField, index, count - 1);
+		resize(pField, count - 1);
+	}
+
+	void ListInfo::Move(void* pField, size_t from, size_t to) const
+	{
+		const size_t count = size(pField);
+		if (from >= count || to >= count)
+			return;
+		for (; from < to; ++from)
+			swap(pField, from, from + 1);
+		for (; from > to; --from)
+			swap(pField, from, from - 1);
+	}
+
 	const FieldInfo* ComponentInfo::FindField(const std::string& fieldName) const
 	{
 		for (const FieldInfo& field : fields)
@@ -55,26 +95,30 @@ namespace RS
 			.UserAddable(false);
 
 		Register<SpriteComponent>("Sprite")
-			.Field("Size", &SpriteComponent::size, FieldHint::None, 1.f)
-			.Field("Color", &SpriteComponent::color, FieldHint::Color)
-			.Field("Texture", &SpriteComponent::texture, FieldHint::AssetPath)
+			.Field("Size", &SpriteComponent::size, FieldHint::None, 1.f).Tooltip("World units.")
+			.Field("Color", &SpriteComponent::color, FieldHint::Color).Tooltip("Multiplied with the texture.")
+			.Asset("Texture", &SpriteComponent::texture, AssetKind::Texture)
 			.Field("Visible", &SpriteComponent::visible);
 
 		Register<MeshComponent>("Mesh")
-			.Field("Mesh", &MeshComponent::mesh, FieldHint::MeshPath)
-			.Field("Texture", &MeshComponent::texture, FieldHint::AssetPath)
-			.Field("Color", &MeshComponent::color, FieldHint::Color)
+			.Asset("Mesh", &MeshComponent::mesh, AssetKind::Mesh)
+			.Asset("Texture", &MeshComponent::texture, AssetKind::Texture)
+			.Field("Color", &MeshComponent::color, FieldHint::Color).Tooltip("Multiplied with the texture.")
 			.Field("Cast Shadows", &MeshComponent::castShadows)
 			.Field("Visible", &MeshComponent::visible);
 
 		Register<CameraComponent>("Camera")
 			.Field("Active", &CameraComponent::active)
-			.Field("Priority", &CameraComponent::priority)
+			.Field("Priority", &CameraComponent::priority).Tooltip("The active camera with the highest one is used.")
 			.Field("Orthographic", &CameraComponent::orthographic)
-			.Field("Field Of View", &CameraComponent::fieldOfView, FieldHint::Angle, 0.25f)
-			.Field("Orthographic Size", &CameraComponent::orthographicSize, FieldHint::None, 1.f)
-			.Field("Near", &CameraComponent::nearPlane, FieldHint::None, 0.1f)
-			.Field("Far", &CameraComponent::farPlane, FieldHint::None, 10.f)
+			.Field("Field Of View", &CameraComponent::fieldOfView, FieldHint::Angle, 0.25f).Range(1.f, 179.f)
+				.Tooltip("From bottom to top. Used unless the camera is orthographic.")
+			.Field("Orthographic Size", &CameraComponent::orthographicSize, FieldHint::None, 1.f).Range(0.01f)
+				.Tooltip("World units from bottom to top. Used if the camera is orthographic.")
+			.Field("Near", &CameraComponent::nearPlane, FieldHint::None, 0.1f).Range(0.001f)
+				.Tooltip("What is nearer is not drawn. Not used by an orthographic camera in a 2D level.")
+			.Field("Far", &CameraComponent::farPlane, FieldHint::None, 10.f).Range(0.001f)
+				.Tooltip("What is farther is not drawn. Not used by an orthographic camera in a 2D level.")
 			.Field("Clear Color", &CameraComponent::clearColor, FieldHint::Color);
 	}
 
@@ -143,7 +187,27 @@ namespace RS
 		case FieldType::Vec2:	{ const glm::vec2& v = *static_cast<glm::vec2*>(pField); return nlohmann::json::array({ v.x, v.y }); }
 		case FieldType::Vec3:	{ const glm::vec3& v = *static_cast<glm::vec3*>(pField); return nlohmann::json::array({ v.x, v.y, v.z }); }
 		case FieldType::Vec4:	{ const glm::vec4& v = *static_cast<glm::vec4*>(pField); return nlohmann::json::array({ v.x, v.y, v.z, v.w }); }
-		case FieldType::String:	return *static_cast<std::string*>(pField);
+		case FieldType::String:
+		case FieldType::Asset:	return *static_cast<std::string*>(pField);
+		case FieldType::Enum:
+		{
+			const int64 value = field.getEnum(pField);
+			const EnumValue* pValue = field.FindEnumValue(value);
+			return pValue ? nlohmann::json(pValue->name) : nlohmann::json(value);
+		}
+		case FieldType::EntityRef:
+		{
+			const EntityRef& ref = *static_cast<EntityRef*>(pField);
+			return ref.IsNull() ? nlohmann::json(nullptr) : nlohmann::json(ref.id);
+		}
+		case FieldType::List:
+		{
+			nlohmann::json list = nlohmann::json::array();
+			const size_t count = field.pList->size(pField);
+			for (size_t i = 0; i < count; ++i)
+				list.push_back(FieldToJson(field.pList->element, field.pList->at(pField, i)));
+			return list;
+		}
 		}
 		return nullptr;
 	}
@@ -174,10 +238,58 @@ namespace RS
 			case FieldType::Vec3: { glm::vec3 v; ReadFloats<3>(value, &v.x, field.name); if (pField) *static_cast<glm::vec3*>(pField) = v; break; }
 			case FieldType::Vec4: { glm::vec4 v; ReadFloats<4>(value, &v.x, field.name); if (pField) *static_cast<glm::vec4*>(pField) = v; break; }
 			case FieldType::String:
+			case FieldType::Asset:
 				if (!value.is_string())
 					throw std::runtime_error("Field '" + field.name + "' needs a string.");
 				if (pField) *static_cast<std::string*>(pField) = value.get<std::string>();
 				break;
+			case FieldType::Enum:
+			{
+				if (value.is_number_integer())
+				{
+					if (!field.setEnum(pField, value.get<int64>()))
+						throw std::runtime_error("Field '" + field.name + "' cannot be " + value.dump() + ".");
+					break;
+				}
+				const EnumValue* pValue = value.is_string() ? field.FindEnumValue(value.get<std::string>()) : nullptr;
+				if (!pValue)
+				{
+					std::string names;
+					for (const EnumValue& enumValue : field.enumValues)
+						names += (names.empty() ? "\"" : ", \"") + enumValue.name + "\"";
+					throw std::runtime_error("Field '" + field.name + "' needs one of " + names + ".");
+				}
+				field.setEnum(pField, pValue->value);
+				break;
+			}
+			case FieldType::EntityRef:
+			{
+				EntityRef ref;
+				if (!value.is_null())
+				{
+					const bool fits = value.is_number_unsigned() ? value.get<uint64>() <= MaxEntityId : value.is_number_integer() && value.get<int64>() >= 0;
+					if (!fits)
+						throw std::runtime_error("Field '" + field.name + "' needs the id of an entity, or null.");
+					ref.id = value.get<EntityId>();
+				}
+				if (pField) *static_cast<EntityRef*>(pField) = ref;
+				break;
+			}
+			case FieldType::List:
+			{
+				if (!value.is_array())
+					throw std::runtime_error("Field '" + field.name + "' needs an array.");
+				const ListInfo& list = *field.pList;
+				for (const nlohmann::json& element : value) // First, so a bad element changes nothing.
+					ReadField(list.element, nullptr, element);
+				if (pField)
+				{
+					list.resize(pField, value.size());
+					for (size_t i = 0; i < value.size(); ++i)
+						ReadField(list.element, list.at(pField, i), value[i]);
+				}
+				break;
+			}
 			}
 		}
 	}
@@ -215,6 +327,33 @@ namespace RS
 			FieldFromJson(*info.FindField(it.key()), pComponent, it.value());
 	}
 
+	void ComponentReflection::RemapReferences(ECS::Registry& registry, ECS::Entity entity, const std::unordered_map<EntityId, EntityId>& ids)
+	{
+		const auto remap = [&ids](void* pField)
+			{
+				EntityRef& ref = *static_cast<EntityRef*>(pField);
+				if (const auto it = ids.find(ref.id); it != ids.end())
+					ref.id = it->second;
+			};
+		for (const ComponentInfo& info : GetInfos())
+		{
+			void* pComponent = registry.GetRaw(entity, info.typeId);
+			if (!pComponent)
+				continue;
+			for (const FieldInfo& field : info.fields)
+			{
+				if (field.type == FieldType::EntityRef)
+					remap(field.Get(pComponent));
+				else if (field.type == FieldType::List && field.pList->element.type == FieldType::EntityRef)
+				{
+					void* pField = field.Get(pComponent);
+					for (size_t i = field.pList->size(pField); i-- > 0;)
+						remap(field.pList->at(pField, i));
+				}
+			}
+		}
+	}
+
 	const char* ComponentReflection::GetTypeName(FieldType type)
 	{
 		switch (type)
@@ -226,6 +365,22 @@ namespace RS
 		case FieldType::Vec3:	return "vec3";
 		case FieldType::Vec4:	return "vec4";
 		case FieldType::String:	return "string";
+		case FieldType::Enum:	return "enum";
+		case FieldType::EntityRef: return "entity";
+		case FieldType::Asset:	return "asset";
+		case FieldType::List:	return "list";
+		}
+		return "unknown";
+	}
+
+	const char* ComponentReflection::GetAssetKindName(AssetKind kind)
+	{
+		switch (kind)
+		{
+		case AssetKind::Texture: return "texture";
+		case AssetKind::Mesh:	return "mesh";
+		case AssetKind::Level:	return "level";
+		case AssetKind::Sound:	return "sound";
 		}
 		return "unknown";
 	}

@@ -3,10 +3,12 @@
 #include "ECS/Registry.h"
 #include "ECS/System.h"
 #include "Scene/Components.h"
+#include "Scene/EntityRef.h"
 #include "Scene/LevelCommands.h"
 
 #include <functional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace RS
@@ -103,13 +105,21 @@ namespace RS
 
 		// ------------------------------------------------- Entities -------------------------------------------------
 		// A null 'parent' makes a root entity of 'layer'. With a parent, the entity goes in the parent's layer and
-		// 'layer' is ignored. Returns a null entity if the layer or parent does not exist.
-		ECS::Entity CreateEntity(const std::string& name, LayerId layer, ECS::Entity parent = ECS::NullEntity);
-		// Destroys the entity and all of its descendants.
+		// 'layer' is ignored. Returns a null entity if the layer or parent does not exist. 'id' is for loading: the entity
+		// gets a new one if it is invalid or taken.
+		ECS::Entity CreateEntity(const std::string& name, LayerId layer, ECS::Entity parent = ECS::NullEntity, EntityId id = InvalidEntityId);
+		// Destroys the entity and all of its descendants. References to them stay, and resolve to nothing.
 		void DestroyEntity(ECS::Entity entity);
-		// Copies the entity and its descendants, next to the original. Returns the copy.
+		// Copies the entity and its descendants, next to the original. Returns the copy. References between the copied
+		// entities refer to the copies; other references stay.
 		ECS::Entity DuplicateEntity(ECS::Entity entity);
 		bool IsValid(ECS::Entity entity) const;
+
+		// The entity's id (Scene/EntityRef.h). Also of one that LevelCommands::CreateEntity just made.
+		EntityId GetId(ECS::Entity entity) const;
+		EntityRef GetRef(ECS::Entity entity) const { return EntityRef{ GetId(entity) }; }
+		// The entity that is referred to. Null if there is none, or it is not in the level (any more).
+		ECS::Entity Resolve(EntityRef ref) const;
 
 		// Makes 'entity' a child of 'parent' at 'index' among its children (-1: last). A null parent makes it a root
 		// of its current layer. Fails if it would make a cycle. The local transform is kept.
@@ -141,12 +151,16 @@ namespace RS
 
 		// Makes an entity of the registry part of the level. False, changing nothing, if the layer or parent does not exist.
 		bool InitEntity(ECS::Entity entity, const std::string& name, LayerId layer, ECS::Entity parent);
+		// Creates an entity of the registry with an id. It is not in the level until InitEntity.
+		ECS::Entity CreateHandle(EntityId id = InvalidEntityId);
+		void DestroyHandle(ECS::Entity entity);
+		EntityId MakeId();
 		void UpdateSystems(float deltaTime, bool isPlaying);
 		std::vector<ECS::Entity>* GetSiblingList(ECS::Entity entity);
 		void Detach(ECS::Entity entity);
 		void SetLayerRecursive(ECS::Entity entity, LayerId layer);
 		void CollectSubtree(ECS::Entity entity, std::vector<ECS::Entity>& out) const;
-		ECS::Entity DuplicateRecursive(ECS::Entity source, ECS::Entity newParent, LayerId layer);
+		ECS::Entity DuplicateRecursive(ECS::Entity source, ECS::Entity newParent, LayerId layer, std::unordered_map<EntityId, EntityId>& outCopies);
 		void VisitDrawOrder(ECS::Entity entity, const Layer& layer, uint32 depth, const std::function<void(ECS::Entity, const Layer&, uint32)>& fn) const;
 
 	private:
@@ -158,5 +172,9 @@ namespace RS
 		bool					m_IsPlaying = false;
 		std::vector<Layer>		m_Layers;
 		LayerId					m_NextLayerId = 1;
+		// Not a component: an entity made while systems iterate over the components needs its id at once.
+		std::unordered_map<EntityId, ECS::Entity> m_EntitiesById;
+		std::unordered_map<ECS::Entity, EntityId> m_Ids;
+		uint64					m_RandomState;
 	};
 }

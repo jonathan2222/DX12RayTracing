@@ -20,25 +20,35 @@ namespace Game1
 				using RS::ComponentReflection;
 				using RS::FieldHint;
 				ComponentReflection::Register<PlayerComponent>("Player")
-					.Field("Attack Interval", &PlayerComponent::attackInterval, FieldHint::None, 0.01f)
-					.Field("Attack Duration", &PlayerComponent::attackDuration, FieldHint::None, 0.01f)
-					.Field("Attack Damage", &PlayerComponent::attackDamage, FieldHint::None, 1.f);
+					.Field("Attack Interval", &PlayerComponent::attackInterval, FieldHint::None, 0.01f).Range(0.f)
+						.Tooltip("Seconds from the end of an attack to the next one.")
+					.Field("Attack Duration", &PlayerComponent::attackDuration, FieldHint::None, 0.01f).Range(0.f)
+						.Tooltip("Seconds. The player stands still and is not drawn.")
+					.Field("Attack Damage", &PlayerComponent::attackDamage, FieldHint::None, 1.f).Range(0.f);
 				ComponentReflection::Register<HealthComponent>("Health")
 					.Field("Health", &HealthComponent::health, FieldHint::None, 1.f);
 				ComponentReflection::Register<EnemyComponent>("Enemy")
-					.Field("Attack", &EnemyComponent::attack, FieldHint::None, 1.f)
-					.Field("Bits", &EnemyComponent::bits);
+					.Field("Attack", &EnemyComponent::attack, FieldHint::None, 1.f).Tooltip("What it costs the player to hit it.")
+					.Field("Bits", &EnemyComponent::bits).Range(0, 1000).Tooltip("How many it leaves when it dies.");
 				ComponentReflection::Register<BitComponent>("Bit")
-					.Field("Pickup Speed", &BitComponent::pickupSpeed, FieldHint::None, 1.f);
+					.Field("Pickup Speed", &BitComponent::pickupSpeed, FieldHint::None, 1.f).Range(0.f)
+						.Tooltip("It cannot be picked up while it is faster.");
 				ComponentReflection::Register<VelocityComponent>("Velocity")
-					.Field("Velocity", &VelocityComponent::velocity, FieldHint::None, 1.f)
-					.Field("Friction", &VelocityComponent::friction, FieldHint::None, 0.01f);
+					.Field("Velocity", &VelocityComponent::velocity, FieldHint::None, 1.f).Tooltip("World units per second.")
+					.Field("Friction", &VelocityComponent::friction, FieldHint::None, 0.01f).Range(0.f)
+						.Tooltip("The part of the velocity that is lost per second.");
 				ComponentReflection::Register<EnemySpawnerComponent>("Enemy Spawner")
-					.Field("Interval", &EnemySpawnerComponent::interval, FieldHint::None, 0.01f)
-					.Field("Distance", &EnemySpawnerComponent::distance, FieldHint::None, 1.f)
-					.Field("Aim Radius", &EnemySpawnerComponent::aimRadius, FieldHint::None, 1.f)
-					.Field("Speed", &EnemySpawnerComponent::speed, FieldHint::None, 1.f)
-					.Field("Circle Chance", &EnemySpawnerComponent::circleChance, FieldHint::None, 0.01f);
+					.Field("Interval", &EnemySpawnerComponent::interval, FieldHint::None, 0.01f).Range(0.f)
+						.Tooltip("Seconds between enemies. 0: none.")
+					.Field("Distance", &EnemySpawnerComponent::distance, FieldHint::None, 1.f).Range(0.f)
+						.Tooltip("They come from a circle this large around the spawner. It should be outside the picture.")
+					.Field("Circle Chance", &EnemySpawnerComponent::circleChance, FieldHint::None, 0.01f).Range(0.f, 1.f)
+						.Tooltip("0 to 1. The rest are squares.")
+					.Group("Path")
+					.Field("Fly Past", &EnemySpawnerComponent::flyPast).Tooltip("What they fly past. None: the spawner.")
+					.Field("Aim Radius", &EnemySpawnerComponent::aimRadius, FieldHint::None, 1.f).Range(0.f)
+						.Tooltip("They fly towards a random point this far from it.")
+					.Field("Speed", &EnemySpawnerComponent::speed, FieldHint::None, 1.f).Range(0.f);
 			}
 
 			void RegisterSystems() override

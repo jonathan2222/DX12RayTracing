@@ -21,20 +21,22 @@ namespace
 	struct FlatEntity
 	{
 		const nlohmann::json* pEntity = nullptr;
+		RS::EntityId id = RS::InvalidEntityId;
 		size_t layer = 0;
-		uint32 depth = 0;
+		RS::EntityId parent = RS::InvalidEntityId;
 		std::string name;
 	};
 
-	void Flatten(const nlohmann::json& entities, size_t layer, uint32 depth, std::vector<FlatEntity>& out)
+	void Flatten(const nlohmann::json& entities, size_t layer, RS::EntityId parent, std::vector<FlatEntity>& out)
 	{
 		if (!entities.is_array())
 			return;
 		for (const nlohmann::json& entity : entities)
 		{
-			out.push_back({ &entity, layer, depth, entity.value("name", std::string()) });
+			const RS::EntityId id = entity.value("id", RS::InvalidEntityId);
+			out.push_back({ &entity, id, layer, parent, entity.value("name", std::string()) });
 			if (const auto it = entity.find("children"); it != entity.end())
-				Flatten(*it, layer, depth + 1, out);
+				Flatten(*it, layer, id, out);
 		}
 	}
 
@@ -45,7 +47,7 @@ namespace
 		{
 			for (size_t i = 0; i < layers->size(); ++i)
 				if (const auto it = (*layers)[i].find("entities"); it != (*layers)[i].end())
-					Flatten(*it, i, 0, out);
+					Flatten(*it, i, RS::InvalidEntityId, out);
 		}
 		return out;
 	}
@@ -100,7 +102,6 @@ void RSE::EditorHistory::Reset()
 {
 	m_Entries.clear();
 	m_Current = 0;
-	m_SeenSelectionVersion = ~0ull;
 	m_Entries.push_back({ Capture(true), "Start" });
 	m_SeenLevelGeneration = RS::SceneManager::Get()->GetLevelGeneration();
 	// While the editor starts up, what changes on its own belongs to the first step.
@@ -252,7 +253,6 @@ bool RSE::EditorHistory::GoTo(size_t index)
 	const State target = m_Entries[index].state;
 	Apply(target);
 	m_Current = index;
-	m_SeenSelectionVersion = ~0ull;
 	m_SeenLevelGeneration = RS::SceneManager::Get()->GetLevelGeneration();
 
 	// The step now describes the editor exactly as it is, so the next check finds nothing new.
@@ -328,27 +328,12 @@ RSE::EditorHistory::State RSE::EditorHistory::Capture(bool withLevel)
 	else
 		state.pLevel = pCurrent->pLevel;
 
-	// The selection by position. Finding an entity's position walks the level, so only when it may have changed.
 	const EditorSelection& selection = pEditor->m_Selection;
-	if (withLevel || !pCurrent || selection.version != m_SeenSelectionVersion)
-	{
-		m_SeenSelectionVersion = selection.version;
-		state.selection.kind = (int32)selection.kind;
-		if (pLevel && selection.kind == EditorSelection::Kind::Entity && pLevel->IsValid(selection.entity))
-		{
-			int64 index = 0;
-			pLevel->ForEachInDrawOrder([&](RS::ECS::Entity entity, const RS::Layer&, uint32)
-				{
-					if (entity == selection.entity)
-						state.selection.entityIndex = index;
-					++index;
-				});
-		}
-		else if (pLevel && selection.kind == EditorSelection::Kind::Layer)
-			state.selection.layerIndex = pLevel->GetLayerIndex(selection.layer);
-	}
-	else
-		state.selection = pCurrent->selection;
+	state.selection.kind = (int32)selection.kind;
+	if (pLevel && selection.kind == EditorSelection::Kind::Entity)
+		state.selection.entity = pLevel->GetId(selection.entity);
+	else if (pLevel && selection.kind == EditorSelection::Kind::Layer)
+		state.selection.layerIndex = pLevel->GetLayerIndex(selection.layer);
 
 	// Windows: which are open, and their own state.
 	nlohmann::json open = nlohmann::json::object();
@@ -447,16 +432,7 @@ void RSE::EditorHistory::ApplySelection(const SelectionState& target)
 	{
 	case EditorSelection::Kind::Entity:
 	{
-		RS::ECS::Entity found = RS::ECS::NullEntity;
-		if (pLevel && target.entityIndex >= 0)
-		{
-			int64 index = 0;
-			pLevel->ForEachInDrawOrder([&](RS::ECS::Entity entity, const RS::Layer&, uint32)
-				{
-					if (index++ == target.entityIndex)
-						found = entity;
-				});
-		}
+		const RS::ECS::Entity found = pLevel ? pLevel->Resolve(RS::EntityRef{ target.entity }) : RS::ECS::NullEntity;
 		if (found)
 			selection.SelectEntity(found);
 		else
@@ -584,35 +560,52 @@ std::string RSE::EditorHistory::DescribeLevel(const LevelState& before, const Le
 	// Entities.
 	const std::vector<FlatEntity> ea = FlattenLevel(a);
 	const std::vector<FlatEntity> eb = FlattenLevel(b);
-	if (ea.size() != eb.size())
-	{
-		const bool added = eb.size() > ea.size();
-		const std::vector<FlatEntity>& more = added ? eb : ea;
-		const std::vector<FlatEntity>& fewer = added ? ea : eb;
-		size_t i = 0;
-		while (i < fewer.size() && fewer[i].name == more[i].name && Member(*fewer[i].pEntity, "components") == Member(*more[i].pEntity, "components"))
-			++i;
-		const std::string name = Quote(more[std::min(i, more.size() - 1)].name);
-		const size_t count = more.size() - fewer.size();
-		const std::string what = count == 1 ? name : name + " (" + std::to_string(count) + " entities)";
-		return (added ? "Add " : "Delete ") + what;
-	}
-	for (size_t i = 0; i < ea.size(); ++i)
-	{
-		if (ea[i].name != eb[i].name)
+	std::unordered_map<RS::EntityId, const FlatEntity*> oldEntities, newEntities;
+	for (const FlatEntity& entity : ea)
+		oldEntities[entity.id] = &entity;
+	for (const FlatEntity& entity : eb)
+		newEntities[entity.id] = &entity;
+
+	// The first of 'entities' that is not in 'others', and how many there are.
+	const auto findNew = [](const std::vector<FlatEntity>& entities, const std::unordered_map<RS::EntityId, const FlatEntity*>& others)
 		{
-			// Same entity somewhere else: it moved in the hierarchy.
-			bool moved = false;
-			for (const FlatEntity& other : ea)
-				moved |= other.name == eb[i].name;
-			return moved ? "Move " + Quote(eb[i].name) + " in the hierarchy" : "Rename " + Quote(ea[i].name) + " to " + Quote(eb[i].name);
-		}
-		const nlohmann::json& componentsA = Member(*ea[i].pEntity, "components");
-		const nlohmann::json& componentsB = Member(*eb[i].pEntity, "components");
+			std::pair<const FlatEntity*, size_t> result{ nullptr, 0 };
+			for (const FlatEntity& entity : entities)
+			{
+				if (others.contains(entity.id))
+					continue;
+				if (result.second++ == 0)
+					result.first = &entity;
+			}
+			return result;
+		};
+	const auto [pAdded, addedCount] = findNew(eb, oldEntities);
+	const auto [pDeleted, deletedCount] = findNew(ea, newEntities);
+	if (pAdded && pDeleted)
+		return "Edit level";
+	if (pAdded || pDeleted)
+	{
+		const size_t count = pAdded ? addedCount : deletedCount;
+		return (pAdded ? "Add " : "Delete ") + Quote((pAdded ? pAdded : pDeleted)->name) + (count == 1 ? "" : " (" + std::to_string(count) + " entities)");
+	}
+
+	for (const FlatEntity& entity : eb)
+	{
+		const FlatEntity& old = *oldEntities.at(entity.id);
+		if (old.name != entity.name)
+			return "Rename " + Quote(old.name) + " to " + Quote(entity.name);
+		const nlohmann::json& componentsA = Member(*old.pEntity, "components");
+		const nlohmann::json& componentsB = Member(*entity.pEntity, "components");
 		if (componentsA != componentsB)
-			return DescribeComponents(eb[i].name, componentsA, componentsB);
-		if (ea[i].layer != eb[i].layer || ea[i].depth != eb[i].depth)
-			return "Move " + Quote(eb[i].name) + " in the hierarchy";
+			return DescribeComponents(entity.name, componentsA, componentsB);
+		if (old.parent != entity.parent || (entity.parent == RS::InvalidEntityId && old.layer != entity.layer))
+			return "Move " + Quote(entity.name) + " in the hierarchy";
+	}
+	// The same entities in another order: one moved up, or down past the one that is now in its place.
+	for (size_t i = 0; i < eb.size(); ++i)
+	{
+		if (ea[i].id != eb[i].id)
+			return "Move " + Quote(i + 1 < ea.size() && ea[i + 1].id == eb[i].id ? ea[i].name : eb[i].name) + " in the hierarchy";
 	}
 	return "Edit level";
 }

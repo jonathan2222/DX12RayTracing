@@ -4,12 +4,12 @@
 	Saves levels to JSON files and loads them back.
 
 	A level file (".level.json", in the Levels asset folder by default) holds the level's name, its settings
-	(LevelSettings) and its layers in draw order. Each layer holds its root entities as trees: an entity has a name,
-	its components and its children, in order.
+	(LevelSettings) and its layers in draw order. Each layer holds its root entities as trees: an entity has an id
+	(Scene/EntityRef.h), a name, its components and its children, in order.
 
 		{
 			"format": "RSLevel",
-			"version": 1,
+			"version": 2,
 			"name": "Main",
 			"settings": { "dimension": "3D" },
 			"layers": [
@@ -17,6 +17,7 @@
 					"name": "Default", "visible": true, "locked": false,
 					"entities": [
 						{
+							"id": 4205337280261143,
 							"name": "Player",
 							"components": {
 								"Transform": { "Position": [0, 0, 0], "Rotation": [0, 0, 0], "Scale": [1, 1, 1] },
@@ -37,6 +38,8 @@
 	saved again unchanged. A value that does not fit its field is dropped, and the field gets its default. Missing
 	settings keep their defaults. A file that is not a level, or whose structure is broken, fails to load and changes
 	nothing.
+
+	Version 1 had no ids. An entity without one gets a new one, and so does the second of two with the same id.
 */
 
 #include <nlohmann/json_fwd.hpp>
@@ -63,7 +66,7 @@ namespace RS
 	{
 	public:
 		static constexpr const char* FormatName = "RSLevel";
-		static constexpr int FormatVersion = 1;
+		static constexpr int FormatVersion = 2;
 		static constexpr const char* FileExtension = ".level.json";
 
 		static nlohmann::json ToJson(Level& level);

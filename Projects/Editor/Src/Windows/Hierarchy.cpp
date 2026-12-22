@@ -10,7 +10,7 @@ using namespace RS;
 
 namespace
 {
-	const char* s_EntityPayload = "RSE_ENTITY";	// uint64: ECS::Entity::ToId()
+	const char* s_EntityPayload = RSE::Widgets::EntityPayload;
 	const char* s_LayerPayload = "RSE_LAYER";	// LayerId
 }
 
@@ -93,6 +93,9 @@ void RSE::Hierarchy::Render()
 		}
 	}
 	ImGui::EndChild();
+
+	if (ImGui::IsMouseReleased(ImGuiMouseButton_Left))
+		m_PressedEntity = ECS::NullEntity;
 
 	if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows))
 		pEditor->HandleSelectionShortcuts();
@@ -213,20 +216,23 @@ void RSE::Hierarchy::DrawEntity(Level& level, ECS::Entity entity)
 	const std::string& name = level.GetEntityName(entity);
 	const ECS::Registry& components = level.GetRegistry();
 	const char* pIcon = components.Has<CameraComponent>(entity) ? ICON_FA_VIDEO : components.Has<SpriteComponent>(entity) ? ICON_FA_IMAGE : ICON_FA_CUBE;
-	const uint64 id = entity.ToId();
-	const bool open = ImGui::TreeNodeEx((void*)(uintptr_t)id, flags, "%s %s", pIcon, name.empty() ? "(unnamed)" : name.c_str());
+	// By the stable id, so it stays open when undo or Stop restores the level.
+	const bool open = ImGui::TreeNodeEx((void*)(uintptr_t)level.GetId(entity), flags, "%s %s", pIcon, name.empty() ? "(unnamed)" : name.c_str());
 
 	if (isSelected && m_RevealSelection)
 		ImGui::SetScrollHereY();
 
 	if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen())
+		m_PressedEntity = entity;
+	if (m_PressedEntity == entity && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && ImGui::IsItemHovered() && !ImGui::GetDragDropPayload())
 		selection.SelectEntity(entity);
 	if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen())
 		Editor::Get()->FocusSelection();
 
 	if (ImGui::BeginDragDropSource())
 	{
-		ImGui::SetDragDropPayload(s_EntityPayload, &id, sizeof(id));
+		const uint64 handle = entity.ToId();
+		ImGui::SetDragDropPayload(s_EntityPayload, &handle, sizeof(handle));
 		ImGui::Text("%s %s", pIcon, name.c_str());
 		ImGui::EndDragDropSource();
 	}

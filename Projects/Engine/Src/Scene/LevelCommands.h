@@ -35,9 +35,9 @@ namespace RS
 		LevelCommands(const LevelCommands&) = delete;
 		LevelCommands& operator=(const LevelCommands&) = delete;
 
-		// Like Level::CreateEntity. The handle can be stored and used in other commands right away, but the entity has no
-		// components and is not in the level (Level::IsValid) until the changes are applied. If the parent or layer is gone
-		// by then, the entity is not created and the handle becomes invalid.
+		// Like Level::CreateEntity. The handle and its reference (Level::GetRef) can be stored and used in other commands
+		// right away, but the entity has no components and is not in the level (Level::IsValid) until the changes are
+		// applied. If the parent or layer is gone by then, the entity is not created and the handle becomes invalid.
 		ECS::Entity CreateEntity(const std::string& name, LayerId layer, ECS::Entity parent = ECS::NullEntity);
 		// Destroys the entity and all of its descendants.
 		void DestroyEntity(ECS::Entity entity);

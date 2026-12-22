@@ -9,6 +9,7 @@
 							"Aim Radius": 270.0,
 							"Circle Chance": 0.4000000059604645,
 							"Distance": 1200.0,
+							"Fly Past": null,
 							"Interval": 1.0,
 							"Speed": 216.0
 						},
@@ -30,6 +31,7 @@
 							]
 						}
 					},
+					"id": 8907312434760114,
 					"name": "Enemy Spawner"
 				}
 			],
@@ -81,6 +83,7 @@
 							]
 						}
 					},
+					"id": 2510031783927895,
 					"name": "Player"
 				},
 				{
@@ -117,6 +120,7 @@
 							]
 						}
 					},
+					"id": 8942517593287993,
 					"name": "Camera"
 				}
 			],
@@ -129,5 +133,5 @@
 	"settings": {
 		"dimension": "2D"
 	},
-	"version": 1
+	"version": 2
 }
