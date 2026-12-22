@@ -1,9 +1,16 @@
 #pragma once
 
 #include "ECS/System.h"
+#include "Maths/GLMDefines.h"
+
+#include <glm/glm.hpp>
 
 namespace RS
 {
+	// Where the entity is drawn: its world transform, or where physics interpolates it to. For renderers, cameras and what
+	// follows a body on the screen. Game rules use WorldTransformComponent.
+	glm::mat4 GetRenderMatrix(const ECS::Registry& registry, ECS::Entity entity);
+
 	// Computes WorldTransformComponent from TransformComponent and the parent chain (HierarchyComponent).
 	// Runs while editing too, so the editor always sees current world transforms, and in fixed updates, so each one sees
 	// what the one before it moved.

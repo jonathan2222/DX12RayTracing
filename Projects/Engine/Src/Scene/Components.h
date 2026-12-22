@@ -45,6 +45,13 @@ namespace RS
 		glm::mat4 matrix = glm::mat4(1.f);
 	};
 
+	// Where the entity is drawn instead of at its WorldTransformComponent: physics moves it in fixed updates, and this frame is
+	// between two of them. Use GetRenderMatrix (Scene/Systems.h). Written by the PhysicsInterpolationSystem; do not edit it.
+	struct RenderTransformComponent
+	{
+		glm::mat4 matrix = glm::mat4(1.f);
+	};
+
 	// Where the entity is in its level: its layer and its place in the parent/child tree. Changed only through Level
 	// (SetParent, MoveToLayer, ...), which keeps the parent and children lists in step.
 	struct HierarchyComponent
@@ -89,5 +96,61 @@ namespace RS
 		float		nearPlane = 0.1f;
 		float		farPlane = 10000.f;
 		glm::vec3	clearColor = glm::vec3(0.05f, 0.05f, 0.08f);	// Where nothing is drawn.
+	};
+
+	enum class ColliderShape : uint8
+	{
+		Box,
+		Sphere,
+		Capsule,		// Along the entity's Y axis, as the cylinder.
+		Cylinder,
+		ConvexHull,		// Around a mesh.
+		Mesh,			// The triangles of a mesh. Only for what does not move: a moving body gets the hull.
+	};
+
+	// A shape that others collide with (Physics/PhysicsWorld.h). It does not move by itself: that takes a RigidBodyComponent, on
+	// the entity or on an ancestor, whose colliders are then one body. The entity's scale applies to it.
+	struct ColliderComponent
+	{
+		ColliderShape shape = ColliderShape::Box;
+		glm::vec3	offset = glm::vec3(0.f);		// Of its center from the entity.
+		glm::vec3	size = glm::vec3(1.f);			// Box.
+		float		radius = 0.5f;					// Sphere, capsule and cylinder.
+		float		height = 2.f;					// Capsule and cylinder, from end to end.
+		std::string	mesh;							// Convex hull and mesh: as in MeshComponent. Empty: the entity's mesh.
+		float		friction = 0.5f;
+		float		bounciness = 0.f;				// 0: does not bounce. 1: bounces without losing speed.
+		bool		isTrigger = false;				// Only reports what is inside.
+		std::string	layer = "Default";				// Of the project's collision layers (Physics/CollisionLayers.h).
+
+		bool operator==(const ColliderComponent&) const = default;
+	};
+
+	enum class RigidBodyMotion : uint8
+	{
+		Dynamic,	// Physics moves it. It writes the entity's transform.
+		Kinematic,	// The game moves the entity, and it pushes what is in the way.
+	};
+
+	// Makes the colliders of the entity and its descendants one moving body.
+	struct RigidBodyComponent
+	{
+		RigidBodyMotion	motion = RigidBodyMotion::Dynamic;
+		float		mass = 1.f;						// Kilograms.
+		float		gravityScale = 1.f;
+		float		linearDamping = 0.05f;			// How fast it slows down by itself.
+		float		angularDamping = 0.05f;
+		bool		continuous = false;				// Does not pass through thin things at high speed. Costs more.
+		bool		interpolate = true;				// Drawn between two fixed updates. Not for a body moved in every frame.
+		glm::vec3	linearVelocity = glm::vec3(0.f);	// Units per second. Of a dynamic body: read it or change it any time.
+		glm::vec3	angularVelocity = glm::vec3(0.f);	// Radians per second, around the world's axes.
+		bool		lockPositionX = false;			// Does not move along this axis of the world.
+		bool		lockPositionY = false;
+		bool		lockPositionZ = false;
+		bool		lockRotationX = false;
+		bool		lockRotationY = false;
+		bool		lockRotationZ = false;
+
+		bool operator==(const RigidBodyComponent&) const = default;
 	};
 }

@@ -58,7 +58,7 @@ These are the defaults this roadmap uses. Change them here if needed.
 | 7 | [Component fields and stable ids](#7-component-fields-and-stable-ids) | 2 | M | [Done](Plans/07-fields-and-ids.md) |
 | 8 | [Prefabs](#8-prefabs) | 7 | L | [Done](Plans/08-prefabs.md) |
 | 9 | [Input actions and gamepad](#9-input-actions-and-gamepad) | 3 | S | [Done](Plans/09-input-actions.md) |
-| 10 | [Physics](#10-physics) | 2, 7 | L | Not started |
+| 10 | [Physics](#10-physics) | 2, 7 | L | [Done](Plans/10-physics.md) |
 | 11 | [Lights and materials](#11-lights-and-materials) | 4, 7 | L | Not started |
 | 12 | [Audio components](#12-audio-components) | 4, 7 | M | Not started |
 | 13 | [Game UI and text](#13-game-ui-and-text) | 4, 7, 9 | L | Not started |
@@ -259,7 +259,7 @@ Do Part A in order. In Part B, step 7 comes first and the rest follow what the g
 
 ### 10. Physics
 
-> Plan this step more thoroughly before implementing it.
+> Detailed plan: [Plans/10-physics.md](Plans/10-physics.md).
 
 **Goal:** things collide.
 
@@ -539,3 +539,17 @@ Not needed for a first game. Each needs its own place in the roadmap, and its ow
 - Trying a real controller. Only simulated ones were used, so what GLFW reports for a real one is untested.
 - Input contexts, rumble, several players and rebinding by the player.
 - Names of keys that are not ASCII in the game's text, such as "Å", which `GameText` cannot draw yet.
+
+### Step 10: Physics (December 2026)
+
+**Built:** as [planned](Plans/10-physics.md), in 3D with Jolt 5.7.0 (`Externals/JoltPhysics`, a submodule). An entity with a Collider is solid, and with a Rigid Body too it falls, or is moved by the game and pushes others. Game code asks `PhysicsSystem::GetWorld(context)` for this step's events, rays and overlaps, and for pushes. Collision layers are the project's (`Assets/Physics.json`, the Physics window). `Assets/Levels/Physics.level.json` has a ramp, a stack, a falling pile and a trigger, and a test plays it twice: every position and every event is the same, and Stop restores it.
+
+**Changed along the way**
+- What physics moves is drawn between its last two steps, so it is smooth at any frame rate. `GetRenderMatrix` (`Scene/Systems.h`) says where. A camera that follows a body from code should use it, in `Late`.
+- The same result does not depend on the number of worker threads or on the order entities have in memory. It is not promised between build configurations or computers.
+- `GetEulerAngles` moved from the Canvas to `Scene/TransformMath.h`, and is now exact near 90 degrees.
+- Gravity is in world units, 9.81 by default. A level where a unit is a pixel, like Game1's, needs far more.
+
+**Left out**
+- Joints, a character controller, shape sweeps and one-way platforms.
+- Physics in Game1. It keeps its own box tests, as decided.

@@ -76,19 +76,19 @@ namespace RS
 		}
 	}
 
-	void Level::Update(float deltaTime)
+	void Level::Update(float deltaTime, float fixedFraction)
 	{
-		UpdateSystems(deltaTime, m_IsPlaying);
+		UpdateSystems(deltaTime, m_IsPlaying, fixedFraction);
 	}
 
 	void Level::UpdatePaused()
 	{
-		UpdateSystems(0.f, false);
+		UpdateSystems(0.f, false, 1.f);
 	}
 
-	void Level::UpdateSystems(float deltaTime, bool isPlaying)
+	void Level::UpdateSystems(float deltaTime, bool isPlaying, float fixedFraction)
 	{
-		const ECS::SystemContext context{ m_Registry, deltaTime, isPlaying, this };
+		const ECS::SystemContext context{ m_Registry, deltaTime, isPlaying, this, fixedFraction };
 		for (uint8 phase = 0; phase < (uint8)ECS::SystemPhase::Count; ++phase)
 		{
 			m_Systems.Update(context, (ECS::SystemPhase)phase);

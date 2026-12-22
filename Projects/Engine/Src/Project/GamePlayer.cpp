@@ -45,7 +45,7 @@ void RS::GamePlayer::FixedUpdate(float fixedDeltaTime)
 	SceneManager::Get()->FixedUpdate(fixedDeltaTime);
 }
 
-void RS::GamePlayer::Update(float deltaTime)
+void RS::GamePlayer::Update(float deltaTime, float fixedFraction)
 {
 	SceneManager* pScenes = SceneManager::Get();
 	// A remote command opened a level after the start level failed.
@@ -54,7 +54,7 @@ void RS::GamePlayer::Update(float deltaTime)
 		m_Error.clear();
 		pScenes->StartPlaying();
 	}
-	pScenes->Update(deltaTime);
+	pScenes->Update(deltaTime, fixedFraction);
 
 	if (pScenes->IsPlaying())
 		m_Error = pScenes->GetSystemError().empty() ? "" : "The game stopped because of an error.\n\n" + pScenes->GetSystemError();

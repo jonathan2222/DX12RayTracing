@@ -15,6 +15,7 @@
 #include "Windows/Properties.h"
 #include "Windows/HistoryWindow.h"
 #include "Windows/InputWindow.h"
+#include "Windows/PhysicsWindow.h"
 #include "Windows/EditorWidgets.h"
 #include "Core/Input.h"
 #include "GUI/IconsFontAwesome6.h"
@@ -164,7 +165,7 @@ void RSE::Editor::Update()
     else
     {
         m_PendingSteps = 0;
-        pScene->Update(ImGui::GetIO().DeltaTime);
+        pScene->Update(ImGui::GetIO().DeltaTime, RS::EngineLoop::Get()->GetFixedTickFraction());
     }
     UpdateGameInput();
 
@@ -864,6 +865,7 @@ void RSE::Editor::RegisterEditorWindows()
     RegisterEditorWindow<LifetimeTracker>("Lifetime Tracker");
     RegisterEditorWindow<HistoryWindow>(HistoryWindow::Name);
     RegisterEditorWindow<InputWindow>(InputWindow::Name);
+    RegisterEditorWindow<PhysicsWindow>(PhysicsWindow::Name);
 
     for (EditorWindow* pWindow : m_EditorWindows)
         pWindow->GetEnable() = m_PersistentData["Windows"][pWindow->GetName()].Fetch("Active", pWindow->GetEnable());

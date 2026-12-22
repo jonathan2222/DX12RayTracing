@@ -106,6 +106,7 @@ includeDir["json"] 				= "%{wks.location}/Externals/json/single_include"
 includeDir["renderdoc"] 		= "%{wks.location}/Externals/renderdoc/includes/"
 includeDir["freetype2"] 		= "%{wks.location}/Externals/freetype2/includes/"
 includeDir["PortAudio"] 		= "%{wks.location}/Externals/PortAudio/include/"
+includeDir["jolt"] 				= "%{wks.location}/Externals/JoltPhysics/"
 
 libDir = {}
 libDir["dxc"]					= "%{wks.location}/Externals/dxc/lib/"
@@ -118,6 +119,7 @@ dllDir["dxc"]					= "%{wks.location}\\Externals\\dxc\\Bin\\"
 group "Externals"
 	include "Externals/glfw"
 	include "Externals/imgui"
+	include "Externals/JoltPhysics.lua"
 group ""
 
 include "premake5-helper.lua"

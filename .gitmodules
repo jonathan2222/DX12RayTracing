@@ -20,3 +20,6 @@
 [submodule "Externals/ImGuizmo"]
 	path = Externals/ImGuizmo
 	url = https://github.com/CedricGuillemet/ImGuizmo.git
+[submodule "Externals/JoltPhysics"]
+	path = Externals/JoltPhysics
+	url = https://github.com/jrouwe/JoltPhysics.git

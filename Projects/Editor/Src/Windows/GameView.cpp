@@ -2,6 +2,7 @@
 #include "GameView.h"
 
 #include "../Editor.h"
+#include "ColliderOverlay.h"
 #include "EditorWidgets.h"
 #include "Core/Input.h"
 #include "Core/Remote/RemoteControl.h"
@@ -143,6 +144,13 @@ void RSE::GameView::Render()
 	{
 		ImGui::SetCursorScreenPos(min);
 		ImGui::Image(ImGuiRenderer::Get()->GetImTextureID(m_pRenderTarget), size);
+		const std::optional<SceneView> view = MakeCameraView(*pLevel, FindActiveCamera(*pLevel), GetPictureAspect());
+		if (m_ShowColliders && view)
+		{
+			pDrawList->PushClipRect(min, max, true);
+			DrawColliders({ pDrawList, view->GetViewProjection(), min, size }, *pLevel);
+			pDrawList->PopClipRect();
+		}
 	}
 
 	const ImVec2 center((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f);
@@ -218,6 +226,8 @@ void RSE::GameView::DrawToolbar()
 			ImGui::SetItemTooltip("The camera the level is seen through: the active one with the highest priority. Click to select it.");
 		}
 	}
+	ImGui::Checkbox("Colliders", &m_ShowColliders);
+	ImGui::SetItemTooltip("Show the outlines of all colliders over the game.\n%s", ColliderColorsText);
 	ImGui::TextDisabled("%u x %u", m_WantedWidth, m_WantedHeight);
 	if (pEditor->GameHasInput())
 		ImGui::TextDisabled("|  The game has the keyboard and mouse. Escape gives them back.");
@@ -240,16 +250,19 @@ bool RSE::GameView::SetAspect(const std::string& name)
 
 nlohmann::json RSE::GameView::GetHistoryState() const
 {
-	return { {"aspect", s_AspectRatios[m_Aspect].pName} };
+	return { {"aspect", s_AspectRatios[m_Aspect].pName}, {"colliders", m_ShowColliders} };
 }
 
 void RSE::GameView::SetHistoryState(const nlohmann::json& state)
 {
 	SetAspect(state.value("aspect", std::string(s_AspectRatios[m_Aspect].pName)));
+	m_ShowColliders = state.value("colliders", m_ShowColliders);
 }
 
-std::string RSE::GameView::DescribeHistoryChange(const nlohmann::json&, const nlohmann::json& after) const
+std::string RSE::GameView::DescribeHistoryChange(const nlohmann::json& before, const nlohmann::json& after) const
 {
+	if (before.value("colliders", false) != after.value("colliders", false))
+		return after.value("colliders", false) ? "Show colliders in the game" : "Hide colliders in the game";
 	return "Aspect ratio " + after.value("aspect", std::string());
 }
 
@@ -259,6 +272,7 @@ nlohmann::json RSE::GameView::GetStateJson() const
 		{"visible", m_Enabled && m_IsVisible},
 		{"aspect", s_AspectRatios[m_Aspect].pName},
 		{"pixels", { m_WantedWidth, m_WantedHeight }},
+		{"colliders", m_ShowColliders},
 		{"input", Editor::Get()->GameHasInput() ? "game" : "editor"},
 		{"mouseLocked", Input::Get()->IsMouseLocked()},
 		{"camera", nullptr},
@@ -277,10 +291,10 @@ void RSE::GameView::RegisterRemoteCommands()
 	RemoteControl::RegisterCommand({ "editor.game_view",
 		"The editor's Game window, which shows the level through its active camera (the Camera component with the highest "
 		"priority). 'aspect' sets the aspect ratio of the picture, 'show': true opens the window and brings it to the front, "
-		"and 'input' gives the keyboard and mouse to the 'game' (only while playing) or back to the 'editor'. The answer is the "
+		"'colliders' shows the outlines of all colliders over it, and 'input' gives the keyboard and mouse to the 'game' (only while playing) or back to the 'editor'. The answer is the "
 		"state afterwards: whether it is visible, the picture's size, the camera, who has the input, and whether the mouse is locked.",
 		R"({"type":"object","properties":{"aspect":{"type":"string","enum":["Free","16:9","16:10","21:9","4:3","9:16"]},)"
-		R"("show":{"type":"boolean"},"input":{"type":"string","enum":["game","editor"]}}})" },
+		R"("show":{"type":"boolean"},"colliders":{"type":"boolean"},"input":{"type":"string","enum":["game","editor"]}}})" },
 		[this](const nlohmann::json& params, RemoteControl::Reply reply)
 		{
 			const std::string input = params.value("input", std::string());
@@ -290,6 +304,7 @@ void RSE::GameView::RegisterRemoteCommands()
 				throw std::runtime_error("The game can have the input only while it is playing.");
 			if (params.contains("aspect") && !SetAspect(params["aspect"].get<std::string>()))
 				throw std::runtime_error("'aspect' must be Free, 16:9, 16:10, 21:9, 4:3 or 9:16.");
+			m_ShowColliders = params.value("colliders", m_ShowColliders);
 			const bool show = params.value("show", false);
 			if (show)
 				m_Enabled = true;

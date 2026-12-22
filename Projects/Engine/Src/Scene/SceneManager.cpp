@@ -2,6 +2,8 @@
 #include "Scene/SceneManager.h"
 
 #include "Core/InputActions.h"
+#include "Physics/CollisionLayers.h"
+#include "Physics/PhysicsRemote.h"
 #include "Project/GameModule.h"
 #include "Scene/ComponentReflection.h"
 #include "Scene/Prefab.h"
@@ -32,7 +34,9 @@ void RS::SceneManager::Init(GameModule* pModule)
 		pModule->RegisterSystems();
 	}
 	InputActions::Load();
+	CollisionLayers::Load();
 	SceneRemote::RegisterCommands();
+	PhysicsRemote::RegisterCommands();
 }
 
 void RS::SceneManager::Release()
@@ -41,11 +45,13 @@ void RS::SceneManager::Release()
 		return;
 	EndPlay();
 	SceneRemote::UnregisterCommands();
+	PhysicsRemote::UnregisterCommands();
 	m_pActiveLevel.reset();
 	Prefabs::ClearCache();
 	m_RequestedLevel.reset();
 	SystemRegistry::Reset();
 	InputActions::Clear();
+	CollisionLayers::Clear();
 	m_ActiveLevelPath.clear();
 	m_SavedState.clear();
 	m_SavedStatesByPath.clear();
@@ -338,7 +344,7 @@ bool RS::SceneManager::Step(float fixedDeltaTime)
 	return succeeded;
 }
 
-void RS::SceneManager::Update(float deltaTime)
+void RS::SceneManager::Update(float deltaTime, float fixedFraction)
 {
 	if (m_pActiveLevel && !m_IsPaused)
 		StartActiveLevel();
@@ -350,7 +356,7 @@ void RS::SceneManager::Update(float deltaTime)
 				if (m_IsPaused)
 					m_pActiveLevel->UpdatePaused();
 				else
-					m_pActiveLevel->Update(deltaTime);
+					m_pActiveLevel->Update(deltaTime, fixedFraction);
 			});
 
 	if (m_RequestedLevel && !m_IsPaused)

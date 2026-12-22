@@ -1,0 +1,1604 @@
+{
+	"format": "RSLevel",
+	"layers": [
+		{
+			"entities": [
+				{
+					"components": {
+						"Camera": {
+							"Active": true,
+							"Clear Color": [
+								0.3499999940395355,
+								0.5,
+								0.699999988079071
+							],
+							"Far": 10000.0,
+							"Field Of View": 60.0,
+							"Near": 0.10000000149011612,
+							"Orthographic": false,
+							"Orthographic Size": 1080.0,
+							"Priority": 0
+						},
+						"Transform": {
+							"Position": [
+								0.0,
+								7.0,
+								20.0
+							],
+							"Rotation": [
+								-15.0,
+								0.0,
+								0.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						}
+					},
+					"id": 1721498424719233,
+					"name": "Camera"
+				},
+				{
+					"components": {
+						"Collider": {
+							"Bounciness": 0.0,
+							"Friction": 0.5,
+							"Height": 2.0,
+							"Layer": "Default",
+							"Mesh": "",
+							"Offset": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Radius": 0.5,
+							"Shape": "Box",
+							"Size": [
+								1.0,
+								1.0,
+								1.0
+							],
+							"Trigger": false
+						},
+						"Mesh": {
+							"Cast Shadows": true,
+							"Color": [
+								0.30000001192092896,
+								0.44999998807907104,
+								0.30000001192092896,
+								1.0
+							],
+							"Mesh": "@Cube",
+							"Texture": "",
+							"Visible": true
+						},
+						"Transform": {
+							"Position": [
+								0.0,
+								-0.5,
+								0.0
+							],
+							"Rotation": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Scale": [
+								40.0,
+								1.0,
+								30.0
+							]
+						}
+					},
+					"id": 4314256731508134,
+					"name": "Ground"
+				},
+				{
+					"components": {
+						"Collider": {
+							"Bounciness": 0.0,
+							"Friction": 0.5,
+							"Height": 2.0,
+							"Layer": "Default",
+							"Mesh": "",
+							"Offset": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Radius": 0.5,
+							"Shape": "Box",
+							"Size": [
+								1.0,
+								1.0,
+								1.0
+							],
+							"Trigger": false
+						},
+						"Mesh": {
+							"Cast Shadows": true,
+							"Color": [
+								0.5,
+								0.5,
+								0.550000011920929,
+								1.0
+							],
+							"Mesh": "@Cube",
+							"Texture": "",
+							"Visible": true
+						},
+						"Transform": {
+							"Position": [
+								-10.0,
+								2.0,
+								0.0
+							],
+							"Rotation": [
+								0.0,
+								0.0,
+								-25.0
+							],
+							"Scale": [
+								9.0,
+								0.4000000059604645,
+								4.0
+							]
+						}
+					},
+					"id": 993856657162469,
+					"name": "Ramp"
+				},
+				{
+					"components": {
+						"Collider": {
+							"Bounciness": 0.0,
+							"Friction": 0.5,
+							"Height": 2.0,
+							"Layer": "Default",
+							"Mesh": "",
+							"Offset": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Radius": 0.5,
+							"Shape": "Sphere",
+							"Size": [
+								1.0,
+								1.0,
+								1.0
+							],
+							"Trigger": false
+						},
+						"Mesh": {
+							"Cast Shadows": true,
+							"Color": [
+								0.8999999761581421,
+								0.25,
+								0.15000000596046448,
+								1.0
+							],
+							"Mesh": "@Sphere",
+							"Texture": "",
+							"Visible": true
+						},
+						"Rigid Body": {
+							"Angular Damping": 0.05000000074505806,
+							"Angular Velocity": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Continuous": false,
+							"Gravity Scale": 1.0,
+							"Interpolate": true,
+							"Linear Damping": 0.05000000074505806,
+							"Linear Velocity": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Mass": 4.0,
+							"Motion": "Dynamic",
+							"Lock Position X": false,
+							"Lock Position Y": false,
+							"Lock Position Z": false,
+							"Lock Rotation X": false,
+							"Lock Rotation Y": false,
+							"Lock Rotation Z": false
+						},
+						"Transform": {
+							"Position": [
+								-13.0,
+								5.0,
+								0.0
+							],
+							"Rotation": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Scale": [
+								1.600000023841858,
+								1.600000023841858,
+								1.600000023841858
+							]
+						}
+					},
+					"id": 5295361823552020,
+					"name": "Rolling Ball"
+				},
+				{
+					"components": {
+						"Collider": {
+							"Bounciness": 0.0,
+							"Friction": 0.5,
+							"Height": 2.0,
+							"Layer": "Default",
+							"Mesh": "",
+							"Offset": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Radius": 0.5,
+							"Shape": "Box",
+							"Size": [
+								1.0,
+								1.0,
+								1.0
+							],
+							"Trigger": false
+						},
+						"Mesh": {
+							"Cast Shadows": true,
+							"Color": [
+								0.8999999761581421,
+								0.699999988079071,
+								0.30000001192092896,
+								1.0
+							],
+							"Mesh": "@Cube",
+							"Texture": "",
+							"Visible": true
+						},
+						"Rigid Body": {
+							"Angular Damping": 0.05000000074505806,
+							"Angular Velocity": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Continuous": false,
+							"Gravity Scale": 1.0,
+							"Interpolate": true,
+							"Linear Damping": 0.05000000074505806,
+							"Linear Velocity": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Mass": 1.0,
+							"Motion": "Dynamic",
+							"Lock Position X": false,
+							"Lock Position Y": false,
+							"Lock Position Z": false,
+							"Lock Rotation X": false,
+							"Lock Rotation Y": false,
+							"Lock Rotation Z": false
+						},
+						"Transform": {
+							"Position": [
+								0.0,
+								0.5,
+								0.0
+							],
+							"Rotation": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						}
+					},
+					"id": 408227013928490,
+					"name": "Stacked Box 1"
+				},
+				{
+					"components": {
+						"Collider": {
+							"Bounciness": 0.0,
+							"Friction": 0.5,
+							"Height": 2.0,
+							"Layer": "Default",
+							"Mesh": "",
+							"Offset": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Radius": 0.5,
+							"Shape": "Box",
+							"Size": [
+								1.0,
+								1.0,
+								1.0
+							],
+							"Trigger": false
+						},
+						"Mesh": {
+							"Cast Shadows": true,
+							"Color": [
+								0.800000011920929,
+								0.5,
+								0.25,
+								1.0
+							],
+							"Mesh": "@Cube",
+							"Texture": "",
+							"Visible": true
+						},
+						"Rigid Body": {
+							"Angular Damping": 0.05000000074505806,
+							"Angular Velocity": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Continuous": false,
+							"Gravity Scale": 1.0,
+							"Interpolate": true,
+							"Linear Damping": 0.05000000074505806,
+							"Linear Velocity": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Mass": 1.0,
+							"Motion": "Dynamic",
+							"Lock Position X": false,
+							"Lock Position Y": false,
+							"Lock Position Z": false,
+							"Lock Rotation X": false,
+							"Lock Rotation Y": false,
+							"Lock Rotation Z": false
+						},
+						"Transform": {
+							"Position": [
+								0.0,
+								1.5,
+								0.0
+							],
+							"Rotation": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						}
+					},
+					"id": 4612738706368928,
+					"name": "Stacked Box 2"
+				},
+				{
+					"components": {
+						"Collider": {
+							"Bounciness": 0.0,
+							"Friction": 0.5,
+							"Height": 2.0,
+							"Layer": "Default",
+							"Mesh": "",
+							"Offset": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Radius": 0.5,
+							"Shape": "Box",
+							"Size": [
+								1.0,
+								1.0,
+								1.0
+							],
+							"Trigger": false
+						},
+						"Mesh": {
+							"Cast Shadows": true,
+							"Color": [
+								0.8999999761581421,
+								0.699999988079071,
+								0.30000001192092896,
+								1.0
+							],
+							"Mesh": "@Cube",
+							"Texture": "",
+							"Visible": true
+						},
+						"Rigid Body": {
+							"Angular Damping": 0.05000000074505806,
+							"Angular Velocity": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Continuous": false,
+							"Gravity Scale": 1.0,
+							"Interpolate": true,
+							"Linear Damping": 0.05000000074505806,
+							"Linear Velocity": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Mass": 1.0,
+							"Motion": "Dynamic",
+							"Lock Position X": false,
+							"Lock Position Y": false,
+							"Lock Position Z": false,
+							"Lock Rotation X": false,
+							"Lock Rotation Y": false,
+							"Lock Rotation Z": false
+						},
+						"Transform": {
+							"Position": [
+								0.0,
+								2.5,
+								0.0
+							],
+							"Rotation": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						}
+					},
+					"id": 6447588724034632,
+					"name": "Stacked Box 3"
+				},
+				{
+					"components": {
+						"Collider": {
+							"Bounciness": 0.0,
+							"Friction": 0.5,
+							"Height": 2.0,
+							"Layer": "Default",
+							"Mesh": "",
+							"Offset": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Radius": 0.5,
+							"Shape": "Box",
+							"Size": [
+								1.0,
+								1.0,
+								1.0
+							],
+							"Trigger": false
+						},
+						"Mesh": {
+							"Cast Shadows": true,
+							"Color": [
+								0.800000011920929,
+								0.5,
+								0.25,
+								1.0
+							],
+							"Mesh": "@Cube",
+							"Texture": "",
+							"Visible": true
+						},
+						"Rigid Body": {
+							"Angular Damping": 0.05000000074505806,
+							"Angular Velocity": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Continuous": false,
+							"Gravity Scale": 1.0,
+							"Interpolate": true,
+							"Linear Damping": 0.05000000074505806,
+							"Linear Velocity": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Mass": 1.0,
+							"Motion": "Dynamic",
+							"Lock Position X": false,
+							"Lock Position Y": false,
+							"Lock Position Z": false,
+							"Lock Rotation X": false,
+							"Lock Rotation Y": false,
+							"Lock Rotation Z": false
+						},
+						"Transform": {
+							"Position": [
+								0.0,
+								3.5,
+								0.0
+							],
+							"Rotation": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						}
+					},
+					"id": 1954882518195507,
+					"name": "Stacked Box 4"
+				},
+				{
+					"components": {
+						"Collider": {
+							"Bounciness": 0.0,
+							"Friction": 0.5,
+							"Height": 2.0,
+							"Layer": "Default",
+							"Mesh": "",
+							"Offset": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Radius": 0.5,
+							"Shape": "Box",
+							"Size": [
+								1.0,
+								1.0,
+								1.0
+							],
+							"Trigger": false
+						},
+						"Mesh": {
+							"Cast Shadows": true,
+							"Color": [
+								0.8999999761581421,
+								0.699999988079071,
+								0.30000001192092896,
+								1.0
+							],
+							"Mesh": "@Cube",
+							"Texture": "",
+							"Visible": true
+						},
+						"Rigid Body": {
+							"Angular Damping": 0.05000000074505806,
+							"Angular Velocity": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Continuous": false,
+							"Gravity Scale": 1.0,
+							"Interpolate": true,
+							"Linear Damping": 0.05000000074505806,
+							"Linear Velocity": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Mass": 1.0,
+							"Motion": "Dynamic",
+							"Lock Position X": false,
+							"Lock Position Y": false,
+							"Lock Position Z": false,
+							"Lock Rotation X": false,
+							"Lock Rotation Y": false,
+							"Lock Rotation Z": false
+						},
+						"Transform": {
+							"Position": [
+								0.0,
+								4.5,
+								0.0
+							],
+							"Rotation": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						}
+					},
+					"id": 1125893478793821,
+					"name": "Stacked Box 5"
+				},
+				{
+					"components": {
+						"Collider": {
+							"Bounciness": 0.0,
+							"Friction": 0.5,
+							"Height": 2.0,
+							"Layer": "Default",
+							"Mesh": "",
+							"Offset": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Radius": 0.5,
+							"Shape": "Box",
+							"Size": [
+								1.0,
+								1.0,
+								1.0
+							],
+							"Trigger": false
+						},
+						"Mesh": {
+							"Cast Shadows": true,
+							"Color": [
+								0.800000011920929,
+								0.5,
+								0.25,
+								1.0
+							],
+							"Mesh": "@Cube",
+							"Texture": "",
+							"Visible": true
+						},
+						"Rigid Body": {
+							"Angular Damping": 0.05000000074505806,
+							"Angular Velocity": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Continuous": false,
+							"Gravity Scale": 1.0,
+							"Interpolate": true,
+							"Linear Damping": 0.05000000074505806,
+							"Linear Velocity": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Mass": 1.0,
+							"Motion": "Dynamic",
+							"Lock Position X": false,
+							"Lock Position Y": false,
+							"Lock Position Z": false,
+							"Lock Rotation X": false,
+							"Lock Rotation Y": false,
+							"Lock Rotation Z": false
+						},
+						"Transform": {
+							"Position": [
+								0.0,
+								5.5,
+								0.0
+							],
+							"Rotation": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						}
+					},
+					"id": 802131465771910,
+					"name": "Stacked Box 6"
+				},
+				{
+					"components": {
+						"Collider": {
+							"Bounciness": 0.0,
+							"Friction": 0.5,
+							"Height": 2.0,
+							"Layer": "Default",
+							"Mesh": "",
+							"Offset": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Radius": 0.5,
+							"Shape": "Box",
+							"Size": [
+								1.0,
+								1.0,
+								1.0
+							],
+							"Trigger": false
+						},
+						"Mesh": {
+							"Cast Shadows": true,
+							"Color": [
+								0.699999988079071,
+								0.4000000059604645,
+								0.800000011920929,
+								1.0
+							],
+							"Mesh": "@Cube",
+							"Texture": "",
+							"Visible": true
+						},
+						"Rigid Body": {
+							"Angular Damping": 0.05000000074505806,
+							"Angular Velocity": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Continuous": false,
+							"Gravity Scale": 1.0,
+							"Interpolate": true,
+							"Linear Damping": 0.05000000074505806,
+							"Linear Velocity": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Mass": 1.0,
+							"Motion": "Dynamic",
+							"Lock Position X": false,
+							"Lock Position Y": false,
+							"Lock Position Z": false,
+							"Lock Rotation X": false,
+							"Lock Rotation Y": false,
+							"Lock Rotation Z": false
+						},
+						"Transform": {
+							"Position": [
+								7.0,
+								4.0,
+								0.0
+							],
+							"Rotation": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						}
+					},
+					"id": 3478614845658908,
+					"name": "Falling Box"
+				},
+				{
+					"components": {
+						"Collider": {
+							"Bounciness": 0.6000000238418579,
+							"Friction": 0.5,
+							"Height": 2.0,
+							"Layer": "Default",
+							"Mesh": "",
+							"Offset": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Radius": 0.5,
+							"Shape": "Sphere",
+							"Size": [
+								1.0,
+								1.0,
+								1.0
+							],
+							"Trigger": false
+						},
+						"Mesh": {
+							"Cast Shadows": true,
+							"Color": [
+								0.30000001192092896,
+								0.550000011920929,
+								0.8999999761581421,
+								1.0
+							],
+							"Mesh": "@Sphere",
+							"Texture": "",
+							"Visible": true
+						},
+						"Rigid Body": {
+							"Angular Damping": 0.05000000074505806,
+							"Angular Velocity": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Continuous": false,
+							"Gravity Scale": 1.0,
+							"Interpolate": true,
+							"Linear Damping": 0.05000000074505806,
+							"Linear Velocity": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Mass": 1.0,
+							"Motion": "Dynamic",
+							"Lock Position X": false,
+							"Lock Position Y": false,
+							"Lock Position Z": false,
+							"Lock Rotation X": false,
+							"Lock Rotation Y": false,
+							"Lock Rotation Z": false
+						},
+						"Transform": {
+							"Position": [
+								7.400000095367432,
+								5.5,
+								0.30000001192092896
+							],
+							"Rotation": [
+								20.0,
+								35.0,
+								10.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						}
+					},
+					"id": 2074276260044420,
+					"name": "Falling Ball"
+				},
+				{
+					"components": {
+						"Collider": {
+							"Bounciness": 0.0,
+							"Friction": 0.5,
+							"Height": 2.0,
+							"Layer": "Default",
+							"Mesh": "",
+							"Offset": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Radius": 0.5,
+							"Shape": "Box",
+							"Size": [
+								1.0,
+								1.0,
+								1.0
+							],
+							"Trigger": false
+						},
+						"Mesh": {
+							"Cast Shadows": true,
+							"Color": [
+								0.699999988079071,
+								0.4000000059604645,
+								0.800000011920929,
+								1.0
+							],
+							"Mesh": "@Cube",
+							"Texture": "",
+							"Visible": true
+						},
+						"Rigid Body": {
+							"Angular Damping": 0.05000000074505806,
+							"Angular Velocity": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Continuous": false,
+							"Gravity Scale": 1.0,
+							"Interpolate": true,
+							"Linear Damping": 0.05000000074505806,
+							"Linear Velocity": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Mass": 1.0,
+							"Motion": "Dynamic",
+							"Lock Position X": false,
+							"Lock Position Y": false,
+							"Lock Position Z": false,
+							"Lock Rotation X": false,
+							"Lock Rotation Y": false,
+							"Lock Rotation Z": false
+						},
+						"Transform": {
+							"Position": [
+								7.800000190734863,
+								7.0,
+								0.0
+							],
+							"Rotation": [
+								40.0,
+								70.0,
+								20.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						}
+					},
+					"id": 5972998220730226,
+					"name": "Falling Box"
+				},
+				{
+					"components": {
+						"Collider": {
+							"Bounciness": 0.6000000238418579,
+							"Friction": 0.5,
+							"Height": 2.0,
+							"Layer": "Default",
+							"Mesh": "",
+							"Offset": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Radius": 0.5,
+							"Shape": "Sphere",
+							"Size": [
+								1.0,
+								1.0,
+								1.0
+							],
+							"Trigger": false
+						},
+						"Mesh": {
+							"Cast Shadows": true,
+							"Color": [
+								0.30000001192092896,
+								0.550000011920929,
+								0.8999999761581421,
+								1.0
+							],
+							"Mesh": "@Sphere",
+							"Texture": "",
+							"Visible": true
+						},
+						"Rigid Body": {
+							"Angular Damping": 0.05000000074505806,
+							"Angular Velocity": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Continuous": false,
+							"Gravity Scale": 1.0,
+							"Interpolate": true,
+							"Linear Damping": 0.05000000074505806,
+							"Linear Velocity": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Mass": 1.0,
+							"Motion": "Dynamic",
+							"Lock Position X": false,
+							"Lock Position Y": false,
+							"Lock Position Z": false,
+							"Lock Rotation X": false,
+							"Lock Rotation Y": false,
+							"Lock Rotation Z": false
+						},
+						"Transform": {
+							"Position": [
+								7.0,
+								8.5,
+								0.30000001192092896
+							],
+							"Rotation": [
+								60.0,
+								105.0,
+								30.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						}
+					},
+					"id": 447622827894175,
+					"name": "Falling Ball"
+				},
+				{
+					"components": {
+						"Collider": {
+							"Bounciness": 0.0,
+							"Friction": 0.5,
+							"Height": 2.0,
+							"Layer": "Default",
+							"Mesh": "",
+							"Offset": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Radius": 0.5,
+							"Shape": "Box",
+							"Size": [
+								1.0,
+								1.0,
+								1.0
+							],
+							"Trigger": false
+						},
+						"Mesh": {
+							"Cast Shadows": true,
+							"Color": [
+								0.699999988079071,
+								0.4000000059604645,
+								0.800000011920929,
+								1.0
+							],
+							"Mesh": "@Cube",
+							"Texture": "",
+							"Visible": true
+						},
+						"Rigid Body": {
+							"Angular Damping": 0.05000000074505806,
+							"Angular Velocity": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Continuous": false,
+							"Gravity Scale": 1.0,
+							"Interpolate": true,
+							"Linear Damping": 0.05000000074505806,
+							"Linear Velocity": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Mass": 1.0,
+							"Motion": "Dynamic",
+							"Lock Position X": false,
+							"Lock Position Y": false,
+							"Lock Position Z": false,
+							"Lock Rotation X": false,
+							"Lock Rotation Y": false,
+							"Lock Rotation Z": false
+						},
+						"Transform": {
+							"Position": [
+								7.400000095367432,
+								10.0,
+								0.0
+							],
+							"Rotation": [
+								80.0,
+								140.0,
+								40.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						}
+					},
+					"id": 1368051736044127,
+					"name": "Falling Box"
+				},
+				{
+					"components": {
+						"Collider": {
+							"Bounciness": 0.6000000238418579,
+							"Friction": 0.5,
+							"Height": 2.0,
+							"Layer": "Default",
+							"Mesh": "",
+							"Offset": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Radius": 0.5,
+							"Shape": "Sphere",
+							"Size": [
+								1.0,
+								1.0,
+								1.0
+							],
+							"Trigger": false
+						},
+						"Mesh": {
+							"Cast Shadows": true,
+							"Color": [
+								0.30000001192092896,
+								0.550000011920929,
+								0.8999999761581421,
+								1.0
+							],
+							"Mesh": "@Sphere",
+							"Texture": "",
+							"Visible": true
+						},
+						"Rigid Body": {
+							"Angular Damping": 0.05000000074505806,
+							"Angular Velocity": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Continuous": false,
+							"Gravity Scale": 1.0,
+							"Interpolate": true,
+							"Linear Damping": 0.05000000074505806,
+							"Linear Velocity": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Mass": 1.0,
+							"Motion": "Dynamic",
+							"Lock Position X": false,
+							"Lock Position Y": false,
+							"Lock Position Z": false,
+							"Lock Rotation X": false,
+							"Lock Rotation Y": false,
+							"Lock Rotation Z": false
+						},
+						"Transform": {
+							"Position": [
+								7.800000190734863,
+								11.5,
+								0.30000001192092896
+							],
+							"Rotation": [
+								100.0,
+								175.0,
+								50.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						}
+					},
+					"id": 7668704443998812,
+					"name": "Falling Ball"
+				},
+				{
+					"components": {
+						"Collider": {
+							"Bounciness": 0.0,
+							"Friction": 0.5,
+							"Height": 2.0,
+							"Layer": "Default",
+							"Mesh": "",
+							"Offset": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Radius": 0.5,
+							"Shape": "Box",
+							"Size": [
+								1.0,
+								1.0,
+								1.0
+							],
+							"Trigger": false
+						},
+						"Mesh": {
+							"Cast Shadows": true,
+							"Color": [
+								0.699999988079071,
+								0.4000000059604645,
+								0.800000011920929,
+								1.0
+							],
+							"Mesh": "@Cube",
+							"Texture": "",
+							"Visible": true
+						},
+						"Rigid Body": {
+							"Angular Damping": 0.05000000074505806,
+							"Angular Velocity": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Continuous": false,
+							"Gravity Scale": 1.0,
+							"Interpolate": true,
+							"Linear Damping": 0.05000000074505806,
+							"Linear Velocity": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Mass": 1.0,
+							"Motion": "Dynamic",
+							"Lock Position X": false,
+							"Lock Position Y": false,
+							"Lock Position Z": false,
+							"Lock Rotation X": false,
+							"Lock Rotation Y": false,
+							"Lock Rotation Z": false
+						},
+						"Transform": {
+							"Position": [
+								7.0,
+								13.0,
+								0.0
+							],
+							"Rotation": [
+								120.0,
+								210.0,
+								60.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						}
+					},
+					"id": 2923237585783321,
+					"name": "Falling Box"
+				},
+				{
+					"components": {
+						"Collider": {
+							"Bounciness": 0.6000000238418579,
+							"Friction": 0.5,
+							"Height": 2.0,
+							"Layer": "Default",
+							"Mesh": "",
+							"Offset": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Radius": 0.5,
+							"Shape": "Sphere",
+							"Size": [
+								1.0,
+								1.0,
+								1.0
+							],
+							"Trigger": false
+						},
+						"Mesh": {
+							"Cast Shadows": true,
+							"Color": [
+								0.30000001192092896,
+								0.550000011920929,
+								0.8999999761581421,
+								1.0
+							],
+							"Mesh": "@Sphere",
+							"Texture": "",
+							"Visible": true
+						},
+						"Rigid Body": {
+							"Angular Damping": 0.05000000074505806,
+							"Angular Velocity": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Continuous": false,
+							"Gravity Scale": 1.0,
+							"Interpolate": true,
+							"Linear Damping": 0.05000000074505806,
+							"Linear Velocity": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Mass": 1.0,
+							"Motion": "Dynamic",
+							"Lock Position X": false,
+							"Lock Position Y": false,
+							"Lock Position Z": false,
+							"Lock Rotation X": false,
+							"Lock Rotation Y": false,
+							"Lock Rotation Z": false
+						},
+						"Transform": {
+							"Position": [
+								7.400000095367432,
+								14.5,
+								0.30000001192092896
+							],
+							"Rotation": [
+								140.0,
+								245.0,
+								70.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						}
+					},
+					"id": 1897531288886963,
+					"name": "Falling Ball"
+				},
+				{
+					"children": [
+						{
+							"components": {
+								"Collider": {
+									"Bounciness": 0.0,
+									"Friction": 0.5,
+									"Height": 2.0,
+									"Layer": "Default",
+									"Mesh": "",
+									"Offset": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Radius": 0.5,
+									"Shape": "Sphere",
+									"Size": [
+										1.0,
+										1.0,
+										1.0
+									],
+									"Trigger": false
+								},
+								"Mesh": {
+									"Cast Shadows": true,
+									"Color": [
+										0.25,
+										0.25,
+										0.30000001192092896,
+										1.0
+									],
+									"Mesh": "@Sphere",
+									"Texture": "",
+									"Visible": true
+								},
+								"Transform": {
+									"Position": [
+										-1.2000000476837158,
+										0.0,
+										0.0
+									],
+									"Rotation": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Scale": [
+										1.399999976158142,
+										1.399999976158142,
+										1.399999976158142
+									]
+								}
+							},
+							"id": 1980321692574593,
+							"name": "Left Weight"
+						},
+						{
+							"components": {
+								"Collider": {
+									"Bounciness": 0.0,
+									"Friction": 0.5,
+									"Height": 2.0,
+									"Layer": "Default",
+									"Mesh": "",
+									"Offset": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Radius": 0.5,
+									"Shape": "Sphere",
+									"Size": [
+										1.0,
+										1.0,
+										1.0
+									],
+									"Trigger": false
+								},
+								"Mesh": {
+									"Cast Shadows": true,
+									"Color": [
+										0.25,
+										0.25,
+										0.30000001192092896,
+										1.0
+									],
+									"Mesh": "@Sphere",
+									"Texture": "",
+									"Visible": true
+								},
+								"Transform": {
+									"Position": [
+										1.2000000476837158,
+										0.0,
+										0.0
+									],
+									"Rotation": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Scale": [
+										1.399999976158142,
+										1.399999976158142,
+										1.399999976158142
+									]
+								}
+							},
+							"id": 2662682550960601,
+							"name": "Right Weight"
+						}
+					],
+					"components": {
+						"Collider": {
+							"Bounciness": 0.0,
+							"Friction": 0.5,
+							"Height": 2.0,
+							"Layer": "Default",
+							"Mesh": "",
+							"Offset": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Radius": 0.5,
+							"Shape": "Box",
+							"Size": [
+								1.0,
+								1.0,
+								1.0
+							],
+							"Trigger": false
+						},
+						"Mesh": {
+							"Cast Shadows": true,
+							"Color": [
+								0.8500000238418579,
+								0.8500000238418579,
+								0.8500000238418579,
+								1.0
+							],
+							"Mesh": "@Cube",
+							"Texture": "",
+							"Visible": true
+						},
+						"Rigid Body": {
+							"Angular Damping": 0.05000000074505806,
+							"Angular Velocity": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Continuous": false,
+							"Gravity Scale": 1.0,
+							"Interpolate": true,
+							"Linear Damping": 0.05000000074505806,
+							"Linear Velocity": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Mass": 3.0,
+							"Motion": "Dynamic",
+							"Lock Position X": false,
+							"Lock Position Y": false,
+							"Lock Position Z": false,
+							"Lock Rotation X": false,
+							"Lock Rotation Y": false,
+							"Lock Rotation Z": false
+						},
+						"Transform": {
+							"Position": [
+								8.0,
+								17.0,
+								0.0
+							],
+							"Rotation": [
+								0.0,
+								0.0,
+								30.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						}
+					},
+					"id": 2685896973860547,
+					"name": "Dumbbell"
+				},
+				{
+					"components": {
+						"Collider": {
+							"Bounciness": 0.0,
+							"Friction": 0.5,
+							"Height": 2.0,
+							"Layer": "Default",
+							"Mesh": "",
+							"Offset": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Radius": 0.5,
+							"Shape": "Box",
+							"Size": [
+								1.0,
+								1.0,
+								1.0
+							],
+							"Trigger": true
+						},
+						"Transform": {
+							"Position": [
+								7.5,
+								3.0,
+								0.0
+							],
+							"Rotation": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Scale": [
+								6.0,
+								1.0,
+								5.0
+							]
+						}
+					},
+					"id": 1070026439036098,
+					"name": "Trigger"
+				}
+			],
+			"locked": false,
+			"name": "Default",
+			"visible": true
+		}
+	],
+	"name": "Physics",
+	"settings": {
+		"dimension": "3D",
+		"gravity": [
+			0.0,
+			-9.8100004196167,
+			0.0
+		]
+	},
+	"version": 3
+}

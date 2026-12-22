@@ -20,7 +20,8 @@ namespace RS
 
 		// Once per fixed tick, and once per frame after them.
 		void FixedUpdate(float fixedDeltaTime);
-		void Update(float deltaTime);
+		// As SceneManager::Update.
+		void Update(float deltaTime, float fixedFraction = 1.f);
 
 		// Why the game does not run, for people to read. Empty while it does.
 		const std::string& GetError() const { return m_Error; }

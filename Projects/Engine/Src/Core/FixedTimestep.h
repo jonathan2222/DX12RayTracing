@@ -34,6 +34,9 @@ namespace RS
 			return steps;
 		}
 
+		// How far this moment is between the last step and the next one, from 0 to 1. For drawing between the two.
+		float GetFraction(float stepSeconds) const { return stepSeconds > 0.f && m_Accumulator < stepSeconds ? m_Accumulator / stepSeconds : 1.f; }
+
 	private:
 		float m_Accumulator = 0.f;	// Seconds.
 	};

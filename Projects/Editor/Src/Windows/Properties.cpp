@@ -5,6 +5,7 @@
 #include "EditorWidgets.h"
 #include "FieldWidgets.h"
 #include "GUI/IconsFontAwesome6.h"
+#include "Physics/ColliderGeometry.h"
 #include "Scene/Camera.h"
 #include "Scene/ComponentReflection.h"
 #include "Scene/SceneManager.h"
@@ -266,6 +267,8 @@ void RSE::Properties::DrawEntity(Level& level, ECS::Entity entity)
 				void* pComponent = info.add(registry, entity);
 				if (info.typeId == ECS::GetComponentTypeId<CameraComponent>())
 					*static_cast<CameraComponent*>(pComponent) = MakeDefaultCamera(level.GetSettings().dimension);
+				else if (info.typeId == ECS::GetComponentTypeId<ColliderComponent>())
+					*static_cast<ColliderComponent*>(pComponent) = MakeDefaultCollider(registry, entity);
 			}
 		}
 		if (!any)
@@ -293,6 +296,11 @@ void RSE::Properties::DrawLevel(Level& level)
 			settings.dimension = kind == 0 ? LevelDimension::TwoD : LevelDimension::ThreeD;
 		ImGui::SetItemTooltip("How the level is shown: the Canvas opens a 2D level in its 2D view (the XY plane) and a 3D level in its\n"
 			"3D view. The level itself is 3D either way.");
+
+		FieldWidgets::Label("Gravity");
+		ImGui::SetNextItemWidth(-FLT_MIN);
+		ImGui::DragFloat3("##Gravity", &settings.gravity.x, 0.05f, 0.f, 0.f, "%.2f");
+		ImGui::SetItemTooltip("For physics, in units per second squared. On Earth it is 9.81 down, if a unit is a meter.");
 
 		FieldWidgets::Label("File");
 		const std::string& path = SceneManager::Get()->GetActiveLevelPath();

@@ -4,6 +4,7 @@
 #include "../Editor.h"
 #include "EditorWidgets.h"
 #include "GUI/IconsFontAwesome6.h"
+#include "Physics/CollisionLayers.h"
 #include "Render/MeshAsset.h"
 #include "Scene/ComponentReflection.h"
 #include "Scene/LevelSerializer.h"
@@ -140,6 +141,33 @@ namespace
 		return changed;
 	}
 
+	// A list of the project's collision layers.
+	bool DrawCollisionLayer(std::string& value)
+	{
+		const bool isKnown = CollisionLayers::FindIndex(value) >= 0;
+		bool changed = false;
+		if (!isKnown)
+			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 0.45f, 0.4f, 1.f));
+		const bool isOpen = ImGui::BeginCombo("##v", value.c_str());
+		if (!isKnown)
+			ImGui::PopStyleColor();
+		if (isOpen)
+		{
+			for (const CollisionLayer& layer : CollisionLayers::GetLayers())
+			{
+				if (ImGui::Selectable(layer.name.c_str(), layer.name == value) && layer.name != value)
+				{
+					value = layer.name;
+					changed = true;
+				}
+			}
+			ImGui::EndCombo();
+		}
+		if (!isKnown)
+			ImGui::SetItemTooltip("The project has no such layer, so \"%s\" is used. The layers are in the Physics window.", CollisionLayers::DefaultName);
+		return changed;
+	}
+
 	// A list of the level's entities, a target for one dragged from the Hierarchy, and a button that selects it.
 	bool DrawEntityRef(Level& level, EntityRef& ref)
 	{
@@ -273,7 +301,10 @@ namespace
 			if (field.hint == FieldHint::Color)
 				return ImGui::ColorEdit4("##v", static_cast<float*>(pValue), ImGuiColorEditFlags_Float | ImGuiColorEditFlags_AlphaBar);
 			return DrawFloats(field, pValue, 4);
-		case FieldType::String:	return RSE::Widgets::InputString("##v", *static_cast<std::string*>(pValue));
+		case FieldType::String:
+			if (field.hint == FieldHint::CollisionLayer)
+				return DrawCollisionLayer(*static_cast<std::string*>(pValue));
+			return RSE::Widgets::InputString("##v", *static_cast<std::string*>(pValue));
 		case FieldType::Enum:	return DrawEnum(field, pValue);
 		case FieldType::EntityRef: return DrawEntityRef(level, *static_cast<EntityRef*>(pValue));
 		case FieldType::Asset:	return DrawAsset(field, *static_cast<std::string*>(pValue));

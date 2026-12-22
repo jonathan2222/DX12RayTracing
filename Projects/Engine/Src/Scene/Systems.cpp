@@ -51,6 +51,14 @@ namespace RS
 		}
 	}
 
+	glm::mat4 GetRenderMatrix(const ECS::Registry& registry, ECS::Entity entity)
+	{
+		if (const RenderTransformComponent* pRender = registry.TryGet<RenderTransformComponent>(entity))
+			return pRender->matrix;
+		const WorldTransformComponent* pWorld = registry.TryGet<WorldTransformComponent>(entity);
+		return pWorld ? pWorld->matrix : glm::mat4(1.f);
+	}
+
 	void TransformSystem::Update(const ECS::SystemContext& context)
 	{
 		ECS::Registry& registry = context.registry;

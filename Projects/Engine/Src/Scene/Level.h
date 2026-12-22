@@ -42,6 +42,7 @@ namespace RS
 	struct LevelSettings
 	{
 		LevelDimension dimension = LevelDimension::ThreeD;
+		glm::vec3 gravity = glm::vec3(0.f, -9.81f, 0.f);	// Units per second squared, for physics.
 
 		bool Is2D() const { return dimension == LevelDimension::TwoD; }
 	};
@@ -86,8 +87,9 @@ namespace RS
 		bool IsPlaying() const { return m_IsPlaying; }
 		// One step of game rules. Does nothing while editing.
 		void FixedUpdate(float fixedDeltaTime);
-		// Once per frame. While editing only the systems that run while editing are updated.
-		void Update(float deltaTime);
+		// Once per frame. While editing only the systems that run while editing are updated. 'fixedFraction': see
+		// ECS::SystemContext.
+		void Update(float deltaTime, float fixedFraction = 1.f);
 		// Instead of Update while the game is paused: updates the systems that run while editing.
 		void UpdatePaused();
 
@@ -157,7 +159,7 @@ namespace RS
 		ECS::Entity CreateHandle(EntityId id = InvalidEntityId);
 		void DestroyHandle(ECS::Entity entity);
 		EntityId MakeId();
-		void UpdateSystems(float deltaTime, bool isPlaying);
+		void UpdateSystems(float deltaTime, bool isPlaying, float fixedFraction);
 		std::vector<ECS::Entity>* GetSiblingList(ECS::Entity entity);
 		void Detach(ECS::Entity entity);
 		void SetLayerRecursive(ECS::Entity entity, LayerId layer);

@@ -107,8 +107,9 @@ namespace RS
 
 		// Once per fixed tick (EngineLoop::GetFixedDeltaTime). Does nothing unless playing.
 		void FixedUpdate(float fixedDeltaTime);
-		// Once per frame, after the fixed ticks. May replace the active level (RequestLevel).
-		void Update(float deltaTime);
+		// Once per frame, after the fixed ticks. May replace the active level (RequestLevel). 'fixedFraction' is
+		// EngineLoop::GetFixedTickFraction: what physics moves is drawn that far between the last two fixed ticks.
+		void Update(float deltaTime, float fixedFraction = 1.f);
 
 	private:
 		SceneManager() = default;

@@ -44,6 +44,8 @@ namespace RS
         static uint64 GetCurrentFrameNumber();
         // The time between two fixed ticks, in seconds.
         float GetFixedDeltaTime() const { return m_FrameTimer.GetFixedDeltaTime(); }
+        // How far this frame is between the last fixed tick and the next one, from 0 to 1.
+        float GetFixedTickFraction() const { return m_FrameTimer.GetFixedTickFraction(); }
         RenderDoc& GetRenderDoc() { return m_RenderDoc; }
 
         std::function<void(void)> additionalFixedTickFunction;

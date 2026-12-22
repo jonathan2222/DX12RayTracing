@@ -1,6 +1,7 @@
 #include "PreCompiled.h"
 #include "Scene/SystemRegistry.h"
 
+#include "Physics/PhysicsSystem.h"
 #include "Scene/Systems.h"
 
 #include <vector>
@@ -19,6 +20,8 @@ namespace RS
 		{
 			std::vector<Entry> entries;
 			entries.push_back({ typeid(TransformSystem), []() -> std::unique_ptr<ECS::System> { return std::make_unique<TransformSystem>(); } });
+			entries.push_back({ typeid(PhysicsSystem), []() -> std::unique_ptr<ECS::System> { return std::make_unique<PhysicsSystem>(); } });
+			entries.push_back({ typeid(PhysicsInterpolationSystem), []() -> std::unique_ptr<ECS::System> { return std::make_unique<PhysicsInterpolationSystem>(); } });
 			return entries;
 		}
 

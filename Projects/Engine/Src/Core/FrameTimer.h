@@ -22,6 +22,8 @@ namespace RS
 
         // The length of one fixed tick, in seconds.
         float GetFixedDeltaTime() const { return m_FixedDT; }
+        // How far this frame is between the last fixed tick and the next one, from 0 to 1.
+        float GetFixedTickFraction() const { return m_FixedTimestep.GetFraction(m_FixedDT); }
 
     private:
         FrameStats* m_pFrameStats = nullptr;

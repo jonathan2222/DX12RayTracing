@@ -24,6 +24,7 @@ function EngineLinks()
 		{
 			"glfw",
 			"imgui",
+			"JoltPhysics",
 			"d3d12.lib",
 			"dxgi.lib",
 			"dbghelp.lib", -- Callstacks in the log.
@@ -38,6 +39,7 @@ function EngineLinks()
 		{
 			"glfw",
 			"imgui",
+			"JoltPhysics",
 			"d3d12.lib",
 			"dxgi.lib",
 			"dbghelp.lib", -- Callstacks in the log.
@@ -51,6 +53,7 @@ function EngineLinks()
 		{
 			"glfw",
 			"imgui",
+			"JoltPhysics",
 			"d3d12.lib",
 			"dxgi.lib",
 			"dbghelp.lib", -- Callstacks in the log.

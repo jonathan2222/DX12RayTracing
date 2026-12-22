@@ -39,7 +39,15 @@ namespace RS::SceneRemote
 
 		json SettingsToJson(const LevelSettings& settings)
 		{
-			return json{ {"dimension", LevelDimensionToString(settings.dimension)} };
+			return json{ {"dimension", LevelDimensionToString(settings.dimension)},
+				{"gravity", { settings.gravity.x, settings.gravity.y, settings.gravity.z }} };
+		}
+
+		glm::vec3 ReadVec3(const json& value, const char* name)
+		{
+			if (!value.is_array() || value.size() != 3 || !std::all_of(value.begin(), value.end(), [](const json& v) { return v.is_number(); }))
+				throw std::runtime_error(std::string("'") + name + "' must be three numbers.");
+			return { value[0].get<float>(), value[1].get<float>(), value[2].get<float>() };
 		}
 
 		LevelDimension ReadDimension(const json& value)
@@ -298,20 +306,22 @@ namespace RS::SceneRemote
 
 		Register("scene.update_level",
 			"Changes the open level's name or settings. 'dimension' (\"2D\" or \"3D\") is the kind of game; the editor "
-			"switches its canvas to the matching view.",
-			R"({"type":"object","properties":{"name":{"type":"string"},"dimension":{"type":"string","enum":["2D","3D"]}}})",
+			"switches its canvas to the matching view. 'gravity' is for physics, in units per second squared.",
+			R"({"type":"object","properties":{"name":{"type":"string"},"dimension":{"type":"string","enum":["2D","3D"]},"gravity":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3}}})",
 			[](const json& params) -> json
 			{
 				Level& level = RequireLevel();
 				// Check everything before changing anything.
 				const bool hasDimension = params.contains("dimension");
 				const LevelDimension dimension = hasDimension ? ReadDimension(params["dimension"]) : level.GetSettings().dimension;
+				const glm::vec3 gravity = params.contains("gravity") ? ReadVec3(params["gravity"], "gravity") : level.GetSettings().gravity;
 				if (params.contains("name") && (!params["name"].is_string() || params["name"].get<std::string>().empty()))
 					throw std::runtime_error("'name' must be a non-empty string.");
 
 				if (params.contains("name"))
 					level.SetName(params["name"].get<std::string>());
 				level.GetSettings().dimension = dimension;
+				level.GetSettings().gravity = gravity;
 				return json{ {"level", level.GetName()}, {"settings", SettingsToJson(level.GetSettings())} };
 			});
 

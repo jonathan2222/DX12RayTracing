@@ -120,6 +120,42 @@ namespace RS
 			.Field("Far", &CameraComponent::farPlane, FieldHint::None, 10.f).Range(0.001f)
 				.Tooltip("What is farther is not drawn. Not used by an orthographic camera in a 2D level.")
 			.Field("Clear Color", &CameraComponent::clearColor, FieldHint::Color);
+
+		Register<ColliderComponent>("Collider")
+			.Enum("Shape", &ColliderComponent::shape, { {"Box", ColliderShape::Box}, {"Sphere", ColliderShape::Sphere},
+				{"Capsule", ColliderShape::Capsule}, {"Cylinder", ColliderShape::Cylinder}, {"Convex Hull", ColliderShape::ConvexHull},
+				{"Mesh", ColliderShape::Mesh} }).Tooltip("Mesh is for what does not move: a moving body gets the convex hull instead.")
+			.Field("Offset", &ColliderComponent::offset, FieldHint::None, 0.01f).Tooltip("Of its center from the entity.")
+			.Field("Size", &ColliderComponent::size, FieldHint::None, 0.01f).Range(0.f).Tooltip("Of a box.")
+			.Field("Radius", &ColliderComponent::radius, FieldHint::None, 0.01f).Range(0.f).Tooltip("Of a sphere, a capsule or a cylinder.")
+			.Field("Height", &ColliderComponent::height, FieldHint::None, 0.01f).Range(0.f).Tooltip("Of a capsule or a cylinder, from end to end.")
+			.Asset("Mesh", &ColliderComponent::mesh, AssetKind::Mesh).Tooltip("Of a convex hull or a mesh. Empty: the mesh the entity shows.")
+			.Field("Friction", &ColliderComponent::friction, FieldHint::None, 0.01f).Range(0.f)
+			.Field("Bounciness", &ColliderComponent::bounciness, FieldHint::None, 0.01f).Range(0.f, 1.f)
+				.Tooltip("0: does not bounce. 1: bounces without losing speed.")
+			.Field("Trigger", &ColliderComponent::isTrigger).Tooltip("Reports what is inside, and does not stop it.")
+			.Field("Layer", &ColliderComponent::layer, FieldHint::CollisionLayer)
+				.Tooltip("What it collides with is set in the Physics window. The colliders of one body have one layer: that of the first.");
+
+		Register<RigidBodyComponent>("Rigid Body")
+			.Enum("Motion", &RigidBodyComponent::motion, { {"Dynamic", RigidBodyMotion::Dynamic}, {"Kinematic", RigidBodyMotion::Kinematic} })
+				.Tooltip("Dynamic: physics moves it.\nKinematic: the game moves it, and it pushes what is in the way.")
+			.Field("Mass", &RigidBodyComponent::mass, FieldHint::None, 0.1f).Range(0.001f).Tooltip("Kilograms.")
+			.Field("Gravity Scale", &RigidBodyComponent::gravityScale, FieldHint::None, 0.01f)
+			.Field("Linear Damping", &RigidBodyComponent::linearDamping, FieldHint::None, 0.01f).Range(0.f).Tooltip("How fast it slows down by itself.")
+			.Field("Angular Damping", &RigidBodyComponent::angularDamping, FieldHint::None, 0.01f).Range(0.f).Tooltip("How fast it stops turning by itself.")
+			.Field("Continuous", &RigidBodyComponent::continuous).Tooltip("Does not pass through thin things at high speed. Costs more.")
+			.Field("Interpolate", &RigidBodyComponent::interpolate)
+				.Tooltip("Draws it between two fixed updates, so it moves evenly. Turn it off for a body the game moves in every frame.")
+			.Field("Linear Velocity", &RigidBodyComponent::linearVelocity, FieldHint::None, 0.1f).Tooltip("Units per second. What it starts with.")
+			.Field("Angular Velocity", &RigidBodyComponent::angularVelocity, FieldHint::None, 0.1f).Tooltip("Radians per second. What it starts with.")
+			.Group("Locked Axes")
+			.Field("Lock Position X", &RigidBodyComponent::lockPositionX)
+			.Field("Lock Position Y", &RigidBodyComponent::lockPositionY)
+			.Field("Lock Position Z", &RigidBodyComponent::lockPositionZ)
+			.Field("Lock Rotation X", &RigidBodyComponent::lockRotationX)
+			.Field("Lock Rotation Y", &RigidBodyComponent::lockRotationY)
+			.Field("Lock Rotation Z", &RigidBodyComponent::lockRotationZ);
 	}
 
 	const std::vector<ComponentInfo>& ComponentReflection::GetAll()

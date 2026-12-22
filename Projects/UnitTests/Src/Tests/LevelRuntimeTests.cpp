@@ -2,6 +2,7 @@
 
 #include "TestEnvironment.h"
 #include "Core/FixedTimestep.h"
+#include "Physics/PhysicsSystem.h"
 #include "Project/GameModule.h"
 #include "Scene/Level.h"
 #include "Scene/LevelSerializer.h"
@@ -125,12 +126,14 @@ TEST_CASE("Every level has the module's systems", "[Scene][Runtime]")
 		const auto CheckSystems = [](Level& level)
 		{
 			const auto& systems = level.GetSystems().GetSystems();
-			REQUIRE(systems.size() == 5);
+			REQUIRE(systems.size() == 7);
 			CHECK(dynamic_cast<EarlySystem*>(systems[0].get()));
-			CHECK(dynamic_cast<FirstSystem*>(systems[1].get()));
-			CHECK(dynamic_cast<SecondSystem*>(systems[2].get()));
-			CHECK(dynamic_cast<TransformSystem*>(systems[3].get()));
-			CHECK(dynamic_cast<LateSystem*>(systems[4].get()));
+			CHECK(dynamic_cast<PhysicsSystem*>(systems[1].get())); // The game's logic sees this step's result.
+			CHECK(dynamic_cast<FirstSystem*>(systems[2].get()));
+			CHECK(dynamic_cast<SecondSystem*>(systems[3].get()));
+			CHECK(dynamic_cast<TransformSystem*>(systems[4].get()));
+			CHECK(dynamic_cast<PhysicsInterpolationSystem*>(systems[5].get())); // So a camera can follow what is drawn.
+			CHECK(dynamic_cast<LateSystem*>(systems[6].get()));
 		};
 
 		const std::string path = scope.SaveLevel("Systems");
@@ -148,7 +151,7 @@ TEST_CASE("Every level has the module's systems", "[Scene][Runtime]")
 		CHECK(s_Calls == std::vector<std::string>{ "fixed0", "fixed1", "fixed2", "fixed3", "update0", "update1", "update2", "update3" });
 	}
 	Level level("After");
-	CHECK(level.GetSystems().GetSystems().size() == 1);
+	CHECK(level.GetSystems().GetSystems().size() == 3);
 	CHECK(level.GetSystems().Get<TransformSystem>());
 }
 

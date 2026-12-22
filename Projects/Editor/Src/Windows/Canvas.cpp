@@ -2,6 +2,7 @@
 #include "Canvas.h"
 
 #include "../Editor.h"
+#include "ColliderOverlay.h"
 #include "EditorWidgets.h"
 #include "Core/Display.h"
 #include "Core/Remote/RemoteControl.h"
@@ -13,6 +14,7 @@
 #include "Scene/SceneRemote.h"
 #include "Scene/SceneRenderer.h"
 #include "Scene/Systems.h"
+#include "Scene/TransformMath.h"
 
 #include <ImGuizmo.h>
 #include <imgui_internal.h> // ImGui::GetActiveID
@@ -106,43 +108,6 @@ namespace
 			}
 		}
 		return hit;
-	}
-
-	// Brings an angle to within 180 degrees of 'reference'.
-	float NearestAngle(float angle, float reference)
-	{
-		return angle + 360.f * std::round((reference - angle) / 360.f);
-	}
-
-	// The Euler angles (degrees) of TransformComponent's rotation order, R = Rz * Ry * Rx, closest to 'previous'.
-	glm::vec3 ExtractEulerXYZ(const glm::mat3& r, const glm::vec3& previous)
-	{
-		// r[col][row]. r(2,0) = -sin(y), r(2,1) = cos(y) sin(x), r(2,2) = cos(y) cos(x), r(1,0) = sin(z) cos(y),
-		// r(0,0) = cos(z) cos(y).
-		glm::vec3 a;
-		const float sinY = std::clamp(-r[0][2], -1.f, 1.f);
-		a.y = std::asin(sinY);
-		if (std::abs(sinY) < 0.9999f)
-		{
-			a.x = std::atan2(r[1][2], r[2][2]);
-			a.z = std::atan2(r[0][1], r[0][0]);
-		}
-		else // Gimbal lock: only x - z (or x + z) is known. Keep z as it was.
-		{
-			a.z = glm::radians(previous.z);
-			const float zx = std::atan2(-r[2][1], r[1][1]); // x - z * sign(sinY), with z = 0
-			a.x = zx + (sinY > 0.f ? a.z : -a.z);
-		}
-		glm::vec3 first = glm::degrees(a);
-		// The same rotation written the other way: (x + 180, 180 - y, z + 180).
-		glm::vec3 second(first.x + 180.f, 180.f - first.y, first.z + 180.f);
-		for (int i = 0; i < 3; ++i)
-		{
-			first[i] = NearestAngle(first[i], previous[i]);
-			second[i] = NearestAngle(second[i], previous[i]);
-		}
-		const auto cost = [&](const glm::vec3& v) { const glm::vec3 d = glm::abs(v - previous); return d.x + d.y + d.z; };
-		return cost(first) <= cost(second) ? first : second;
 	}
 
 	const char* ToString(RSE::Canvas::GizmoOperation operation)
@@ -267,6 +232,15 @@ void RSE::Canvas::Render()
 	if (m_ShowGrid)
 		DrawGrid(pDrawList);
 	DrawEntityMarkers(pDrawList);
+	if (Level* pLevel = Editor::Get()->GetLevel())
+	{
+		const WorldOverlay overlay{ pDrawList, m_Camera.GetViewProjection(), imageMin, imageSize };
+		const EditorSelection& selection = Editor::Get()->GetSelection();
+		if (m_ShowColliders)
+			DrawColliders(overlay, *pLevel);
+		if (selection.kind == EditorSelection::Kind::Entity && pLevel->IsValid(selection.entity))
+			DrawCollider(overlay, *pLevel, selection.entity, 2.f);
+	}
 	DrawSelection(pDrawList);
 	if (Level* pLevel = Editor::Get()->GetLevel(); pLevel && pLevel->GetEntityCount() == 0)
 	{
@@ -335,6 +309,8 @@ void RSE::Canvas::DrawToolbar()
 		FrameSelection();
 	ImGui::SetItemTooltip("Fit the selected entity and its children in the view (F, in any editor window).");
 	ImGui::Checkbox("Grid", &m_ShowGrid);
+	ImGui::Checkbox("Colliders", &m_ShowColliders);
+	ImGui::SetItemTooltip("Show the outlines of all colliders, not only the selected one's.\n%s", ColliderColorsText);
 	ImGui::Separator();
 
 	if (toggleButton(ICON_FA_UP_DOWN_LEFT_RIGHT, m_GizmoOperation == GizmoOperation::Translate))
@@ -539,24 +515,7 @@ void RSE::Canvas::DrawContextMenu()
 
 void RSE::Canvas::DrawWorldLine(ImDrawList* pDrawList, const glm::mat4& viewProjection, const glm::vec3& a, const glm::vec3& b, ImU32 color, float thickness) const
 {
-	// Cut the line where it crosses w = minW, in front of the near plane, so no point is projected from behind the
-	// camera.
-	const float minW = 0.5f;
-	glm::vec4 clipA = viewProjection * glm::vec4(a, 1.f);
-	glm::vec4 clipB = viewProjection * glm::vec4(b, 1.f);
-	if (clipA.w < minW && clipB.w < minW)
-		return;
-	if (clipA.w < minW)
-		clipA = glm::mix(clipA, clipB, (minW - clipA.w) / (clipB.w - clipA.w));
-	else if (clipB.w < minW)
-		clipB = glm::mix(clipB, clipA, (minW - clipB.w) / (clipA.w - clipB.w));
-
-	const auto toScreen = [&](const glm::vec4& clip)
-		{
-			const glm::vec2 ndc = glm::vec2(clip) / clip.w;
-			return ViewportToScreen(glm::vec2((ndc.x * 0.5f + 0.5f) * m_ImageSize.x, (0.5f - ndc.y * 0.5f) * m_ImageSize.y));
-		};
-	pDrawList->AddLine(toScreen(clipA), toScreen(clipB), color, thickness);
+	WorldOverlay{ pDrawList, viewProjection, m_ImageMin, m_ImageSize }.DrawLine(a, b, color, thickness);
 }
 
 void RSE::Canvas::DrawGrid(ImDrawList* pDrawList) const
@@ -842,7 +801,7 @@ void RSE::Canvas::SetWorldMatrix(ECS::Entity entity, const glm::mat4& world, Giz
 			}
 		}
 		if (operation == GizmoOperation::Rotate)
-			transform.rotation = ExtractEulerXYZ(rotation, transform.rotation);
+			transform.rotation = GetEulerAngles(rotation, transform.rotation);
 	}
 	TransformSystem::UpdateSubtree(registry, entity);
 }
@@ -1141,6 +1100,7 @@ nlohmann::json RSE::Canvas::GetHistoryState() const
 			{"pitch", m_Camera.pitch},
 		}},
 		{"grid", m_ShowGrid},
+		{"colliders", m_ShowColliders},
 		{"gizmo", {
 			{"operation", ToString(m_GizmoOperation)},
 			{"local", m_GizmoLocal},
@@ -1165,6 +1125,7 @@ void RSE::Canvas::SetHistoryState(const nlohmann::json& state)
 		m_Camera.Validate();
 	}
 	m_ShowGrid = state.value("grid", m_ShowGrid);
+	m_ShowColliders = state.value("colliders", m_ShowColliders);
 	if (const auto gizmo = state.find("gizmo"); gizmo != state.end() && gizmo->is_object())
 	{
 		const std::string operation = gizmo->value("operation", std::string("translate"));
@@ -1204,6 +1165,8 @@ std::string RSE::Canvas::DescribeHistoryChange(const nlohmann::json& before, con
 	}
 	if (member(before, "grid") != member(after, "grid"))
 		return member(after, "grid") == true ? "Show grid" : "Hide grid";
+	if (member(before, "colliders") != member(after, "colliders"))
+		return member(after, "colliders") == true ? "Show colliders" : "Hide colliders";
 	const nlohmann::json gizmoBefore = member(before, "gizmo");
 	const nlohmann::json gizmoAfter = member(after, "gizmo");
 	if (member(gizmoBefore, "operation") != member(gizmoAfter, "operation"))
@@ -1228,6 +1191,7 @@ nlohmann::json RSE::Canvas::GetViewJson() const
 		{"pitch", m_Camera.pitch},
 		{"cameraPosition", { position.x, position.y, position.z }},
 		{"viewPixels", { m_ImageSize.x, m_ImageSize.y }},
+		{"colliders", m_ShowColliders},
 	};
 	if (m_Camera.Is2D())
 	{
@@ -1245,12 +1209,12 @@ void RSE::Canvas::RegisterRemoteCommands()
 		"The editor canvas camera. 'mode' is '2d' (orthographic, looking down -Z; 'center' is the world XY point in the "
 		"middle of the view and 'zoom' pixels per world unit, 1 = 100%) or '3d' (perspective, orbiting 'target' at "
 		"'distance', turned by 'yaw' around +Y and 'pitch' up/down, in degrees; yaw 0 and pitch 0 look down -Z). "
-		"Switching mode keeps the same view of the XY plane. Give any field to change it; the answer is the view after "
+		"Switching mode keeps the same view of the XY plane. 'colliders' shows the outlines of all colliders. Give any field to change it; the answer is the view after "
 		"the change (in 2D with the visible world rectangle).",
 		R"({"type":"object","properties":{"mode":{"type":"string","enum":["2d","3d"]},)"
 		R"("center":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},"zoom":{"type":"number"},)"
 		R"("target":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"distance":{"type":"number"},)"
-		R"("yaw":{"type":"number"},"pitch":{"type":"number"}}})" },
+		R"("yaw":{"type":"number"},"pitch":{"type":"number"},"colliders":{"type":"boolean"}}})" },
 		[this](const nlohmann::json& params, RemoteControl::Reply reply)
 		{
 			if (params.contains("mode"))
@@ -1275,6 +1239,8 @@ void RSE::Canvas::RegisterRemoteCommands()
 				m_Camera.yaw = params["yaw"].get<float>();
 			if (params.contains("pitch"))
 				m_Camera.pitch = params["pitch"].get<float>();
+			if (params.contains("colliders"))
+				m_ShowColliders = params["colliders"].get<bool>();
 			m_Camera.Validate();
 			reply.Ok(GetViewJson());
 		});

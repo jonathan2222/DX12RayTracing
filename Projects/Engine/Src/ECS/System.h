@@ -30,6 +30,7 @@ namespace RS::ECS
 		float		deltaTime = 0.f;	// Seconds.
 		bool		isPlaying = false;	// False while editing a level in the editor, and while paused.
 		Level*		pLevel = nullptr;	// The level being updated. Null only for a scheduler used without one.
+		float		fixedFraction = 1.f;	// In Update: how far this frame is between the last fixed update (0) and the next (1).
 	};
 
 	/*

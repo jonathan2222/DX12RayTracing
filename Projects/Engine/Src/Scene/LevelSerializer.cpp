@@ -322,6 +322,7 @@ namespace RS
 			{"name", level.GetName()},
 			{"settings", {
 				{"dimension", LevelDimensionToString(level.GetSettings().dimension)},
+				{"gravity", { level.GetSettings().gravity.x, level.GetSettings().gravity.y, level.GetSettings().gravity.z }},
 			}},
 			{"layers", std::move(layers)},
 		};
@@ -353,7 +354,15 @@ namespace RS
 				const json& settings = document["settings"];
 				if (!settings.is_object())
 					result.warnings.push_back("\"settings\" is not an object; using the default settings.");
-				else if (settings.contains("dimension"))
+				if (settings.is_object() && settings.contains("gravity"))
+				{
+					const json& gravity = settings["gravity"];
+					if (gravity.is_array() && gravity.size() == 3 && std::all_of(gravity.begin(), gravity.end(), [](const json& value) { return value.is_number(); }))
+						pLevel->GetSettings().gravity = { gravity[0].get<float>(), gravity[1].get<float>(), gravity[2].get<float>() };
+					else
+						result.warnings.push_back("settings.gravity must be three numbers; using the default.");
+				}
+				if (settings.is_object() && settings.contains("dimension"))
 				{
 					const json& dimension = settings["dimension"];
 					if (!dimension.is_string() || !LevelDimensionFromString(dimension.get<std::string>(), pLevel->GetSettings().dimension))

@@ -67,7 +67,7 @@ namespace
 	void GameApp::Tick(const FrameStats& frameStats)
 	{
 		RS_PROFILE_SCOPE_G("Game", "Tick", 0);
-		m_Player.Update(frameStats.frame.currentDT);
+		m_Player.Update(frameStats.frame.currentDT, EngineLoop::Get()->GetFixedTickFraction());
 
 		// The game may have locked the mouse before it failed.
 		if (HasError() && Input::Get()->IsMouseLocked())

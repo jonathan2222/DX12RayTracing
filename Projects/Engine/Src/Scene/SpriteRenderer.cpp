@@ -4,6 +4,7 @@
 #include "Graphics/RenderCore.h"
 #include "Profiler/Profiler.h"
 #include "Render/Renderer.h"
+#include "Scene/Systems.h"
 
 namespace RS
 {
@@ -94,8 +95,7 @@ namespace RS
 				const SpriteComponent* pSprite = registry.TryGet<SpriteComponent>(entity);
 				if (!pSprite || !pSprite->visible || pSprite->color.a <= 0.f)
 					return;
-				const WorldTransformComponent* pWorld = registry.TryGet<WorldTransformComponent>(entity);
-				const glm::mat4 world = pWorld ? pWorld->matrix : glm::mat4(1.f);
+				const glm::mat4 world = GetRenderMatrix(registry, entity);
 				const float depth = glm::dot(glm::vec3(world[3]) - options.cameraPosition, options.cameraForward);
 				items.push_back({ pSprite, world, depth });
 			});

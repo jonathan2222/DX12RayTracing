@@ -19,7 +19,11 @@ project "Engine"
 	files { GetFiles("Src/") }
 
     EngineIncludes()
-	
+
+	-- Not in EngineIncludes: the rest of the engine and the games use Src/Physics, not Jolt.
+	externalincludedirs { "%{includeDir.jolt}" }
+	DefineJolt()
+
 	EngineLinks()
 
 project "*"

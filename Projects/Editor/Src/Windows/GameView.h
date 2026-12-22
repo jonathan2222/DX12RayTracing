@@ -9,7 +9,7 @@ namespace RSE
 {
 	/*
 		Shows the level as the player sees it: through its active camera (Scene/Camera.h), also while editing. The toolbar
-		sets the aspect ratio of the picture, which is as large as fits in the window.
+		sets the aspect ratio of the picture, which is as large as fits in the window, and shows the colliders over it.
 
 		While the level plays, a click on the picture gives the keyboard and the mouse to the game (Editor::GiveGameInput).
 		Escape or another window gives them back to the editor.
@@ -36,7 +36,7 @@ namespace RSE
 		// Whether it was drawn this frame: open, and not behind another tab.
 		bool IsVisible() const { return m_IsVisible; }
 
-		// Undo history: the aspect ratio.
+		// Undo history: the aspect ratio and whether colliders show.
 		virtual nlohmann::json GetHistoryState() const override;
 		virtual void SetHistoryState(const nlohmann::json& state) override;
 		virtual std::string DescribeHistoryChange(const nlohmann::json& before, const nlohmann::json& after) const override;
@@ -59,5 +59,6 @@ namespace RSE
 		uint32							m_WantedHeight = 0;
 		size_t							m_Aspect = 0;		// Index in the list of ratios.
 		bool							m_IsVisible = false;
+		bool							m_ShowColliders = false;
 	};
 }

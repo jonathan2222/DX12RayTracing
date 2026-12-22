@@ -389,7 +389,8 @@ namespace RS
 						if (group == NoGroup)
 							continue;
 						const WorldTransformComponent* pWorld = registry.TryGet<WorldTransformComponent>(entity);
-						entries.push_back(Entry{ pWorld ? &pWorld->matrix : &s_Identity, mesh.color, group, mesh.castShadows });
+						const RenderTransformComponent* pRender = registry.TryGet<RenderTransformComponent>(entity);
+						entries.push_back(Entry{ pRender ? &pRender->matrix : pWorld ? &pWorld->matrix : &s_Identity, mesh.color, group, mesh.castShadows });
 					}
 				}
 			});

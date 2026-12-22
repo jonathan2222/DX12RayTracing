@@ -59,6 +59,7 @@ namespace RS
 		None,
 		Color,		// Vec3/Vec4: a color picker.
 		Angle,		// Float/Vec3: degrees.
+		CollisionLayer,	// String: a list of the project's collision layers.
 	};
 
 	// What an asset field names. Files are in the application's asset folder, else in the engine's.

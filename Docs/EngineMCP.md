@@ -62,7 +62,9 @@ Engine commands (tool name = command name with `_` for `.`):
 | `scene.set_components` / `scene.remove_component` | Set fields (adding missing components) or remove a component. A reference to an entity is its id or null. Bad input changes nothing. |
 | `scene.move_entity` | Reparent, move to a layer, or reorder among siblings. |
 | `scene.create_layer` / `scene.update_layer` / `scene.destroy_layer` / `scene.new_level` | Layers (name, visible, locked, draw order) and a fresh level (2D or 3D). |
-| `scene.update_level` | The level's name and settings: `dimension` "2D" or "3D" (`LevelSettings`), which the editor canvas follows. |
+| `scene.update_level` | The level's name and settings: `dimension` "2D" or "3D" (`LevelSettings`), which the editor canvas follows, and `gravity`. |
+| `physics.state` | How many bodies the playing level has, how many are awake and how many pairs touch. With `entity` also what that one touches and whether it is asleep. |
+| `physics.raycast` | What a ray from `origin` in `direction` hits, nearest first, with the point, the normal and the distance. |
 | `scene.save_level` / `scene.load_level` / `scene.list_levels` | JSON level files (`Assets/Levels/*.level.json` by default; see `Scene/LevelSerializer.h`). `scene.get_tree` reports the level's file and whether it has unsaved changes. |
 | `scene.list_prefabs` / `scene.create_prefab` / `scene.place_prefab` | Prefabs (`Assets/Prefabs/*.prefab.json`; see `Scene/Prefab.h`). `create_prefab` makes an entity of the level a prefab and its first instance. `scene.load_level` opens a prefab to edit it. |
 | `scene.apply_prefab` / `scene.revert_prefab` / `scene.unpack_prefab` | Write what an instance overrides to its prefab, or go back to the prefab: everything, or one entity's name, component or field. Unpacking makes an instance ordinary entities. `scene.get_entity` shows the instance and the overrides under `prefab`. |
@@ -71,9 +73,9 @@ Engine commands (tool name = command name with `_` for `.`):
 | `input.simulate` / `input.stop_simulation` | Use a key, a mouse button, the wheel or a gamepad as a player would, also without a gamepad: `input` "Key/Space" or "Gamepad/LeftStick", `value`, and `frames` to let go of it again. In the editor the game must have the input. |
 | `editor.select` / `editor.get_selection` | The editor's selection: an entity, a layer or the level (Editor only). |
 | `editor.play` / `editor.pause` / `editor.step` / `editor.stop` / `editor.play_state` | Play the open level in the editor, pause or resume it, run it frame by frame, and stop, which brings the level back as it was. Each answers with the state (`editing`, `playing`, `paused`), the active level and its file. `editor.step` answers when its `frames` have run. A level cannot be saved while it is playing (Editor only). |
-| `editor.canvas_view` | The editor canvas camera: 2D or 3D mode, the 2D center and zoom, the 3D target, distance, yaw and pitch (Editor only). |
+| `editor.canvas_view` | The editor canvas camera: 2D or 3D mode, the 2D center and zoom, the 3D target, distance, yaw and pitch, and whether all collider outlines show (Editor only). |
 | `editor.frame` | Fits an entity (with its children), or the whole level, in the canvas view, like the F key (Editor only). |
-| `editor.game_view` | The Game window: show it, set its aspect ratio, and give the keyboard and mouse to the game or back to the editor while playing. Answers with the picture's size, the active camera and who has the input (Editor only). |
+| `editor.game_view` | The Game window: show it, set its aspect ratio, show collider outlines over it, and give the keyboard and mouse to the game or back to the editor while playing. Answers with the picture's size, the active camera and who has the input (Editor only). |
 | `editor.align_camera` | Moves an entity with a Camera component to where the canvas view is, so it sees the same (Editor only). |
 | `editor.gizmo` | The gizmo on the selected entity: operation, world or local axes, snapping (Editor only). |
 

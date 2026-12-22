@@ -40,6 +40,8 @@ namespace RSE
 
 		Entities with a CameraComponent show a camera icon. The camera the Game view uses shows what it sees faintly, and a
 		selected one clearly.
+
+		The collider of the selected entity shows its outline, and with "Colliders" on, every collider does (ColliderOverlay.h).
 	*/
 	class Canvas : public EditorWindow
 	{
@@ -62,7 +64,7 @@ namespace RSE
 		bool Is2D() const { return m_Camera.Is2D(); }
 		virtual void AddSceneTargets(std::vector<RS::SceneTarget>& targets) override;
 
-		// Undo history: the camera, the grid and the gizmo settings.
+		// Undo history: the camera, the gizmo settings and what is shown.
 		virtual nlohmann::json GetHistoryState() const override;
 		virtual void SetHistoryState(const nlohmann::json& state) override;
 		virtual std::string DescribeHistoryChange(const nlohmann::json& before, const nlohmann::json& after) const override;
@@ -138,6 +140,7 @@ namespace RSE
 
 		EditorCamera							m_Camera;
 		bool									m_ShowGrid = true;
+		bool									m_ShowColliders = false;	// Of every entity. The selected one's always shows.
 		uint64									m_LevelGeneration = 0;		// SceneManager's, of the level the view was set up for.
 		std::string								m_LevelPath;				// Its file.
 		RS::LevelDimension						m_LevelDimension = RS::LevelDimension::ThreeD;

@@ -2,6 +2,7 @@
 #include "Scene/Camera.h"
 
 #include "Core/Input.h"
+#include "Scene/Systems.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -72,12 +73,13 @@ namespace RS
 
 		SceneView view;
 		glm::vec3 up(0.f, 1.f, 0.f);
-		if (const WorldTransformComponent* pWorld = registry.TryGet<WorldTransformComponent>(camera))
+		if (registry.Has<WorldTransformComponent>(camera))
 		{
-			view.position = glm::vec3(pWorld->matrix[3]);
+			const glm::mat4 world = GetRenderMatrix(registry, camera);
+			view.position = glm::vec3(world[3]);
 			// The axes without their scale. A scale of 0 leaves no direction: look along the world's.
-			const glm::vec3 axisY = glm::vec3(pWorld->matrix[1]);
-			const glm::vec3 axisZ = glm::vec3(pWorld->matrix[2]);
+			const glm::vec3 axisY = glm::vec3(world[1]);
+			const glm::vec3 axisZ = glm::vec3(world[2]);
 			if (glm::length(axisY) > 1e-6f && glm::length(axisZ) > 1e-6f)
 			{
 				const glm::vec3 y = glm::normalize(axisY);
