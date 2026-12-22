@@ -4,6 +4,7 @@
 
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace RS
 {
@@ -37,4 +38,11 @@ namespace RSE::FieldWidgets
 	// Rows for the fields of a component, in a table of BeginTable. 'level' is what entity references refer to. Returns
 	// whether a value changed.
 	bool DrawFields(RS::Level& level, const RS::ComponentInfo& info, void* pComponent, const OverrideMenu& overrides = {});
+	// The same for the components of several entities. It shows the first one's values, and where the others differ. A change
+	// goes to all of them; of a vector only the numbers that changed.
+	bool DrawFields(RS::Level& level, const RS::ComponentInfo& info, const std::vector<void*>& components, const OverrideMenu& overrides = {});
+
+	// What a widget shows instead of values that differ.
+	inline constexpr const char* DifferentText = "(different)";
+	ImVec4 DifferentColor();
 }

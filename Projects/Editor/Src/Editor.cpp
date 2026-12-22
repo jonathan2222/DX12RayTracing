@@ -28,6 +28,7 @@
 #include "Render/Renderer.h"
 #include "Core/Remote/RemoteControl.h"
 #include "Scene/Camera.h"
+#include "Scene/EntityGroup.h"
 #include "Scene/LevelSerializer.h"
 #include "Scene/SceneManager.h"
 #include "Scene/SceneRemote.h"
@@ -192,8 +193,14 @@ void RSE::Editor::Update()
 
     // Drop a selection whose entity or layer is gone (deleted from a window, the console or a remote command).
     RS::Level* pLevel = GetLevel();
-    if ((m_Selection.kind == EditorSelection::Kind::Entity && (!pLevel || !pLevel->IsValid(m_Selection.entity))) ||
-        (m_Selection.kind == EditorSelection::Kind::Layer && (!pLevel || !pLevel->GetLayer(m_Selection.layer))))
+    if (m_Selection.kind == EditorSelection::Kind::Entity)
+    {
+        std::vector<RS::ECS::Entity> valid = m_Selection.entities;
+        std::erase_if(valid, [pLevel](RS::ECS::Entity entity) { return !pLevel || !pLevel->IsValid(entity); });
+        if (valid.size() != m_Selection.entities.size())
+            m_Selection.SelectEntities(valid);
+    }
+    else if (m_Selection.kind == EditorSelection::Kind::Layer && (!pLevel || !pLevel->GetLayer(m_Selection.layer)))
         m_Selection.Clear();
 
     for (EditorWindow* pWindow : m_EditorWindows)
@@ -427,6 +434,10 @@ void RSE::Editor::RenderMenuBar()
                 Undo();
             if (ImGui::MenuItem(redoLabel.c_str(), "Ctrl+Y", false, m_History.CanRedo()))
                 Redo();
+            ImGui::Separator();
+            DrawSelectionMenuItems();
+            if (ImGui::MenuItem("Select All", "Ctrl+A"))
+                Defer([this]() { SelectAll(); });
             ImGui::Separator();
             for (EditorWindow* pWindow : m_EditorWindows)
             {
@@ -1073,7 +1084,12 @@ void RSE::Editor::DrawAddPrefabMenu(RS::ECS::Entity parent, std::optional<glm::v
 
 void RSE::Editor::KeepSelection(const std::function<void()>& fn, const RS::AssetRenames* pRenames)
 {
-    const RS::EntityId id = GetLevel() && m_Selection.kind == EditorSelection::Kind::Entity ? GetLevel()->GetId(m_Selection.entity) : RS::InvalidEntityId;
+    std::vector<RS::EntityId> ids;
+    if (GetLevel())
+    {
+        for (const RS::ECS::Entity entity : m_Selection.entities)
+            ids.push_back(GetLevel()->GetId(entity));
+    }
     const int32 layerIndex = GetLevel() && m_Selection.kind == EditorSelection::Kind::Layer ? GetLevel()->GetLayerIndex(m_Selection.layer) : -1;
     std::vector<nlohmann::json> windowStates;
     for (const EditorWindow* pWindow : m_EditorWindows)
@@ -1096,12 +1112,15 @@ void RSE::Editor::KeepSelection(const std::function<void()>& fn, const RS::Asset
             if (!windowStates[i].is_null())
                 m_EditorWindows[i]->SetHistoryState(windowStates[i]);
     }
-    if (id != RS::InvalidEntityId)
+    if (!ids.empty())
     {
-        if (const RS::ECS::Entity entity = pLevel->Resolve(RS::EntityRef{ id }))
-            m_Selection.SelectEntity(entity);
-        else
-            m_Selection.Clear();
+        std::vector<RS::ECS::Entity> entities;
+        for (const RS::EntityId id : ids)
+        {
+            if (const RS::ECS::Entity entity = pLevel->Resolve(RS::EntityRef{ id }))
+                entities.push_back(entity);
+        }
+        m_Selection.SelectEntities(entities);
     }
     else if (layerIndex >= 0 && layerIndex < (int32)pLevel->GetLayers().size())
         m_Selection.SelectLayer(pLevel->GetLayers()[layerIndex].id);
@@ -1662,7 +1681,7 @@ void RSE::Editor::DeleteSelection()
         return;
 
     if (m_Selection.kind == EditorSelection::Kind::Entity)
-        pLevel->DestroyEntity(m_Selection.entity);
+        RS::EntityGroup::Destroy(*pLevel, m_Selection.entities);
     else if (m_Selection.kind == EditorSelection::Kind::Layer)
         pLevel->DestroyLayer(m_Selection.layer);
     m_Selection.Clear();
@@ -1672,11 +1691,116 @@ void RSE::Editor::DuplicateSelection()
 {
     RS::Level* pLevel = GetLevel();
     if (pLevel && m_Selection.kind == EditorSelection::Kind::Entity)
+        m_Selection.SelectEntities(pLevel->DuplicateEntities(RS::EntityGroup::GetTopmost(*pLevel, m_Selection.entities)));
+}
+
+void RSE::Editor::SelectAll()
+{
+    const RS::Level* pLevel = GetLevel();
+    if (!pLevel)
+        return;
+    std::vector<RS::ECS::Entity> entities;
+    pLevel->ForEachInDrawOrder([&](RS::ECS::Entity entity, const RS::Layer& layer, uint32)
+        {
+            if (layer.visible && !layer.locked)
+                entities.push_back(entity);
+        });
+    m_Selection.SelectEntities(entities);
+}
+
+bool RSE::Editor::CopySelection()
+{
+    RS::Level* pLevel = GetLevel();
+    if (!pLevel || m_Selection.kind != EditorSelection::Kind::Entity)
+        return false;
+    const std::string text = RS::EntityGroup::Copy(*pLevel, m_Selection.entities);
+    if (text.empty())
+        return false;
+    ImGui::SetClipboardText(text.c_str());
+    return true;
+}
+
+void RSE::Editor::CutSelection()
+{
+    if (CopySelection())
+        DeleteSelection();
+}
+
+std::vector<RS::ECS::Entity> RSE::Editor::PasteEntities(bool below, std::optional<glm::vec3> position, std::string* pError)
+{
+    RS::Level* pLevel = GetLevel();
+    const char* pText = ImGui::GetClipboardText();
+    if (!pLevel || !pText || !RS::EntityGroup::CanPaste(pText))
     {
-        RS::ECS::Entity copy = pLevel->DuplicateEntity(m_Selection.entity);
-        if (copy)
-            m_Selection.SelectEntity(copy);
+        if (pError)
+            *pError = "There are no entities in the clipboard.";
+        return {};
     }
+    RS::EntityGroup::PasteTarget target;
+    if (m_Selection.kind == EditorSelection::Kind::Entity && pLevel->IsValid(m_Selection.entity))
+        target.parent = below ? m_Selection.entity : pLevel->GetParent(m_Selection.entity);
+    if (target.parent.IsNull())
+        target.parent = GetDefaultParent();
+    target.layer = GetTargetLayer();
+    target.position = position;
+
+    std::string error;
+    const std::vector<RS::ECS::Entity> entities = RS::EntityGroup::Paste(*pLevel, pText, target, &error);
+    if (!entities.empty())
+        m_Selection.SelectEntities(entities);
+    else if (!error.empty())
+    {
+        if (pError)
+            *pError = error;
+        else
+            ImGui::InsertNotification({ ImGuiToastType_Error, "{}", error });
+    }
+    return entities;
+}
+
+void RSE::Editor::DrawSelectionMenuItems(std::optional<glm::vec3> pastePosition)
+{
+    const bool hasEntity = m_Selection.kind == EditorSelection::Kind::Entity;
+    const char* pText = ImGui::GetClipboardText();
+    const bool canPaste = pText && RS::EntityGroup::CanPaste(pText);
+    if (ImGui::MenuItem(ICON_FA_SCISSORS " Cut", "Ctrl+X", false, hasEntity))
+        Defer([this]() { CutSelection(); });
+    if (ImGui::MenuItem(ICON_FA_COPY " Copy", "Ctrl+C", false, hasEntity))
+        Defer([this]() { CopySelection(); });
+    if (ImGui::MenuItem(ICON_FA_PASTE " Paste", "Ctrl+V", false, canPaste))
+        Defer([this]() { PasteEntities(); });
+    if (pastePosition && ImGui::MenuItem("Paste Here", nullptr, false, canPaste))
+        Defer([this, pastePosition]() { PasteEntities(false, pastePosition); });
+    if (ImGui::MenuItem("Paste as Child", "Ctrl+Shift+V", false, canPaste && hasEntity))
+        Defer([this]() { PasteEntities(true); });
+    if (ImGui::MenuItem(ICON_FA_CLONE " Duplicate", "Ctrl+D", false, hasEntity))
+        Defer([this]() { DuplicateSelection(); });
+    if (ImGui::MenuItem(ICON_FA_TRASH " Delete", "Del", false, hasEntity || m_Selection.kind == EditorSelection::Kind::Layer))
+        Defer([this]() { DeleteSelection(); });
+}
+
+std::vector<RS::ECS::Entity> RSE::Editor::GetDragged(RS::ECS::Entity entity) const
+{
+    return m_Selection.IsEntity(entity) ? m_Selection.entities : std::vector{ entity };
+}
+
+void RSE::Editor::MoveDragged(RS::ECS::Entity entity, RS::ECS::Entity parent, RS::LayerId layer)
+{
+    Defer([this, entities = GetDragged(entity), parent, layer]()
+        {
+            RS::Level* pLevel = GetLevel();
+            if (!pLevel)
+                return;
+            for (const RS::ECS::Entity topmost : RS::EntityGroup::GetTopmost(*pLevel, entities))
+            {
+                if (!RS::Prefabs::IsPartOfPrefab(*pLevel, topmost))
+                    continue;
+                ImGui::InsertNotification({ ImGuiToastType_Warning, "'{}' belongs to a prefab. Unpack the instance to move it, or change the prefab.",
+                    pLevel->GetEntityName(topmost) });
+                break;
+            }
+            RS::EntityGroup::Move(*pLevel, entities, parent, layer);
+        });
 }
 
 void RSE::Editor::HandleSelectionShortcuts()
@@ -1685,8 +1809,45 @@ void RSE::Editor::HandleSelectionShortcuts()
         return;
     if (ImGui::IsKeyPressed(ImGuiKey_Delete, false))
         Defer([this]() { DeleteSelection(); });
-    if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false))
+    if (!ImGui::GetIO().KeyCtrl)
+        return;
+    if (ImGui::IsKeyPressed(ImGuiKey_D, false))
         Defer([this]() { DuplicateSelection(); });
+    if (ImGui::IsKeyPressed(ImGuiKey_A, false))
+        Defer([this]() { SelectAll(); });
+    if (ImGui::IsKeyPressed(ImGuiKey_C, false))
+        Defer([this]() { CopySelection(); });
+    if (ImGui::IsKeyPressed(ImGuiKey_X, false))
+        Defer([this]() { CutSelection(); });
+    if (ImGui::IsKeyPressed(ImGuiKey_V, false))
+        Defer([this, below = ImGui::GetIO().KeyShift]() { PasteEntities(below); });
+}
+
+void RSE::EditorSelection::SelectEntities(const std::vector<RS::ECS::Entity>& list)
+{
+    std::vector<RS::ECS::Entity> unique;
+    std::unordered_set<RS::ECS::Entity> seen;
+    for (auto it = list.rbegin(); it != list.rend(); ++it) // From the back, so that the last one stays last.
+    {
+        if (!it->IsNull() && seen.insert(*it).second)
+            unique.push_back(*it);
+    }
+    if (unique.empty())
+    {
+        Clear();
+        return;
+    }
+    Reset(Kind::Entity);
+    entities.assign(unique.rbegin(), unique.rend());
+    entity = entities.back();
+}
+
+void RSE::EditorSelection::ToggleEntity(RS::ECS::Entity e)
+{
+    std::vector<RS::ECS::Entity> list = entities;
+    if (std::erase(list, e) == 0)
+        list.push_back(e);
+    SelectEntities(list);
 }
 
 void RSE::Editor::Play()
@@ -1862,7 +2023,7 @@ void RSE::Editor::FocusSelection()
 
 namespace
 {
-    const char* s_EditorCommandNames[] = { "editor.select", "editor.get_selection", "editor.undo", "editor.redo", "editor.history",
+    const char* s_EditorCommandNames[] = { "editor.select", "editor.get_selection", "editor.copy", "editor.paste", "editor.undo", "editor.redo", "editor.history",
         "editor.play", "editor.pause", "editor.step", "editor.stop", "editor.play_state",
         "asset.list", "asset.uses", "asset.move", "asset.delete", "asset.import", "editor.place_asset", "editor.show_asset" };
 }
@@ -1873,8 +2034,8 @@ void RSE::Editor::RegisterRemoteCommands()
     using json = nlohmann::json;
     RS::RemoteControl::RegisterCommand({ "editor.select",
         "Selects an entity or a layer in the editor, as clicking it would: the Properties panel shows it. "
-        "Give 'entity', 'layer' or 'level': true (the level's settings); none clears the selection.",
-        R"({"type":"object","properties":{"entity":{"type":"integer"},"layer":{"type":"integer"},"level":{"type":"boolean"}}})" },
+        "Give 'entity', 'entities' (several; the last is the main one), 'layer' or 'level': true (the level's settings); none clears the selection.",
+        R"({"type":"object","properties":{"entity":{"type":"integer"},"entities":{"type":"array","items":{"type":"integer"}},"layer":{"type":"integer"},"level":{"type":"boolean"}}})" },
         [this](const json& params, RS::RemoteControl::Reply reply)
         {
             RS::Level* pLevel = GetLevel();
@@ -1882,6 +2043,13 @@ void RSE::Editor::RegisterRemoteCommands()
                 throw std::runtime_error("No level is open.");
             if (params.contains("entity") && !params["entity"].is_null())
                 m_Selection.SelectEntity(RS::SceneRemote::ReadEntity(*pLevel, params["entity"]));
+            else if (params.contains("entities"))
+            {
+                std::vector<RS::ECS::Entity> entities;
+                for (const json& entity : params["entities"])
+                    entities.push_back(RS::SceneRemote::ReadEntity(*pLevel, entity));
+                m_Selection.SelectEntities(entities);
+            }
             else if (params.contains("layer") && !params["layer"].is_null())
                 m_Selection.SelectLayer(RS::SceneRemote::ReadLayer(*pLevel, params["layer"]));
             else if (params.value("level", false))
@@ -1891,14 +2059,27 @@ void RSE::Editor::RegisterRemoteCommands()
             reply.Ok({ {"selected", true} });
         });
 
+    const auto entitiesJson = [this](const std::vector<RS::ECS::Entity>& entities)
+        {
+            json result = json::array();
+            for (const RS::ECS::Entity entity : entities)
+                result.push_back({ {"id", GetLevel()->GetId(entity)}, {"name", GetLevel()->GetEntityName(entity)} });
+            return result;
+        };
     RS::RemoteControl::RegisterCommand({ "editor.get_selection",
-        "What is selected in the editor: an entity (with its components), a layer, the level (its settings), or nothing.",
+        "What is selected in the editor: an entity (with its components), a layer, the level (its settings), or nothing. With several "
+        "entities, 'entity' is the main one and 'entities' has the ids and names of all.",
         R"({"type":"object","properties":{}})" },
-        [this](const json&, RS::RemoteControl::Reply reply)
+        [this, entitiesJson](const json&, RS::RemoteControl::Reply reply)
         {
             RS::Level* pLevel = GetLevel();
             if (pLevel && m_Selection.kind == EditorSelection::Kind::Entity && pLevel->IsValid(m_Selection.entity))
-                reply.Ok({ {"kind", "entity"}, {"entity", RS::SceneRemote::EntityToJson(*pLevel, m_Selection.entity, true)} });
+            {
+                json result{ {"kind", "entity"}, {"entity", RS::SceneRemote::EntityToJson(*pLevel, m_Selection.entity, true)} };
+                if (m_Selection.HasSeveral())
+                    result["entities"] = entitiesJson(m_Selection.entities);
+                reply.Ok(std::move(result));
+            }
             else if (pLevel && m_Selection.kind == EditorSelection::Kind::Layer && pLevel->GetLayer(m_Selection.layer))
                 reply.Ok({ {"kind", "layer"}, {"layer", m_Selection.layer}, {"name", pLevel->GetLayer(m_Selection.layer)->name} });
             else if (pLevel && m_Selection.kind == EditorSelection::Kind::Level)
@@ -1906,6 +2087,34 @@ void RSE::Editor::RegisterRemoteCommands()
                     {"dimension", RS::LevelDimensionToString(pLevel->GetSettings().dimension)} });
             else
                 reply.Ok({ {"kind", "none"} });
+        });
+
+    RS::RemoteControl::RegisterCommand({ "editor.copy",
+        "Copies the selected entities, with what is below them, to the clipboard of Windows. With 'cut' they are deleted from the level.",
+        R"({"type":"object","properties":{"cut":{"type":"boolean"}}})" },
+        [this](const json& params, RS::RemoteControl::Reply reply)
+        {
+            if (!CopySelection())
+                throw std::runtime_error("No entity is selected.");
+            if (params.value("cut", false))
+                DeleteSelection();
+            reply.Ok({ {"copied", true} });
+        });
+
+    RS::RemoteControl::RegisterCommand({ "editor.paste",
+        "Adds the entities in the clipboard next to the main selected entity ('below': true: below it), or to the selected layer, and "
+        "selects them. They keep their place in the world, unless 'position' says where the middle of them goes. Answers with the new entities.",
+        R"({"type":"object","properties":{"below":{"type":"boolean"},"position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3}}})" },
+        [this, entitiesJson](const json& params, RS::RemoteControl::Reply reply)
+        {
+            std::optional<glm::vec3> position;
+            if (params.contains("position"))
+                position = glm::vec3(params["position"].at(0).get<float>(), params["position"].at(1).get<float>(), params["position"].at(2).get<float>());
+            std::string error;
+            const std::vector<RS::ECS::Entity> entities = PasteEntities(params.value("below", false), position, &error);
+            if (entities.empty())
+                throw std::runtime_error(error);
+            reply.Ok({ {"entities", entitiesJson(entities)} });
         });
 
     // The history as the commands answer: the steps (oldest first) and the one the editor is at.

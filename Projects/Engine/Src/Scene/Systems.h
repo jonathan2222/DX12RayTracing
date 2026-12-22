@@ -26,5 +26,9 @@ namespace RS
 		// Recomputes the world transform of one entity and its descendants right away, for code that moves an entity
 		// and needs the result in the same frame.
 		static void UpdateSubtree(ECS::Registry& registry, ECS::Entity entity);
+
+		// Changes the TransformComponent so that the entity is there in the world, and updates its subtree. The position
+		// always changes. Shear is left out, and an axis that was mirrored stays so.
+		static void SetWorldMatrix(ECS::Registry& registry, ECS::Entity entity, const glm::mat4& world, bool setRotation = true, bool setScale = true);
 	};
 }

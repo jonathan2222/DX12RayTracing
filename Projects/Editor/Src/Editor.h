@@ -23,24 +23,34 @@ namespace RS
 
 namespace RSE
 {
-	// What the user has selected in the editor: one entity, one layer, the level itself (its settings) or nothing.
+	// What the user has selected in the editor: entities, one layer, the level itself (its settings) or nothing.
 	struct EditorSelection
 	{
 		enum class Kind { None, Entity, Layer, Level };
 
 		Kind				kind = Kind::None;
-		RS::ECS::Entity		entity;
+		RS::ECS::Entity		entity;			// The main one: the last that was selected.
+		std::vector<RS::ECS::Entity> entities;	// All of them, the main one last.
 		RS::LayerId			layer = RS::InvalidLayerId;
 		uint64				version = 0;	// Changes every time the selection changes.
 
-		void SelectEntity(RS::ECS::Entity e) { kind = Kind::Entity; entity = e; layer = RS::InvalidLayerId; ++version; }
-		void SelectLayer(RS::LayerId id) { kind = Kind::Layer; entity = RS::ECS::NullEntity; layer = id; ++version; }
-		void SelectLevel() { kind = Kind::Level; entity = RS::ECS::NullEntity; layer = RS::InvalidLayerId; ++version; }
-		void Clear() { if (kind != Kind::None) ++version; kind = Kind::None; entity = RS::ECS::NullEntity; layer = RS::InvalidLayerId; }
+		void SelectEntity(RS::ECS::Entity e) { SelectEntities({ e }); }
+		// The last becomes the main one. None: clears the selection.
+		void SelectEntities(const std::vector<RS::ECS::Entity>& list);
+		// Selects it too, or no longer.
+		void ToggleEntity(RS::ECS::Entity e);
+		void SelectLayer(RS::LayerId id) { Reset(Kind::Layer); layer = id; }
+		void SelectLevel() { Reset(Kind::Level); }
+		void Clear() { if (kind != Kind::None) Reset(Kind::None); }
 
-		bool IsEntity(RS::ECS::Entity e) const { return kind == Kind::Entity && entity == e; }
+		// One of them, not only the main one.
+		bool IsEntity(RS::ECS::Entity e) const { return std::find(entities.begin(), entities.end(), e) != entities.end(); }
+		bool HasSeveral() const { return entities.size() > 1; }
 		bool IsLayer(RS::LayerId id) const { return kind == Kind::Layer && layer == id; }
 		bool IsLevel() const { return kind == Kind::Level; }
+
+	private:
+		void Reset(Kind newKind) { kind = newKind; entity = RS::ECS::NullEntity; entities.clear(); layer = RS::InvalidLayerId; ++version; }
 	};
 
 	class AssetsWindow;
@@ -128,9 +138,23 @@ namespace RSE
 		void DrawAddPrefabMenu(RS::ECS::Entity parent = RS::ECS::NullEntity, std::optional<glm::vec3> worldPosition = std::nullopt);
 		void DeleteSelection();
 		void DuplicateSelection();
-		// Delete, Ctrl+D. Call from a window that has focus.
+		// Every entity of the visible layers that are not locked.
+		void SelectAll();
+		// To the clipboard of Windows, as text (EntityGroup::Copy). False if no entity is selected.
+		bool CopySelection();
+		void CutSelection();
+		// Adds what is in the clipboard next to the main selected entity or below it, or to the selected layer, and selects it.
+		// 'position' moves the middle of it there.
+		std::vector<RS::ECS::Entity> PasteEntities(bool below = false, std::optional<glm::vec3> position = std::nullopt, std::string* pError = nullptr);
+		// Delete, Ctrl+A, C, X, V and D. Call from a window that has focus.
 		void HandleSelectionShortcuts();
-		// Fits the selected entity and its children in the Canvas view (F, from any window).
+		// Items of a menu for them.
+		void DrawSelectionMenuItems(std::optional<glm::vec3> pastePosition = std::nullopt);
+		// What an entity that is dragged in the Hierarchy stands for: all that are selected, if it is one of them.
+		std::vector<RS::ECS::Entity> GetDragged(RS::ECS::Entity entity) const;
+		// Moves those below 'parent', or to the layer. Tells the user if some cannot be moved.
+		void MoveDragged(RS::ECS::Entity entity, RS::ECS::Entity parent, RS::LayerId layer);
+		// Fits the selected entities and their children in the Canvas view (F, from any window).
 		void FocusSelection();
 
 		// ----------------------------------------------- Level files -----------------------------------------------
@@ -238,7 +262,7 @@ namespace RSE
 		void OnLevelFileChanged();	// After a load or save: recent list and persistent data.
 		// New entities without a parent go below the root of a prefab that is open, since it has only one.
 		RS::ECS::Entity GetDefaultParent();
-		// Calls 'fn', which may replace the level or make entities anew, and selects the same entity again by its id.
+		// Calls 'fn', which may replace the level or make entities anew, and selects the same entities again by their ids.
 		// 'pRenames' is filled in by 'fn' if it renames assets.
 		void KeepSelection(const std::function<void()>& fn, const RS::AssetRenames* pRenames = nullptr);
 		// Shows files that changed on the disk. The open level and its prefabs wait until the user is done with an edit.

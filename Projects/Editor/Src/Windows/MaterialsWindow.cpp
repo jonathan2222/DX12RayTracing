@@ -220,17 +220,24 @@ void RSE::MaterialsWindow::DrawMaterial()
 	Editor* pEditor = Editor::Get();
 	Level* pLevel = pEditor->GetLevel();
 	const EditorSelection& selection = pEditor->GetSelection();
-	MeshComponent* pMesh = pLevel && selection.kind == EditorSelection::Kind::Entity && pLevel->IsValid(selection.entity)
-		? pLevel->GetRegistry().TryGet<MeshComponent>(selection.entity) : nullptr;
-	if (pMesh)
+	std::vector<MeshComponent*> meshes;
+	for (const ECS::Entity entity : selection.entities)
+	{
+		if (MeshComponent* pMesh = pLevel && pLevel->IsValid(entity) ? pLevel->GetRegistry().TryGet<MeshComponent>(entity) : nullptr)
+			meshes.push_back(pMesh);
+	}
+	if (!meshes.empty())
 	{
 		ImGui::SameLine();
-		const bool isUsed = pMesh->materials.size() == 1 && pMesh->materials[0] == m_Selected;
+		const bool isUsed = std::all_of(meshes.begin(), meshes.end(), [this](const MeshComponent* pMesh) { return pMesh->materials.size() == 1 && pMesh->materials[0] == m_Selected; });
 		ImGui::BeginDisabled(isUsed);
-		if (ImGui::Button("Use for Selected Mesh"))
-			pMesh->materials = { m_Selected };
+		if (ImGui::Button(meshes.size() == 1 ? "Use for Selected Mesh###Use" : "Use for Selected Meshes###Use"))
+		{
+			for (MeshComponent* pMesh : meshes)
+				pMesh->materials = { m_Selected };
+		}
 		ImGui::EndDisabled();
-		ImGui::SetItemTooltip("Give the selected entity this material, for its whole mesh.");
+		ImGui::SetItemTooltip("Give the selected entities this material, for their whole mesh.");
 	}
 
 	Material material = *Materials::Get(m_Selected);

@@ -125,6 +125,9 @@ namespace RS
 		// Copies the entity and its descendants, next to the original. Returns the copy. References between the copied
 		// entities refer to the copies; other references stay. The copy of a prefab instance is one too.
 		ECS::Entity DuplicateEntity(ECS::Entity entity);
+		// The same for several, where references between all of the copied entities refer to the copies. None may be below
+		// another. Returns a copy for each.
+		std::vector<ECS::Entity> DuplicateEntities(const std::vector<ECS::Entity>& entities);
 		bool IsValid(ECS::Entity entity) const;
 
 		// A new id that no entity of the level has.

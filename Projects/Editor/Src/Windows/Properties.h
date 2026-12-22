@@ -12,6 +12,8 @@ namespace RSE
 		Scene/ComponentReflection.h (FieldWidgets draws them), with "Add Component" for the rest. What an entity of a prefab
 		instance overrides is in another color, with a menu to apply or revert it. For a layer: its name, visibility and
 		lock. For the level: its name and settings (2D or 3D).
+
+		For several entities: the components that all of them have. Fields that differ are in another color.
 	*/
 	class Properties : public EditorWindow
 	{
@@ -25,8 +27,9 @@ namespace RSE
 
 	private:
 		// Common anchors, that keep the element where it is.
-		void DrawAnchorsButton(RS::Level& level, RS::ECS::Entity entity);
-		void DrawEntity(RS::Level& level, RS::ECS::Entity entity);
+		void DrawAnchorsButton(RS::Level& level, const std::vector<RS::ECS::Entity>& entities);
+		// The values of the first are shown, and changes go to all.
+		void DrawEntities(RS::Level& level, const std::vector<RS::ECS::Entity>& entities);
 		// The prefab that the entity comes from, and what can be done with the instance.
 		void DrawPrefab(RS::Level& level, RS::ECS::Entity entity, const RS::PrefabOverrides& overrides);
 		void DrawLayer(RS::Level& level, RS::LayerId layerId);

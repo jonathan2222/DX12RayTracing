@@ -58,7 +58,7 @@ namespace RSE
 		struct SelectionState
 		{
 			int32 kind = 0;				// EditorSelection::Kind.
-			RS::EntityId entity = RS::InvalidEntityId;
+			std::vector<RS::EntityId> entities;
 			int32 layerIndex = -1;
 
 			bool operator==(const SelectionState&) const = default;
@@ -135,5 +135,6 @@ namespace RSE
 		float				m_TimeSinceWheel = 1.f;
 		float				m_LevelCheckTimer = 0.f;
 		uint64				m_SeenLevelGeneration = 0;
+		uint64				m_SeenSelectionVersion = 0;
 	};
 }

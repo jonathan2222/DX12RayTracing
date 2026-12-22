@@ -15,12 +15,16 @@
 #include "Scene/Prefab.h"
 #include "Utils/Misc/StringUtils.h"
 
+#include <imgui_internal.h>
 
 using namespace RS;
 
 namespace
 {
 	const char* s_ListElementPayload = "RSE_LIST_ELEMENT";	// ListElement
+
+	// The parts of the field being drawn whose values differ between the entities (ComponentReflection::GetPartCount), as bits.
+	uint32 s_Different = 0;
 
 	struct ListElement
 	{
@@ -157,34 +161,55 @@ namespace
 	bool DrawFloats(const FieldInfo& field, void* pValue, int count)
 	{
 		const char* pFormat = field.hint == FieldHint::Angle ? "%.1f deg" : field.dragSpeed < 0.01f ? "%.3f" : "%.2f";
-		if (!field.HasRange())
-			return ImGui::DragScalarN("##v", ImGuiDataType_Float, pValue, count, field.dragSpeed, nullptr, nullptr, pFormat);
 		const float min = (float)std::max(field.min, -(double)FLT_MAX);
 		const float max = (float)std::min(field.max, (double)FLT_MAX);
-		return ImGui::DragScalarN("##v", ImGuiDataType_Float, pValue, count, field.dragSpeed, &min, &max, pFormat, ImGuiSliderFlags_AlwaysClamp);
+		const float* pMin = field.HasRange() ? &min : nullptr;
+		const float* pMax = field.HasRange() ? &max : nullptr;
+		const ImGuiSliderFlags flags = field.HasRange() ? ImGuiSliderFlags_AlwaysClamp : ImGuiSliderFlags_None;
+		if (s_Different == 0)
+			return ImGui::DragScalarN("##v", ImGuiDataType_Float, pValue, count, field.dragSpeed, pMin, pMax, pFormat, flags);
+
+		// As DragScalarN, with a dash for what differs.
+		bool changed = false;
+		ImGui::BeginGroup();
+		ImGui::PushID("##v");
+		ImGui::PushMultiItemsWidths(count, ImGui::CalcItemWidth());
+		for (int i = 0; i < count; ++i)
+		{
+			ImGui::PushID(i);
+			if (i > 0)
+				ImGui::SameLine(0.f, ImGui::GetStyle().ItemInnerSpacing.x);
+			changed |= ImGui::DragScalar("", ImGuiDataType_Float, static_cast<float*>(pValue) + i, field.dragSpeed, pMin, pMax, (s_Different & (1u << i)) ? "-" : pFormat, flags);
+			ImGui::PopID();
+			ImGui::PopItemWidth();
+		}
+		ImGui::PopID();
+		ImGui::EndGroup();
+		return changed;
 	}
 
 	bool DrawInt(const FieldInfo& field, void* pValue)
 	{
+		const char* pFormat = s_Different ? "-" : "%d";
 		if (!field.HasRange())
-			return ImGui::DragInt("##v", static_cast<int32*>(pValue), field.dragSpeed);
+			return ImGui::DragInt("##v", static_cast<int32*>(pValue), field.dragSpeed, 0, 0, pFormat);
 		const int32 min = (int32)std::max(field.min, (double)INT32_MIN);
 		const int32 max = (int32)std::min(field.max, (double)INT32_MAX);
-		return ImGui::DragInt("##v", static_cast<int32*>(pValue), field.dragSpeed, min, max, "%d", ImGuiSliderFlags_AlwaysClamp);
+		return ImGui::DragInt("##v", static_cast<int32*>(pValue), field.dragSpeed, min, max, pFormat, ImGuiSliderFlags_AlwaysClamp);
 	}
 
 	bool DrawEnum(const FieldInfo& field, void* pValue)
 	{
 		const int64 value = field.getEnum(pValue);
-		const EnumValue* pCurrent = field.FindEnumValue(value);
+		const EnumValue* pCurrent = s_Different ? nullptr : field.FindEnumValue(value);
 		bool changed = false;
-		if (ImGui::BeginCombo("##v", pCurrent ? pCurrent->name.c_str() : std::to_string(value).c_str()))
+		if (ImGui::BeginCombo("##v", pCurrent ? pCurrent->name.c_str() : s_Different ? RSE::FieldWidgets::DifferentText : std::to_string(value).c_str()))
 		{
 			for (const EnumValue& enumValue : field.enumValues)
 			{
 				const bool isCurrent = &enumValue == pCurrent;
 				if (ImGui::Selectable(enumValue.name.c_str(), isCurrent) && !isCurrent)
-					changed = field.setEnum(pValue, enumValue.value);
+					changed |= field.setEnum(pValue, enumValue.value);
 				if (isCurrent)
 					ImGui::SetItemDefaultFocus();
 			}
@@ -196,11 +221,11 @@ namespace
 	// A list of the project's collision layers.
 	bool DrawCollisionLayer(std::string& value)
 	{
-		const bool isKnown = CollisionLayers::FindIndex(value) >= 0;
+		const bool isKnown = s_Different || CollisionLayers::FindIndex(value) >= 0;
 		bool changed = false;
 		if (!isKnown)
 			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 0.45f, 0.4f, 1.f));
-		const bool isOpen = ImGui::BeginCombo("##v", value.c_str());
+		const bool isOpen = ImGui::BeginCombo("##v", s_Different ? RSE::FieldWidgets::DifferentText : value.c_str());
 		if (!isKnown)
 			ImGui::PopStyleColor();
 		if (isOpen)
@@ -225,8 +250,8 @@ namespace
 	{
 		const ECS::Entity target = level.Resolve(ref);
 		const std::string& targetName = level.GetEntityName(target);
-		const char* pPreview = ref.IsNull() ? "(none)" : target.IsNull() ? "(missing)" : targetName.empty() ? "(unnamed)" : targetName.c_str();
-		EntityRef picked = ref;
+		const char* pPreview = s_Different ? RSE::FieldWidgets::DifferentText : ref.IsNull() ? "(none)" : target.IsNull() ? "(missing)" : targetName.empty() ? "(unnamed)" : targetName.c_str();
+		std::optional<EntityRef> picked;
 
 		ImGui::SetNextItemWidth(WidthBeforeButton());
 		if (ImGui::BeginCombo("##v", pPreview, ImGuiComboFlags_HeightLarge))
@@ -239,7 +264,7 @@ namespace
 			}
 			ImGui::SetNextItemWidth(-FLT_MIN);
 			RSE::Widgets::InputString("##Filter", s_Filter, 0, ICON_FA_MAGNIFYING_GLASS " Filter by name");
-			if (ImGui::Selectable("(none)", ref.IsNull()))
+			if (ImGui::Selectable("(none)", ref.IsNull() && !s_Different))
 				picked = EntityRef{};
 			const std::string filter = Utils::ToLower(s_Filter);
 			level.ForEachInDrawOrder([&](ECS::Entity entity, const Layer&, uint32 depth)
@@ -280,9 +305,9 @@ namespace
 		ImGui::EndDisabled();
 		ImGui::SetItemTooltip("Select it");
 
-		if (picked == ref)
+		if (!picked || (*picked == ref && !s_Different))
 			return false;
-		ref = picked;
+		ref = *picked;
 		return true;
 	}
 
@@ -300,7 +325,7 @@ namespace
 		const bool canPlay = field.assetKind == AssetKind::Sound;
 		const float buttonSpace = canEdit || canPlay ? ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x : 0.f;
 		ImGui::SetNextItemWidth(std::max(WidthBeforeButton() - buttonSpace, 20.f));
-		RSE::Widgets::InputString("##v", text, 0, help.hint);
+		RSE::Widgets::InputString("##v", text, 0, s_Different ? RSE::FieldWidgets::DifferentText : help.hint);
 		if (ImGui::IsItemActivated())
 		{
 			s_EditingId = id;
@@ -351,7 +376,13 @@ namespace
 	{
 		switch (field.type)
 		{
-		case FieldType::Bool:	return ImGui::Checkbox("##v", static_cast<bool*>(pValue));
+		case FieldType::Bool:
+		{
+			ImGui::PushItemFlag(ImGuiItemFlags_MixedValue, s_Different != 0);
+			const bool changed = ImGui::Checkbox("##v", static_cast<bool*>(pValue));
+			ImGui::PopItemFlag();
+			return changed;
+		}
 		case FieldType::Int:	return DrawInt(field, pValue);
 		case FieldType::Float:	return DrawFloats(field, pValue, 1);
 		case FieldType::Vec2:	return DrawFloats(field, pValue, 2);
@@ -368,13 +399,25 @@ namespace
 				return DrawCollisionLayer(*static_cast<std::string*>(pValue));
 			if (field.hint == FieldHint::Multiline)
 				return RSE::Widgets::InputStringMultiline("##v", *static_cast<std::string*>(pValue));
-			return RSE::Widgets::InputString("##v", *static_cast<std::string*>(pValue));
+			return RSE::Widgets::InputString("##v", *static_cast<std::string*>(pValue), 0, s_Different ? RSE::FieldWidgets::DifferentText : nullptr);
 		case FieldType::Enum:	return DrawEnum(field, pValue);
 		case FieldType::EntityRef: return DrawEntityRef(level, *static_cast<EntityRef*>(pValue));
 		case FieldType::Asset:	return DrawAsset(field, *static_cast<std::string*>(pValue));
 		case FieldType::List:	break;
 		}
 		return false;
+	}
+
+	// Text that differs starts empty, so that the first one's is not taken for that of all.
+	bool DrawFieldValue(Level& level, const FieldInfo& field, void* pValue)
+	{
+		if (!s_Different || (field.type != FieldType::String && field.type != FieldType::Asset))
+			return DrawValue(level, field, pValue);
+		std::string text;
+		if (!DrawValue(level, field, &text))
+			return false;
+		*static_cast<std::string*>(pValue) = std::move(text);
+		return true;
 	}
 
 	// The count and an add button in the field's own row, then a row per element: drag its number to move it.
@@ -485,6 +528,7 @@ namespace RSE::FieldWidgets
 
 	ImVec4 OverrideColor() { return ImVec4(1.f, 0.8f, 0.35f, 1.f); }
 	ImVec4 PrefabColor() { return ImVec4(0.5f, 0.78f, 1.f, 1.f); }
+	ImVec4 DifferentColor() { return ImVec4(0.75f, 0.66f, 1.f, 1.f); }
 
 	void DrawOverrideMenu(const OverrideMenu& menu, const std::string& component, const std::string& field)
 	{
@@ -499,6 +543,12 @@ namespace RSE::FieldWidgets
 
 	bool DrawFields(Level& level, const ComponentInfo& info, void* pComponent, const OverrideMenu& overrides)
 	{
+		return DrawFields(level, info, std::vector<void*>{ pComponent }, overrides);
+	}
+
+	bool DrawFields(Level& level, const ComponentInfo& info, const std::vector<void*>& components, const OverrideMenu& overrides)
+	{
+		void* const pComponent = components.front();
 		bool changed = false;
 		std::string group;
 		bool isOpen = true;
@@ -518,8 +568,36 @@ namespace RSE::FieldWidgets
 			if (!isOpen)
 				continue;
 
+			const int partCount = ComponentReflection::GetPartCount(field);
+			uint32 different = 0;
+			for (size_t i = 1; i < components.size(); ++i)
+			{
+				for (int part = 0; part < partCount; ++part)
+					different |= ComponentReflection::IsPartEqual(field, pComponent, components[i], part) ? 0u : 1u << part;
+			}
+
 			const bool isOverridden = overrides.pOverrides && overrides.pOverrides->HasField(info.name, field.name);
-			if (isOverridden)
+			if (different)
+			{
+				ImGui::PushStyleColor(ImGuiCol_Text, DifferentColor());
+				Label(field.name.c_str(), (field.tooltip + (field.tooltip.empty() ? "" : "\n") + "Not the same for all that are selected. A change sets it for all.\nRight-click to give all the value of the main one.").c_str());
+				ImGui::PopStyleColor();
+				ImGui::TableSetColumnIndex(0);
+				ImGui::InvisibleButton(("Different" + field.name).c_str(), ImVec2(ImGui::CalcTextSize(field.name.c_str()).x, ImGui::GetFrameHeight()));
+				if (ImGui::BeginPopupContextItem(("DifferentMenu" + field.name).c_str()))
+				{
+					if (ImGui::MenuItem("Same as the Main One"))
+					{
+						for (size_t i = 1; i < components.size(); ++i)
+							ComponentReflection::CopyField(field, pComponent, components[i]);
+						changed = true;
+					}
+					ImGui::EndPopup();
+				}
+				ImGui::TableSetColumnIndex(1);
+				ImGui::SetNextItemWidth(-FLT_MIN);
+			}
+			else if (isOverridden)
 			{
 				ImGui::PushStyleColor(ImGuiCol_Text, OverrideColor());
 				Label(field.name.c_str(), (field.tooltip + (field.tooltip.empty() ? "" : "\n") + "Differs from the prefab. Right-click to apply or revert.").c_str());
@@ -535,7 +613,31 @@ namespace RSE::FieldWidgets
 				Label(field.name.c_str(), field.tooltip.c_str());
 			ImGui::PushID(field.name.c_str());
 			void* pValue = field.Get(pComponent);
-			changed |= field.type == FieldType::List ? DrawList(level, field, pValue) : DrawValue(level, field, pValue);
+			glm::vec4 before(0.f);
+			const bool isVector = partCount > 1;
+			if (isVector)
+				std::memcpy(&before, pValue, sizeof(float) * partCount);
+			bool isChanged = false;
+			if (field.type == FieldType::List && different)
+				ImGui::TextDisabled("%s", DifferentText);
+			else
+			{
+				s_Different = different;
+				isChanged = field.type == FieldType::List ? DrawList(level, field, pValue) : DrawFieldValue(level, field, pValue);
+				s_Different = 0;
+			}
+			if (isChanged)
+			{
+				changed = true;
+				for (size_t i = 1; i < components.size(); ++i)
+				{
+					for (int part = 0; part < partCount; ++part)
+					{
+						if (!isVector || field.hint == FieldHint::Color || static_cast<const float*>(pValue)[part] != before[part])
+							ComponentReflection::CopyPart(field, pComponent, components[i], part);
+					}
+				}
+			}
 			ImGui::PopID();
 		}
 		return changed;

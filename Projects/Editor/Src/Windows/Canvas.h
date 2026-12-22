@@ -11,6 +11,8 @@
 
 #include <nlohmann/json_fwd.hpp>
 
+#include <functional>
+
 namespace RSE
 {
 	/*
@@ -20,11 +22,14 @@ namespace RSE
 		Both views:
 		- Mouse wheel: zoom around the cursor. Middle mouse drag: pan.
 		- Left click: select the sprite or mesh under the cursor (hidden and locked layers are skipped), or the marker
-		  of an entity without a sprite. Drag to move it, parallel to the view.
-		- The selected entity shows a gizmo: W move, E rotate, R scale. Hold Ctrl to snap.
-		- Right click: add a sprite or an entity at the cursor, duplicate or delete.
-		- F (in any editor window): focus the selected entity, fitting it and its children in the view. Delete and
-		  Ctrl+D as in the Hierarchy.
+		  of an entity without a sprite. Drag to move all that are selected, parallel to the view. With Ctrl or Shift: select
+		  it too, or no longer.
+		- Drag from where nothing is, or with Ctrl or Shift: select what a box touches.
+		- What is selected shows a gizmo: W move, E rotate, R scale. Hold Ctrl to snap. For several entities it is in their
+		  middle, and turns and scales them around it, or each around its own origin.
+		- Right click: add a sprite or an entity at the cursor, copy, paste or delete.
+		- F (in any editor window): focus the selected entities, fitting them and their children in the view. The other keys as
+		  in the Hierarchy.
 
 		UI view: only the level's UI (Scene/UI.h), in a picture with the shape of the Game window's. UIEditing.h tells how to
 		change it. The camera of the level is kept meanwhile. Focusing an element of the UI also switches to it.
@@ -58,7 +63,7 @@ namespace RSE
 		virtual void Init() override;
 		virtual void Release() override;
 
-		// Fits the selected entity, with its children, in the view. Does nothing without a selected entity.
+		// Fits the selected entities, with their children, in the view. Does nothing without one.
 		void FrameSelection();
 		// Fits every entity of the visible layers in the view (all layers if those are empty). An empty level resets
 		// the view.
@@ -98,6 +103,13 @@ namespace RSE
 		// The edges of what a camera sees.
 		void DrawCameraFrustum(ImDrawList* pDrawList, RS::ECS::Entity camera, ImU32 color, float thickness) const;
 		void DrawSelection(ImDrawList* pDrawList) const;
+		void DrawSelected(ImDrawList* pDrawList, RS::ECS::Entity entity, ImU32 color) const;
+		// The topmost of the selected entities that can be moved here: not in a hidden or locked layer, and no UI.
+		std::vector<RS::ECS::Entity> GetMovable() const;
+		// Manipulates several entities.
+		void DrawGroupGizmo(const std::vector<RS::ECS::Entity>& entities, const std::function<bool(glm::mat4& matrix)>& manipulate);
+		// What a box in viewport pixels touches.
+		std::vector<RS::ECS::Entity> FindInBox(const glm::vec2& min, const glm::vec2& max) const;
 		void DrawGizmo();
 		void DrawContextMenu();
 		// Puts an asset from the Assets window where it is dropped on the last item.
@@ -120,8 +132,7 @@ namespace RSE
 		void FitBounds(const Bounds& bounds);
 		// Follows the level: a new or loaded level, or a changed 2D/3D setting, switches the view and frames it.
 		void FollowLevel();
-		// Writes a new world matrix of an entity back to its TransformComponent.
-		void SetWorldMatrix(RS::ECS::Entity entity, const glm::mat4& world, GizmoOperation operation);
+
 
 		void RegisterRemoteCommands();
 		// The view as the editor.canvas_view and editor.frame commands answer it.
@@ -151,11 +162,17 @@ namespace RSE
 		ImVec2									m_ImageMin = ImVec2(0, 0);
 		ImVec2									m_ImageSize = ImVec2(0, 0);
 
-		// Dragging an entity with the left mouse button: it follows the cursor on a plane facing the camera.
-		RS::ECS::Entity							m_DraggedEntity;
+		// Dragging entities with the left mouse button: they follow the cursor on a plane facing the camera.
+		RS::ECS::Entity							m_DraggedEntity;			// The one under the cursor.
 		glm::vec3								m_DragPlanePoint = glm::vec3(0.f);
 		glm::vec3								m_DragPlaneNormal = glm::vec3(0.f, 0.f, 1.f);
 		bool									m_Orbiting = false;	// Alt + left drag.
+
+		// Selecting with a box.
+		bool									m_IsBox = false;			// The mouse was pressed for one. It is not a box until it is dragged.
+		glm::vec2								m_BoxStart = glm::vec2(0.f);	// Viewport pixels.
+		std::vector<RS::ECS::Entity>			m_BoxBase;					// Selected before, and still.
+		RS::ECS::Entity							m_BoxClicked;				// Added or removed if the mouse is not dragged.
 
 		glm::vec3								m_ContextMenuWorld = glm::vec3(0.f);
 		glm::vec2								m_ContextMenuUI = glm::vec2(0.f);
@@ -163,6 +180,12 @@ namespace RSE
 		// Gizmo of the selected entity.
 		GizmoOperation							m_GizmoOperation = GizmoOperation::Translate;
 		bool									m_GizmoLocal = false;		// Axes of the entity instead of the world.
+		bool									m_GizmoEach = false;		// Several entities turn and scale around their own origins.
+		// Of several, when the drag started. All matrices follow from these.
+		std::vector<std::pair<RS::ECS::Entity, glm::mat4>> m_GizmoGroup;
+		glm::mat4								m_GizmoStart = glm::mat4(1.f);
+		glm::mat4								m_GizmoMatrix = glm::mat4(1.f);
+		uint64									m_GizmoSelectionVersion = 0;
 		bool									m_GizmoSnap = false;		// Ctrl inverts it while held.
 		float									m_SnapTranslate = 10.f;		// World units.
 		float									m_SnapRotate = 15.f;		// Degrees.

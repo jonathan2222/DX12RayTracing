@@ -459,12 +459,15 @@ namespace RS
 
 	void ComponentReflection::RemapReferences(ECS::Registry& registry, ECS::Entity entity, const std::unordered_map<EntityId, EntityId>& ids)
 	{
-		const auto remap = [&ids](void* pField)
+		VisitReferences(registry, entity, [&ids](EntityRef& ref)
 			{
-				EntityRef& ref = *static_cast<EntityRef*>(pField);
 				if (const auto it = ids.find(ref.id); it != ids.end())
 					ref.id = it->second;
-			};
+			});
+	}
+
+	void ComponentReflection::VisitReferences(ECS::Registry& registry, ECS::Entity entity, const std::function<void(EntityRef&)>& fn)
+	{
 		for (const ComponentInfo& info : GetInfos())
 		{
 			void* pComponent = registry.GetRaw(entity, info.typeId);
@@ -473,15 +476,77 @@ namespace RS
 			for (const FieldInfo& field : info.fields)
 			{
 				if (field.type == FieldType::EntityRef)
-					remap(field.Get(pComponent));
+					fn(*static_cast<EntityRef*>(field.Get(pComponent)));
 				else if (field.type == FieldType::List && field.pList->element.type == FieldType::EntityRef)
 				{
 					void* pField = field.Get(pComponent);
 					for (size_t i = field.pList->size(pField); i-- > 0;)
-						remap(field.pList->at(pField, i));
+						fn(*static_cast<EntityRef*>(field.pList->at(pField, i)));
 				}
 			}
 		}
+	}
+
+	int ComponentReflection::GetPartCount(const FieldInfo& field)
+	{
+		return field.type == FieldType::Vec2 ? 2 : field.type == FieldType::Vec3 ? 3 : field.type == FieldType::Vec4 ? 4 : 1;
+	}
+
+	bool ComponentReflection::IsPartEqual(const FieldInfo& field, void* pComponentA, void* pComponentB, int part)
+	{
+		const void* pA = field.Get(pComponentA);
+		const void* pB = field.Get(pComponentB);
+		switch (field.type)
+		{
+		case FieldType::Bool:	return *static_cast<const bool*>(pA) == *static_cast<const bool*>(pB);
+		case FieldType::Int:	return *static_cast<const int32*>(pA) == *static_cast<const int32*>(pB);
+		case FieldType::Float:
+		case FieldType::Vec2:
+		case FieldType::Vec3:
+		case FieldType::Vec4:	return static_cast<const float*>(pA)[part] == static_cast<const float*>(pB)[part];
+		case FieldType::String:
+		case FieldType::Asset:	return *static_cast<const std::string*>(pA) == *static_cast<const std::string*>(pB);
+		case FieldType::Enum:	return field.getEnum(pA) == field.getEnum(pB);
+		case FieldType::EntityRef: return *static_cast<const EntityRef*>(pA) == *static_cast<const EntityRef*>(pB);
+		case FieldType::List:	return FieldToJson(field, pComponentA) == FieldToJson(field, pComponentB);
+		}
+		return false;
+	}
+
+	bool ComponentReflection::IsFieldEqual(const FieldInfo& field, void* pComponentA, void* pComponentB)
+	{
+		for (int part = 0; part < GetPartCount(field); ++part)
+		{
+			if (!IsPartEqual(field, pComponentA, pComponentB, part))
+				return false;
+		}
+		return true;
+	}
+
+	void ComponentReflection::CopyPart(const FieldInfo& field, void* pFrom, void* pTo, int part)
+	{
+		const void* pSource = field.Get(pFrom);
+		void* pTarget = field.Get(pTo);
+		switch (field.type)
+		{
+		case FieldType::Bool:	*static_cast<bool*>(pTarget) = *static_cast<const bool*>(pSource); break;
+		case FieldType::Int:	*static_cast<int32*>(pTarget) = *static_cast<const int32*>(pSource); break;
+		case FieldType::Float:
+		case FieldType::Vec2:
+		case FieldType::Vec3:
+		case FieldType::Vec4:	static_cast<float*>(pTarget)[part] = static_cast<const float*>(pSource)[part]; break;
+		case FieldType::String:
+		case FieldType::Asset:	*static_cast<std::string*>(pTarget) = *static_cast<const std::string*>(pSource); break;
+		case FieldType::Enum:	field.setEnum(pTarget, field.getEnum(pSource)); break;
+		case FieldType::EntityRef: *static_cast<EntityRef*>(pTarget) = *static_cast<const EntityRef*>(pSource); break;
+		case FieldType::List:	FieldFromJson(field, pTo, FieldToJson(field, pFrom)); break;
+		}
+	}
+
+	void ComponentReflection::CopyField(const FieldInfo& field, void* pFrom, void* pTo)
+	{
+		for (int part = 0; part < GetPartCount(field); ++part)
+			CopyPart(field, pFrom, pTo, part);
 	}
 
 	const char* ComponentReflection::GetTypeName(FieldType type)

@@ -129,7 +129,11 @@ void RSE::EditorHistory::Update(bool userInput)
 	m_FramesSinceStep = std::min(m_FramesSinceStep + 1, 1000000);
 	m_LevelCheckTimer -= io.DeltaTime;
 	const bool levelReplaced = RS::SceneManager::Get()->GetLevelGeneration() != m_SeenLevelGeneration;
-	CheckForChanges(input, input || levelReplaced || m_LevelCheckTimer <= 0.f, true);
+	// What selects something often made it too, such as pasting: that is one step.
+	const uint64 selectionVersion = Editor::Get()->GetSelection().version;
+	const bool selectionChanged = selectionVersion != m_SeenSelectionVersion;
+	m_SeenSelectionVersion = selectionVersion;
+	CheckForChanges(input, input || levelReplaced || selectionChanged || m_LevelCheckTimer <= 0.f, true);
 }
 
 void RSE::EditorHistory::Commit()
@@ -390,7 +394,10 @@ RSE::EditorHistory::State RSE::EditorHistory::Capture(bool withLevel)
 	const EditorSelection& selection = pEditor->m_Selection;
 	state.selection.kind = (int32)selection.kind;
 	if (pLevel && selection.kind == EditorSelection::Kind::Entity)
-		state.selection.entity = pLevel->GetId(selection.entity);
+	{
+		for (const RS::ECS::Entity entity : selection.entities)
+			state.selection.entities.push_back(pLevel->GetId(entity));
+	}
 	else if (pLevel && selection.kind == EditorSelection::Kind::Layer)
 		state.selection.layerIndex = pLevel->GetLayerIndex(selection.layer);
 
@@ -491,11 +498,10 @@ void RSE::EditorHistory::ApplySelection(const SelectionState& target)
 	{
 	case EditorSelection::Kind::Entity:
 	{
-		const RS::ECS::Entity found = pLevel ? pLevel->Resolve(RS::EntityRef{ target.entity }) : RS::ECS::NullEntity;
-		if (found)
-			selection.SelectEntity(found);
-		else
-			selection.Clear();
+		std::vector<RS::ECS::Entity> found;
+		for (const RS::EntityId id : target.entities)
+			found.push_back(pLevel ? pLevel->Resolve(RS::EntityRef{ id }) : RS::ECS::NullEntity);
+		selection.SelectEntities(found);
 		break;
 	}
 	case EditorSelection::Kind::Layer:
@@ -661,18 +667,28 @@ std::string RSE::EditorHistory::DescribeLevel(const LevelState& before, const Le
 		return (pAdded ? "Add " : "Delete ") + Quote((pAdded ? pAdded : pDeleted)->name) + (count == 1 ? "" : " (" + std::to_string(count) + " entities)");
 	}
 
+	// What happened to the first of those that changed, and how many did.
+	std::string change;
+	size_t changedCount = 0;
 	for (const FlatEntity& entity : eb)
 	{
 		const FlatEntity& old = *oldEntities.at(entity.id);
-		if (old.name != entity.name)
-			return "Rename " + Quote(old.name) + " to " + Quote(entity.name);
 		const nlohmann::json& componentsA = Member(*old.pEntity, "components");
 		const nlohmann::json& componentsB = Member(*entity.pEntity, "components");
-		if (componentsA != componentsB)
-			return DescribeComponents(entity.name, componentsA, componentsB);
-		if (old.parent != entity.parent || (entity.parent == RS::InvalidEntityId && old.layer != entity.layer))
-			return "Move " + Quote(entity.name) + " in the hierarchy";
+		const bool isMoved = old.parent != entity.parent || (entity.parent == RS::InvalidEntityId && old.layer != entity.layer);
+		if (old.name == entity.name && componentsA == componentsB && !isMoved)
+			continue;
+		if (changedCount++ > 0)
+			continue;
+		if (old.name != entity.name)
+			change = "Rename " + Quote(old.name) + " to " + Quote(entity.name);
+		else if (componentsA != componentsB)
+			change = DescribeComponents(entity.name, componentsA, componentsB);
+		else
+			change = "Move " + Quote(entity.name) + " in the hierarchy";
 	}
+	if (changedCount > 0)
+		return change + (changedCount == 1 ? "" : " (" + std::to_string(changedCount) + " entities)");
 	// The same entities in another order: one moved up, or down past the one that is now in its place.
 	for (size_t i = 0; i < eb.size(); ++i)
 	{
@@ -695,6 +711,8 @@ std::string RSE::EditorHistory::DescribeSelection() const
 	switch (selection.kind)
 	{
 	case EditorSelection::Kind::Entity:
+		if (selection.HasSeveral())
+			return "Select " + std::to_string(selection.entities.size()) + " entities";
 		return pLevel && pLevel->IsValid(selection.entity) ? "Select " + Quote(pLevel->GetEntityName(selection.entity)) : "Select";
 	case EditorSelection::Kind::Layer:
 	{

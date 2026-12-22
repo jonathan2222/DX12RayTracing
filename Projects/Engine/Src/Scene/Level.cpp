@@ -266,17 +266,26 @@ namespace RS
 
 	ECS::Entity Level::DuplicateEntity(ECS::Entity entity)
 	{
-		if (!IsValid(entity))
-			return ECS::NullEntity;
+		return DuplicateEntities({ entity }).front();
+	}
 
-		const int32 siblingIndex = GetSiblingIndex(entity);
+	std::vector<ECS::Entity> Level::DuplicateEntities(const std::vector<ECS::Entity>& entities)
+	{
+		std::vector<ECS::Entity> result;
 		std::unordered_map<EntityId, EntityId> copies;
-		ECS::Entity copy = DuplicateRecursive(entity, GetParent(entity), GetLayerOf(entity), copies);
-		if (copy)
-			SetSiblingIndex(copy, siblingIndex + 1);
+		for (const ECS::Entity entity : entities)
+		{
+			result.push_back(ECS::NullEntity);
+			if (!IsValid(entity))
+				continue;
+			const int32 siblingIndex = GetSiblingIndex(entity);
+			result.back() = DuplicateRecursive(entity, GetParent(entity), GetLayerOf(entity), copies);
+			if (result.back())
+				SetSiblingIndex(result.back(), siblingIndex + 1);
+		}
 		for (const auto& [sourceId, copyId] : copies)
 			ComponentReflection::RemapReferences(m_Registry, m_EntitiesById.at(copyId), copies);
-		return copy;
+		return result;
 	}
 
 	ECS::Entity Level::DuplicateRecursive(ECS::Entity source, ECS::Entity newParent, LayerId layerId, std::unordered_map<EntityId, EntityId>& outCopies,

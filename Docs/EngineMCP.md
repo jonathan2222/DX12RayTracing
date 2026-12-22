@@ -85,7 +85,8 @@ Engine commands (tool name = command name with `_` for `.`):
 | `scene.reload_prefabs` | Reads the prefab files again, after changing them outside the engine. |
 | `input.list_actions` | The project's input actions (`Assets/Input.json`; see `Core/InputActions.h`) with their bindings and what they are right now, the connected gamepads and the device used last. |
 | `input.simulate` / `input.stop_simulation` | Use a key, a mouse button, the wheel or a gamepad as a player would, also without a gamepad: `input` "Key/Space" or "Gamepad/LeftStick", `value`, and `frames` to let go of it again. In the editor the game must have the input. |
-| `editor.select` / `editor.get_selection` | The editor's selection: an entity, a layer or the level (Editor only). |
+| `editor.select` / `editor.get_selection` | The editor's selection: one or several entities (`entities`), a layer or the level (Editor only). |
+| `editor.copy` / `editor.paste` | Copy or cut the selected entities to the clipboard of Windows, and add what is in it to the open level. |
 | `editor.play` / `editor.pause` / `editor.step` / `editor.stop` / `editor.play_state` | Play the open level in the editor, pause or resume it, run it frame by frame, and stop, which brings the level back as it was. Each answers with the state (`editing`, `playing`, `paused`), the active level and its file. `editor.step` answers when its `frames` have run. A level cannot be saved while it is playing (Editor only). |
 | `editor.canvas_view` | The editor canvas camera: 2D, 3D or UI mode, the 2D center and zoom, the 3D target, distance, yaw and pitch, and whether all collider outlines show (Editor only). |
 | `editor.frame` | Fits an entity (with its children), or the whole level, in the canvas view, like the F key (Editor only). |

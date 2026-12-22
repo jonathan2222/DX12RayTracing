@@ -2,6 +2,7 @@
 #include "Scene/Systems.h"
 
 #include "Scene/Components.h"
+#include "Scene/TransformMath.h"
 #include "Core/JobSystem.h"
 #include "Profiler/Profiler.h"
 
@@ -104,5 +105,40 @@ namespace RS
 				parentWorld = pParentWorld->matrix;
 		}
 		UpdateRecursive(registry, entity, parentWorld);
+	}
+
+	void TransformSystem::SetWorldMatrix(ECS::Registry& registry, ECS::Entity entity, const glm::mat4& world, bool setRotation, bool setScale)
+	{
+		TransformComponent* pTransform = registry.TryGet<TransformComponent>(entity);
+		if (!pTransform)
+			return;
+		glm::mat4 local = world;
+		if (const HierarchyComponent* pHierarchy = registry.TryGet<HierarchyComponent>(entity))
+		{
+			if (const WorldTransformComponent* pParentWorld = registry.TryGet<WorldTransformComponent>(pHierarchy->parent))
+				local = glm::inverse(pParentWorld->matrix) * world;
+		}
+
+		pTransform->position = glm::vec3(local[3]);
+		if (setRotation || setScale)
+		{
+			// Scale is the length of each axis; the sign is kept from before, since a matrix cannot tell which axes were
+			// mirrored. Without 'setScale' it stays as it was, so it does not pick up rounding errors.
+			glm::mat3 rotation(local);
+			for (int i = 0; i < 3; ++i)
+			{
+				const float length = glm::length(rotation[i]);
+				const float scale = pTransform->scale[i] < 0.f ? -length : length;
+				if (std::abs(scale) > 1e-6f)
+				{
+					rotation[i] /= scale;
+					if (setScale)
+						pTransform->scale[i] = scale;
+				}
+			}
+			if (setRotation)
+				pTransform->rotation = GetEulerAngles(rotation, pTransform->rotation);
+		}
+		UpdateSubtree(registry, entity);
 	}
 }

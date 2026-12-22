@@ -16,7 +16,7 @@ namespace
 {
 	const char* s_EntityPayload = RSE::Widgets::EntityPayload;
 	const char* s_LayerPayload = "RSE_LAYER";	// LayerId
-	const char* s_CannotMove = "It belongs to a prefab. Unpack the instance to move it, or change the prefab.";
+
 }
 
 void RSE::Hierarchy::Render()
@@ -88,8 +88,12 @@ void RSE::Hierarchy::Render()
 			ImGui::SetTooltip("%s\nClick for the level's settings.", unsaved ? "Unsaved changes (Ctrl+S to save)." : "No unsaved changes.");
 
 		const std::vector<Layer>& layers = pLevel->GetLayers();
+		m_Rows.clear();
 		for (int32 i = 0; i < (int32)layers.size(); ++i)
 			DrawLayer(*pLevel, layers[i], i);
+		if (m_RangeEnd)
+			SelectRange(*pLevel, m_RangeEnd);
+		m_RangeEnd = ECS::NullEntity;
 
 		if (layers.empty())
 			ImGui::TextDisabled("The level has no layers. Right-click to add one.");
@@ -97,7 +101,7 @@ void RSE::Hierarchy::Render()
 		// Empty space: clear the selection, or add things.
 		if (const auto dropped = AssetWidgets::WindowDropTarget([](const AssetWidgets::Dragged& dragged) { return !dragged.isFolder && dragged.asset.kind != AssetKind::Material; }))
 			pEditor->Defer([pEditor, asset = dropped->asset]() { pEditor->PlaceAsset(asset); });
-		if (ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered())
+		if (ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered() && !ImGui::GetIO().KeyCtrl && !ImGui::GetIO().KeyShift)
 			selection.Clear();
 		if (ImGui::BeginPopupContextWindow("TreesContext", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems))
 		{
@@ -112,6 +116,8 @@ void RSE::Hierarchy::Render()
 			pEditor->DrawAddLightMenu();
 			pEditor->DrawAddUIMenu();
 			pEditor->DrawAddPrefabMenu();
+			ImGui::Separator();
+			pEditor->DrawSelectionMenuItems();
 			ImGui::EndPopup();
 		}
 	}
@@ -168,11 +174,7 @@ void RSE::Hierarchy::DrawLayer(Level& level, const Layer& layer, int32 layerInde
 		}
 		if (const ImGuiPayload* pPayload = ImGui::AcceptDragDropPayload(s_EntityPayload))
 		{
-			const ECS::Entity dragged = ECS::Entity::FromId(*static_cast<const uint64*>(pPayload->Data));
-			if (Prefabs::IsPartOfPrefab(level, dragged))
-				ImGui::InsertNotification({ ImGuiToastType_Warning, "{}", s_CannotMove });
-			else
-				pEditor->Defer([&level, dragged, layerId]() { level.MoveToLayer(dragged, layerId); });
+			pEditor->MoveDragged(ECS::Entity::FromId(*static_cast<const uint64*>(pPayload->Data)), ECS::NullEntity, layerId);
 		}
 		ImGui::EndDragDropTarget();
 	}
@@ -239,6 +241,7 @@ void RSE::Hierarchy::DrawEntity(Level& level, ECS::Entity entity)
 	EditorSelection& selection = pEditor->GetSelection();
 	const std::vector<ECS::Entity>& children = level.GetChildren(entity);
 	const bool isSelected = selection.IsEntity(entity);
+	m_Rows.push_back(entity);
 
 	ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick | ImGuiTreeNodeFlags_SpanAvailWidth;
 	if (isSelected)
@@ -271,13 +274,24 @@ void RSE::Hierarchy::DrawEntity(Level& level, ECS::Entity entity)
 	if (isPrefab)
 		ImGui::PopStyleColor();
 
-	if (isSelected && m_RevealSelection)
+	if (entity == selection.entity && m_RevealSelection && !ImGui::IsItemVisible())
 		ImGui::SetScrollHereY();
 
 	if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen())
 		m_PressedEntity = entity;
 	if (m_PressedEntity == entity && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && ImGui::IsItemHovered() && !ImGui::GetDragDropPayload())
-		selection.SelectEntity(entity);
+	{
+		if (ImGui::GetIO().KeyShift)
+			m_RangeEnd = entity;
+		else
+		{
+			m_RangeStart = level.GetId(entity);
+			if (ImGui::GetIO().KeyCtrl)
+				selection.ToggleEntity(entity);
+			else
+				selection.SelectEntity(entity);
+		}
+	}
 	if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen())
 		Editor::Get()->FocusSelection();
 
@@ -285,18 +299,17 @@ void RSE::Hierarchy::DrawEntity(Level& level, ECS::Entity entity)
 	{
 		const uint64 handle = entity.ToId();
 		ImGui::SetDragDropPayload(s_EntityPayload, &handle, sizeof(handle));
-		ImGui::Text("%s %s", pIcon, name.c_str());
+		if (const size_t count = pEditor->GetDragged(entity).size(); count > 1)
+			ImGui::Text(ICON_FA_CUBES " %d entities", (int)count);
+		else
+			ImGui::Text("%s %s", pIcon, name.c_str());
 		ImGui::EndDragDropSource();
 	}
 	if (ImGui::BeginDragDropTarget())
 	{
 		if (const ImGuiPayload* pPayload = ImGui::AcceptDragDropPayload(s_EntityPayload))
 		{
-			const ECS::Entity dragged = ECS::Entity::FromId(*static_cast<const uint64*>(pPayload->Data));
-			if (Prefabs::IsPartOfPrefab(level, dragged))
-				ImGui::InsertNotification({ ImGuiToastType_Warning, "{}", s_CannotMove });
-			else if (!level.IsAncestorOf(dragged, entity))
-				pEditor->Defer([&level, dragged, entity]() { level.SetParent(dragged, entity); });
+			pEditor->MoveDragged(ECS::Entity::FromId(*static_cast<const uint64*>(pPayload->Data)), entity, InvalidLayerId);
 		}
 		ImGui::EndDragDropTarget();
 	}
@@ -313,7 +326,8 @@ void RSE::Hierarchy::DrawEntity(Level& level, ECS::Entity entity)
 
 	if (ImGui::BeginPopupContextItem("EntityContext"))
 	{
-		selection.SelectEntity(entity);
+		if (!selection.IsEntity(entity))
+			selection.SelectEntity(entity);
 		DrawEntityContextMenu(level, entity);
 		ImGui::EndPopup();
 	}
@@ -329,6 +343,16 @@ void RSE::Hierarchy::DrawEntity(Level& level, ECS::Entity entity)
 void RSE::Hierarchy::DrawEntityContextMenu(Level& level, ECS::Entity entity)
 {
 	Editor* pEditor = Editor::Get();
+	if (pEditor->GetSelection().HasSeveral())
+	{
+		ImGui::TextDisabled("%d entities", (int)pEditor->GetSelection().entities.size());
+		ImGui::Separator();
+		if (ImGui::MenuItem("Unparent"))
+			pEditor->MoveDragged(entity, ECS::NullEntity, InvalidLayerId);
+		ImGui::Separator();
+		pEditor->DrawSelectionMenuItems();
+		return;
+	}
 	if (ImGui::MenuItem(ICON_FA_IMAGE " Add Child Sprite"))
 		pEditor->Defer([pEditor, entity]() { pEditor->AddEntity("Sprite", true, entity); });
 	if (ImGui::MenuItem(ICON_FA_CUBE " Add Child Entity"))
@@ -363,10 +387,25 @@ void RSE::Hierarchy::DrawEntityContextMenu(Level& level, ECS::Entity entity)
 		pEditor->Defer([&level, entity]() { level.SetParent(entity, ECS::NullEntity); });
 	ImGui::Separator();
 
-	if (ImGui::MenuItem(ICON_FA_COPY " Duplicate", "Ctrl+D"))
-		pEditor->Defer([pEditor]() { pEditor->DuplicateSelection(); });
-	if (ImGui::MenuItem(ICON_FA_TRASH " Delete", "Del"))
-		pEditor->Defer([pEditor]() { pEditor->DeleteSelection(); });
+	pEditor->DrawSelectionMenuItems();
+}
+
+void RSE::Hierarchy::SelectRange(Level& level, ECS::Entity to)
+{
+	EditorSelection& selection = Editor::Get()->GetSelection();
+	auto first = std::find(m_Rows.begin(), m_Rows.end(), level.Resolve(EntityRef{ m_RangeStart }));
+	if (first == m_Rows.end())
+		first = std::find(m_Rows.begin(), m_Rows.end(), selection.entity);
+	const auto last = std::find(m_Rows.begin(), m_Rows.end(), to);
+	if (first == m_Rows.end() || last == m_Rows.end())
+	{
+		selection.SelectEntity(to);
+		return;
+	}
+	std::vector<ECS::Entity> entities = ImGui::GetIO().KeyCtrl ? selection.entities : std::vector<ECS::Entity>();
+	entities.insert(entities.end(), std::min(first, last), std::max(first, last) + 1);
+	entities.push_back(to); // The main one.
+	selection.SelectEntities(entities);
 }
 
 bool RSE::Hierarchy::MatchesFilter(const Level& level, ECS::Entity entity) const

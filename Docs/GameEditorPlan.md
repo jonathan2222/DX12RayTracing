@@ -64,7 +64,7 @@ These are the defaults this roadmap uses. Change them here if needed.
 | 13 | [Game UI and text](#13-game-ui-and-text) | 4, 7, 9 | L | [Done](Plans/13-game-ui-and-text.md) |
 | | **Part C: a comfortable editor, and shipping** | | | |
 | 14 | [Asset browser](#14-asset-browser) | 1 | L | [Done](Plans/14-asset-browser.md) |
-| 15 | [Multi-select, copy and paste](#15-multi-select-copy-and-paste) | 7 | M | Not started |
+| 15 | [Multi-select, copy and paste](#15-multi-select-copy-and-paste) | 7 | M | [Done](Plans/15-multi-select.md) |
 | 16 | [Project settings and Build Game](#16-project-settings-and-build-game) | 5 | M | Not started |
 | 17 | [Milestone: Game1 finished and packaged](#17-milestone-game1-finished-and-packaged) | 7–9, 12, 13, 16 | M | Not started |
 
@@ -363,7 +363,7 @@ Do Part A in order. In Part B, step 7 comes first and the rest follow what the g
 
 ### 15. Multi-select, copy and paste
 
-> Plan this step more thoroughly before implementing it.
+> Detailed plan: [Plans/15-multi-select.md](Plans/15-multi-select.md).
 
 **Goal:** edit many entities at once.
 
@@ -609,3 +609,16 @@ Not needed for a first game. Each needs its own place in the roadmap, and its ow
 - Names in C++ code are not found when an asset is renamed, and renaming a file in Explorer still breaks what uses it.
 - Undoing a rename, selecting several assets, settings for each imported file, and conversion to faster formats.
 - Thumbnails on disk, and pictures of sounds.
+
+### Step 15: Multi-select, copy and paste (December 2026)
+
+**Built:** as [planned](Plans/15-multi-select.md). Several entities can be selected with Ctrl and Shift in the Hierarchy, and with Ctrl, Shift or a box in the Canvas and its UI view. They are moved, turned, scaled, dragged in the Hierarchy, duplicated and deleted together, and each is one undo step whose label says how many changed. The gizmo works around the middle of them, or for each around its own origin. Properties shows the components that all have, and marks fields that differ. Copy, cut and paste use the clipboard of Windows, and work between levels. The remote control has `editor.copy` and `editor.paste`, and `editor.select` takes several entities.
+
+**Changed along the way**
+- A right-click on a field that differs gives all entities the value of the main one.
+- A selection made by a remote command is recorded together with what the command changed. Before, pasting that way became two steps.
+- Dragging an entity in the Hierarchy still keeps its position relative to the parent, so it moves in the world. Pasting keeps its place in the world.
+
+**Left out**
+- Selecting several layers or assets, groups, aligning and distributing, and changing several prefab instances back at once.
+- Lists that differ cannot be edited for several entities.

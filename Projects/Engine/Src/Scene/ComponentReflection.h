@@ -303,6 +303,15 @@ namespace RS
 
 		// Changes the entity's references to a key of 'ids' to its value.
 		static void RemapReferences(ECS::Registry& registry, ECS::Entity entity, const std::unordered_map<EntityId, EntityId>& ids);
+		// Calls fn for each of the entity's references, also those in lists.
+		static void VisitReferences(ECS::Registry& registry, ECS::Entity entity, const std::function<void(EntityRef&)>& fn);
+
+		// For editing a field of several components at once. A part is one number of a vector; what is no vector has one.
+		static int GetPartCount(const FieldInfo& field);
+		static bool IsPartEqual(const FieldInfo& field, void* pComponentA, void* pComponentB, int part);
+		static bool IsFieldEqual(const FieldInfo& field, void* pComponentA, void* pComponentB);
+		static void CopyPart(const FieldInfo& field, void* pFrom, void* pTo, int part);
+		static void CopyField(const FieldInfo& field, void* pFrom, void* pTo);
 
 		static const char* GetTypeName(FieldType type);
 		static const char* GetAssetKindName(AssetKind kind);

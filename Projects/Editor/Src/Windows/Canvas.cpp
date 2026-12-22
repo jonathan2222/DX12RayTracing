@@ -12,6 +12,7 @@
 #include "Profiler/Profiler.h"
 #include "Render/Renderer.h"
 #include "Scene/Camera.h"
+#include "Scene/EntityGroup.h"
 #include "Scene/SceneManager.h"
 #include "Scene/SceneRemote.h"
 #include "Scene/SceneRenderer.h"
@@ -32,6 +33,7 @@ namespace
 	const float s_CameraPickRadius = 12.f;
 	const float s_CameraHeight2D = 1000.f;	// Where AlignCameraToView puts a camera above the XY plane.
 	const ImU32 s_SelectionColor = IM_COL32(255, 170, 40, 255);
+	const ImU32 s_AlsoSelectedColor = IM_COL32(255, 205, 130, 200);	// Not the main one.
 
 	// Where a ray crosses a plane, as a distance along the ray. False if it is parallel or the plane is behind.
 	bool IntersectPlane(const RSE::Ray& ray, const glm::vec3& planePoint, const glm::vec3& planeNormal, float& outT)
@@ -280,15 +282,24 @@ void RSE::Canvas::Render()
 		const EditorSelection& selection = Editor::Get()->GetSelection();
 		if (m_ShowColliders)
 			DrawColliders(overlay, *pLevel);
-		if (selection.kind == EditorSelection::Kind::Entity && pLevel->IsValid(selection.entity))
+		for (const ECS::Entity entity : selection.entities)
 		{
-			DrawCollider(overlay, *pLevel, selection.entity, 2.f);
-			DrawLight(overlay, *pLevel, selection.entity, 1.5f);
-			DrawSound(overlay, *pLevel, selection.entity, 1.5f);
+			if (!pLevel->IsValid(entity))
+				continue;
+			DrawCollider(overlay, *pLevel, entity, 2.f);
+			DrawLight(overlay, *pLevel, entity, 1.5f);
+			DrawSound(overlay, *pLevel, entity, 1.5f);
 		}
 	}
 	if (!m_IsUI)
 		DrawSelection(pDrawList);
+	if (m_IsBox && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
+	{
+		const ImVec2 start = ViewportToScreen(m_BoxStart);
+		const ImVec2 min(std::min(start.x, mouse.x), std::min(start.y, mouse.y)), max(std::max(start.x, mouse.x), std::max(start.y, mouse.y));
+		pDrawList->AddRectFilled(min, max, IM_COL32(255, 170, 40, 28));
+		pDrawList->AddRect(min, max, s_SelectionColor);
+	}
 	if (Level* pLevel = Editor::Get()->GetLevel(); pLevel && pLevel->GetEntityCount() == 0 && !m_IsUI)
 	{
 		const char* pHint = "Right-click to add a sprite, or use the Hierarchy.";
@@ -395,7 +406,10 @@ void RSE::Canvas::DrawToolbar()
 	ImGui::SetItemTooltip("Scale (R)");
 	if (ImGui::Button(m_GizmoLocal ? ICON_FA_CUBE " Local" : ICON_FA_GLOBE " World"))
 		m_GizmoLocal = !m_GizmoLocal;
-	ImGui::SetItemTooltip("Gizmo axes: the entity's own (Local) or the world's. Scaling always uses the entity's axes.");
+	ImGui::SetItemTooltip("Gizmo axes: the entity's own (Local) or the world's. Scaling one entity always uses its axes.");
+	if (ImGui::Button(m_GizmoEach ? ICON_FA_CUBES " Each" : ICON_FA_OBJECT_GROUP " Group"))
+		m_GizmoEach = !m_GizmoEach;
+	ImGui::SetItemTooltip("Several entities turn and scale around their middle (Group), or each around its own origin.");
 	ImGui::Checkbox("Snap", &m_GizmoSnap);
 	ImGui::SetItemTooltip("Snap moves to %.0f units, rotations to %.0f degrees and scales to %.1f. Hold Ctrl to toggle while dragging.",
 		m_SnapTranslate, m_SnapRotate, m_SnapScale);
@@ -436,6 +450,7 @@ void RSE::Canvas::SetUI(bool ui)
 	std::swap(m_Camera, m_OtherCamera);
 	m_DraggedEntity = ECS::NullEntity;
 	m_Orbiting = false;
+	m_IsBox = false;
 	m_UIEditing.Reset();
 	if (m_IsUI)
 		m_Camera.SetMode(EditorCamera::Mode::View2D);
@@ -527,27 +542,50 @@ void RSE::Canvas::HandleInput(bool hovered, bool active)
 		{
 			m_ContextMenuUI = view.ToUI(io.MousePos);
 			const ECS::Entity picked = UIEditing::Pick(*pLevel, UIEditing::MakeLayout(*pLevel), m_ContextMenuUI);
-			if (picked)
+			if (picked && !pEditor->GetSelection().IsEntity(picked))
 				pEditor->GetSelection().SelectEntity(picked);
 			ImGui::OpenPopup("CanvasContext");
 		}
 		return;
 	}
 
-	// Select, and start dragging what was clicked.
+	// Select, and start dragging what was clicked, or a box.
+	EditorSelection& selection = pEditor->GetSelection();
 	if (hovered && active && !m_Orbiting && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
 	{
 		const PickResult picked = PickEntity(mouse);
-		if (picked.entity)
-			pEditor->GetSelection().SelectEntity(picked.entity);
+		const bool extend = io.KeyCtrl || io.KeyShift;
+		m_IsBox = extend || picked.entity.IsNull();
+		if (m_IsBox)
+		{
+			if (!extend)
+				selection.Clear();
+			m_BoxStart = mouse;
+			m_BoxBase = selection.entities;
+			m_BoxClicked = picked.entity;
+		}
 		else
-			pEditor->GetSelection().Clear();
-		m_DraggedEntity = picked.entity;
-		m_DragPlanePoint = picked.point;
-		m_DragPlaneNormal = -m_Camera.GetForward();
+		{
+			if (!selection.IsEntity(picked.entity))
+				selection.SelectEntity(picked.entity);
+			m_DraggedEntity = picked.entity;
+			m_DragPlanePoint = picked.point;
+			m_DragPlaneNormal = -m_Camera.GetForward();
+		}
+	}
+	if (m_IsBox && active && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
+	{
+		std::vector<ECS::Entity> entities = m_BoxBase;
+		for (const ECS::Entity entity : FindInBox(glm::min(m_BoxStart, mouse), glm::max(m_BoxStart, mouse)))
+		{
+			if (std::find(m_BoxBase.begin(), m_BoxBase.end(), entity) == m_BoxBase.end())
+				entities.push_back(entity);
+		}
+		if (entities != selection.entities)
+			selection.SelectEntities(entities);
 	}
 
-	// Move the dragged entity with the cursor on its drag plane, converted to its parent's space.
+	// Move the dragged entities with the cursor on the drag plane.
 	if (active && m_DraggedEntity && ImGui::IsMouseDragging(ImGuiMouseButton_Left) && pLevel->IsValid(m_DraggedEntity))
 	{
 		float t = 0.f;
@@ -558,16 +596,25 @@ void RSE::Canvas::HandleInput(bool hovered, bool active)
 			m_DragPlanePoint = hit;
 
 			ECS::Registry& registry = pLevel->GetRegistry();
-			glm::mat4 parentWorld(1.f);
-			if (const WorldTransformComponent* pParentWorld = registry.TryGet<WorldTransformComponent>(pLevel->GetParent(m_DraggedEntity)))
-				parentWorld = pParentWorld->matrix;
-			const glm::vec3 localDelta = glm::vec3(glm::inverse(parentWorld) * glm::vec4(worldDelta, 0.f));
-			registry.Get<TransformComponent>(m_DraggedEntity).position += localDelta;
-			TransformSystem::UpdateSubtree(registry, m_DraggedEntity);
+			for (const ECS::Entity entity : GetMovable())
+			{
+				glm::mat4 world = registry.Get<WorldTransformComponent>(entity).matrix;
+				world[3] += glm::vec4(worldDelta, 0.f);
+				TransformSystem::SetWorldMatrix(registry, entity, world, false, false);
+			}
 		}
 	}
 	if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
+	{
+		const bool wasDragged = io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] >= io.MouseDragThreshold * io.MouseDragThreshold;
+		if (m_IsBox && !wasDragged && pLevel->IsValid(m_BoxClicked))
+			selection.ToggleEntity(m_BoxClicked);
+		// One of several was clicked: that one alone.
+		if (!wasDragged && selection.HasSeveral() && pLevel->IsValid(m_DraggedEntity))
+			selection.SelectEntity(m_DraggedEntity);
+		m_IsBox = false;
 		m_DraggedEntity = ECS::NullEntity;
+	}
 
 	// Right click (without dragging): context menu at the cursor.
 	// (The input button is no longer active on the frame the mouse is released.)
@@ -575,8 +622,8 @@ void RSE::Canvas::HandleInput(bool hovered, bool active)
 	{
 		const PickResult picked = PickEntity(mouse);
 		m_ContextMenuWorld = picked.entity ? picked.point : GetPointOnGround(mouse);
-		if (picked.entity)
-			pEditor->GetSelection().SelectEntity(picked.entity);
+		if (picked.entity && !selection.IsEntity(picked.entity))
+			selection.SelectEntity(picked.entity);
 		ImGui::OpenPopup("CanvasContext");
 	}
 }
@@ -651,7 +698,7 @@ void RSE::Canvas::DrawContextMenu()
 	pEditor->DrawAddUIMenu(ECS::NullEntity, world);
 
 	const EditorSelection& selection = pEditor->GetSelection();
-	if (selection.kind == EditorSelection::Kind::Entity)
+	if (selection.kind == EditorSelection::Kind::Entity && !selection.HasSeveral())
 	{
 		const ECS::Entity parent = selection.entity;
 		if (ImGui::MenuItem(ICON_FA_IMAGE " Add Child Sprite Here"))
@@ -662,12 +709,9 @@ void RSE::Canvas::DrawContextMenu()
 				pEditor->Defer([this, parent]() { AlignCameraToView(parent); });
 			ImGui::SetItemTooltip("Move and turn the selected camera so that it sees what the Canvas shows.");
 		}
-		ImGui::Separator();
-		if (ImGui::MenuItem(ICON_FA_COPY " Duplicate", "Ctrl+D"))
-			pEditor->Defer([pEditor]() { pEditor->DuplicateSelection(); });
-		if (ImGui::MenuItem(ICON_FA_TRASH " Delete", "Del"))
-			pEditor->Defer([pEditor]() { pEditor->DeleteSelection(); });
 	}
+	ImGui::Separator();
+	pEditor->DrawSelectionMenuItems(world);
 	ImGui::EndPopup();
 }
 
@@ -679,19 +723,14 @@ void RSE::Canvas::DrawUIContextItems()
 	ImGui::PushID("Picture");
 	pEditor->DrawAddUIItems(ECS::NullEntity, m_ContextMenuUI);
 	ImGui::PopID();
-	if (selected.IsNull())
-		return;
 	ImGui::Separator();
-	if (ImGui::BeginMenu((ICON_FA_PLUS " Add to \"" + pEditor->GetLevel()->GetEntityName(selected) + "\"###AddChild").c_str()))
+	if (!selected.IsNull() && !pEditor->GetSelection().HasSeveral() &&
+		ImGui::BeginMenu((ICON_FA_PLUS " Add to \"" + pEditor->GetLevel()->GetEntityName(selected) + "\"###AddChild").c_str()))
 	{
 		pEditor->DrawAddUIItems(selected, m_ContextMenuUI);
 		ImGui::EndMenu();
 	}
-	ImGui::Separator();
-	if (ImGui::MenuItem(ICON_FA_COPY " Duplicate", "Ctrl+D"))
-		pEditor->Defer([pEditor]() { pEditor->DuplicateSelection(); });
-	if (ImGui::MenuItem(ICON_FA_TRASH " Delete", "Del"))
-		pEditor->Defer([pEditor]() { pEditor->DeleteSelection(); });
+	pEditor->DrawSelectionMenuItems();
 }
 
 void RSE::Canvas::DrawWorldLine(ImDrawList* pDrawList, const glm::mat4& viewProjection, const glm::vec3& a, const glm::vec3& b, ImU32 color, float thickness) const
@@ -866,30 +905,39 @@ void RSE::Canvas::AlignCameraToView(ECS::Entity camera)
 		pCamera->orthographicSize = visibleHeight;
 
 	const glm::mat4 world(glm::vec4(editorCamera.GetRight(), 0.f), glm::vec4(editorCamera.GetUp(), 0.f), glm::vec4(-editorCamera.GetForward(), 0.f), glm::vec4(position, 1.f));
-	SetWorldMatrix(camera, world, GizmoOperation::Rotate);
+	TransformSystem::SetWorldMatrix(registry, camera, world, true, false);
 }
 
 void RSE::Canvas::DrawSelection(ImDrawList* pDrawList) const
 {
-	Level* pLevel = Editor::Get()->GetLevel();
-	const EditorSelection& selection = Editor::Get()->GetSelection();
-	if (!pLevel || selection.kind != EditorSelection::Kind::Entity || !pLevel->IsValid(selection.entity) || GetSelectedElement())
+	const Level* pLevel = Editor::Get()->GetLevel();
+	if (!pLevel)
 		return;
+	const EditorSelection& selection = Editor::Get()->GetSelection();
+	for (const ECS::Entity entity : selection.entities) // The main one is last, so on top.
+	{
+		if (pLevel->IsValid(entity) && !pLevel->GetRegistry().Has<UIElementComponent>(entity))
+			DrawSelected(pDrawList, entity, entity == selection.entity ? s_SelectionColor : s_AlsoSelectedColor);
+	}
+}
 
+void RSE::Canvas::DrawSelected(ImDrawList* pDrawList, ECS::Entity entity, ImU32 color) const
+{
+	Level* pLevel = Editor::Get()->GetLevel();
 	glm::vec3 corners[4];
-	if (GetFlatCorners(Editor::Get()->GetLevel()->GetRegistry(), selection.entity, corners))
+	if (GetFlatCorners(pLevel->GetRegistry(), entity, corners))
 	{
 		const glm::mat4 viewProjection = m_Camera.GetViewProjection();
 		for (int i = 0; i < 4; ++i)
-			DrawWorldLine(pDrawList, viewProjection, corners[i], corners[(i + 1) % 4], s_SelectionColor, 2.f);
+			DrawWorldLine(pDrawList, viewProjection, corners[i], corners[(i + 1) % 4], color, 2.f);
 	}
 
-	DrawCameraFrustum(pDrawList, selection.entity, s_SelectionColor, 1.5f);
+	DrawCameraFrustum(pDrawList, entity, color, 1.5f);
 
 	// A mesh: its bounding box.
 	const ECS::Registry& registry = pLevel->GetRegistry();
-	const MeshComponent* pMesh = registry.TryGet<MeshComponent>(selection.entity);
-	const WorldTransformComponent* pMeshWorld = registry.TryGet<WorldTransformComponent>(selection.entity);
+	const MeshComponent* pMesh = registry.TryGet<MeshComponent>(entity);
+	const WorldTransformComponent* pMeshWorld = registry.TryGet<WorldTransformComponent>(entity);
 	if (pMesh && pMesh->visible && pMeshWorld)
 	{
 		if (const std::shared_ptr<const MeshAsset> pAsset = ColliderMeshes::Get(pMesh->mesh))
@@ -905,20 +953,70 @@ void RSE::Canvas::DrawSelection(ImDrawList* pDrawList) const
 			for (int i = 0; i < 8; ++i)
 				for (int bit : { 1, 2, 4 })
 					if (!(i & bit))
-						DrawWorldLine(pDrawList, viewProjection, boxCorners[i], boxCorners[i | bit], s_SelectionColor, 1.5f);
+						DrawWorldLine(pDrawList, viewProjection, boxCorners[i], boxCorners[i | bit], color, 1.5f);
 		}
 	}
 
 	// The entity's origin, also for entities without a sprite.
-	if (const WorldTransformComponent* pWorld = pLevel->GetRegistry().TryGet<WorldTransformComponent>(selection.entity))
+	if (const WorldTransformComponent* pWorld = pLevel->GetRegistry().TryGet<WorldTransformComponent>(entity))
 	{
 		glm::vec2 pixel;
 		if (m_Camera.WorldToViewport(glm::vec3(pWorld->matrix[3]), pixel))
 		{
 			const ImVec2 origin = ViewportToScreen(pixel);
-			pDrawList->AddLine(ImVec2(origin.x - 6.f, origin.y), ImVec2(origin.x + 6.f, origin.y), s_SelectionColor, 1.5f);
-			pDrawList->AddLine(ImVec2(origin.x, origin.y - 6.f), ImVec2(origin.x, origin.y + 6.f), s_SelectionColor, 1.5f);
+			pDrawList->AddLine(ImVec2(origin.x - 6.f, origin.y), ImVec2(origin.x + 6.f, origin.y), color, 1.5f);
+			pDrawList->AddLine(ImVec2(origin.x, origin.y - 6.f), ImVec2(origin.x, origin.y + 6.f), color, 1.5f);
 		}
+	}
+}
+
+std::vector<ECS::Entity> RSE::Canvas::GetMovable() const
+{
+	const Level* pLevel = Editor::Get()->GetLevel();
+	if (!pLevel)
+		return {};
+	std::vector<ECS::Entity> entities = EntityGroup::GetTopmost(*pLevel, Editor::Get()->GetSelection().entities);
+	std::erase_if(entities, [&](ECS::Entity entity)
+		{
+			const ECS::Registry& registry = pLevel->GetRegistry();
+			return !IsEntityEditable(entity) || registry.Has<UIElementComponent>(entity) || !registry.Has<WorldTransformComponent>(entity);
+		});
+	return entities;
+}
+
+void RSE::Canvas::DrawGroupGizmo(const std::vector<ECS::Entity>& entities, const std::function<bool(glm::mat4& matrix)>& manipulate)
+{
+	ECS::Registry& registry = Editor::Get()->GetLevel()->GetRegistry();
+	const EditorSelection& selection = Editor::Get()->GetSelection();
+	if (!ImGuizmo::IsUsing() || m_GizmoSelectionVersion != selection.version)
+	{
+		m_GizmoSelectionVersion = selection.version;
+		m_GizmoGroup.clear();
+		glm::vec3 min(FLT_MAX), max(-FLT_MAX);
+		for (const ECS::Entity entity : entities)
+		{
+			m_GizmoGroup.push_back({ entity, registry.Get<WorldTransformComponent>(entity).matrix });
+			min = glm::min(min, glm::vec3(m_GizmoGroup.back().second[3]));
+			max = glm::max(max, glm::vec3(m_GizmoGroup.back().second[3]));
+		}
+		m_GizmoStart = glm::mat4(1.f);
+		if (const WorldTransformComponent* pMain = registry.TryGet<WorldTransformComponent>(selection.entity); pMain && m_GizmoLocal)
+			m_GizmoStart = glm::mat4_cast(DecomposeTransform(pMain->matrix).pose.rotation);
+		m_GizmoStart[3] = glm::vec4((min + max) * 0.5f, 1.f);
+		m_GizmoMatrix = m_GizmoStart;
+	}
+
+	if (!manipulate(m_GizmoMatrix))
+		return;
+	const glm::mat4 change = m_GizmoMatrix * glm::inverse(m_GizmoStart);
+	for (const auto& [entity, start] : m_GizmoGroup)
+	{
+		if (!registry.IsValid(entity))
+			continue;
+		glm::mat4 world = change * start;
+		if (m_GizmoEach)
+			world[3] = start[3] + m_GizmoMatrix[3] - m_GizmoStart[3];
+		TransformSystem::SetWorldMatrix(registry, entity, world, m_GizmoOperation == GizmoOperation::Rotate, m_GizmoOperation == GizmoOperation::Scale);
 	}
 }
 
@@ -926,7 +1024,8 @@ void RSE::Canvas::DrawGizmo()
 {
 	Level* pLevel = Editor::Get()->GetLevel();
 	const EditorSelection& selection = Editor::Get()->GetSelection();
-	const bool show = pLevel && !m_IsUI && !GetSelectedElement() && selection.kind == EditorSelection::Kind::Entity && IsEntityEditable(selection.entity);
+	const std::vector<ECS::Entity> entities = m_IsUI ? std::vector<ECS::Entity>() : GetMovable();
+	const bool show = !entities.empty();
 	ImGuizmo::Enable(show);
 	if (!show)
 	{
@@ -961,48 +1060,100 @@ void RSE::Canvas::DrawGizmo()
 	const bool snap = m_GizmoSnap != ImGui::GetIO().KeyCtrl;
 	const float snapValues[3] = { snapValue, snapValue, snapValue };
 
-	const ECS::Entity entity = selection.entity;
-	glm::mat4 world = pLevel->GetRegistry().Get<WorldTransformComponent>(entity).matrix;
 	const glm::mat4 view = m_Camera.GetView();
 	const glm::mat4 projection = m_Camera.GetGizmoProjection();
-	ImGuizmo::PushID((int)entity.index);
-	if (ImGuizmo::Manipulate(&view[0][0], &projection[0][0], operation, mode, &world[0][0], nullptr, snap ? snapValues : nullptr))
-		SetWorldMatrix(entity, world, m_GizmoOperation);
+	const auto manipulate = [&](glm::mat4& matrix)
+		{
+			return ImGuizmo::Manipulate(&view[0][0], &projection[0][0], operation, mode, &matrix[0][0], nullptr, snap ? snapValues : nullptr);
+		};
+	if (entities.size() == 1)
+	{
+		ECS::Registry& registry = pLevel->GetRegistry();
+		ImGuizmo::PushID((int)entities[0].index);
+		glm::mat4 world = registry.Get<WorldTransformComponent>(entities[0]).matrix;
+		if (manipulate(world))
+			TransformSystem::SetWorldMatrix(registry, entities[0], world, m_GizmoOperation == GizmoOperation::Rotate, m_GizmoOperation == GizmoOperation::Scale);
+	}
+	else
+	{
+		ImGuizmo::PushID((int)selection.entity.index);
+		DrawGroupGizmo(entities, manipulate);
+	}
 	ImGuizmo::PopID();
 	m_GizmoHot = ImGuizmo::IsOver() || ImGuizmo::IsUsing();
 }
 
-void RSE::Canvas::SetWorldMatrix(ECS::Entity entity, const glm::mat4& world, GizmoOperation operation)
+std::vector<ECS::Entity> RSE::Canvas::FindInBox(const glm::vec2& min, const glm::vec2& max) const
 {
-	Level* pLevel = Editor::Get()->GetLevel();
-	ECS::Registry& registry = pLevel->GetRegistry();
-	glm::mat4 parentWorld(1.f);
-	if (const WorldTransformComponent* pParentWorld = registry.TryGet<WorldTransformComponent>(pLevel->GetParent(entity)))
-		parentWorld = pParentWorld->matrix;
-	const glm::mat4 local = glm::inverse(parentWorld) * world;
-
-	TransformComponent& transform = registry.Get<TransformComponent>(entity);
-	transform.position = glm::vec3(local[3]);
-	if (operation != GizmoOperation::Translate)
-	{
-		// Scale is the length of each axis; the sign is kept from before, since a matrix cannot tell which axes were
-		// mirrored. Rotating keeps the scale as it was, so it does not pick up rounding errors.
-		glm::mat3 rotation(local);
-		for (int i = 0; i < 3; ++i)
+	const Level* pLevel = Editor::Get()->GetLevel();
+	const ECS::Registry& registry = pLevel->GetRegistry();
+	std::vector<ECS::Entity> found;
+	pLevel->ForEachInDrawOrder([&](ECS::Entity entity, const Layer& layer, uint32)
 		{
-			const float length = glm::length(rotation[i]);
-			const float scale = transform.scale[i] < 0.f ? -length : length;
-			if (std::abs(scale) > 1e-6f)
+			const WorldTransformComponent* pWorld = registry.TryGet<WorldTransformComponent>(entity);
+			if (!layer.visible || layer.locked || !pWorld || registry.Has<UIElementComponent>(entity))
+				return;
+
+			// The outline on the screen: of its sprite or text, else around its mesh, else its marker.
+			std::vector<glm::vec3> corners(4);
+			const SpriteComponent* pSprite = registry.TryGet<SpriteComponent>(entity);
+			const TextComponent* pText = registry.TryGet<TextComponent>(entity);
+			const MeshComponent* pMesh = registry.TryGet<MeshComponent>(entity);
+			const std::shared_ptr<const MeshAsset> pAsset = pMesh && pMesh->visible ? ColliderMeshes::Get(pMesh->mesh) : nullptr;
+			bool isFlat = false;
+			if (GetFlatCorners(registry, entity, corners.data()))
 			{
-				rotation[i] /= scale;
-				if (operation == GizmoOperation::Scale)
-					transform.scale[i] = scale;
+				if (!((pSprite && pSprite->visible) || (pText && pText->visible)))
+					return;
+				isFlat = true;
 			}
-		}
-		if (operation == GizmoOperation::Rotate)
-			transform.rotation = GetEulerAngles(rotation, transform.rotation);
-	}
-	TransformSystem::UpdateSubtree(registry, entity);
+			else if (pAsset)
+			{
+				corners.clear();
+				for (int i = 0; i < 8; ++i)
+				{
+					const glm::vec3 local((i & 1) ? pAsset->boundsMax.x : pAsset->boundsMin.x, (i & 2) ? pAsset->boundsMax.y : pAsset->boundsMin.y,
+						(i & 4) ? pAsset->boundsMax.z : pAsset->boundsMin.z);
+					corners.push_back(glm::vec3(pWorld->matrix * glm::vec4(local, 1.f)));
+				}
+			}
+			else
+				corners = { glm::vec3(pWorld->matrix[3]) };
+
+			std::vector<glm::vec2> pixels(corners.size());
+			for (size_t i = 0; i < corners.size(); ++i)
+			{
+				if (!m_Camera.WorldToViewport(corners[i], pixels[i]))
+					return; // Partly behind the camera.
+			}
+			// They do not touch if a line along a side of one of them is between them.
+			const auto isApart = [&](const glm::vec2& axis)
+				{
+					const glm::vec2 box[4] = { min, { max.x, min.y }, max, { min.x, max.y } };
+					float boxMin = FLT_MAX, boxMax = -FLT_MAX, shapeMin = FLT_MAX, shapeMax = -FLT_MAX;
+					for (const glm::vec2& p : box)
+					{
+						boxMin = std::min(boxMin, glm::dot(p, axis));
+						boxMax = std::max(boxMax, glm::dot(p, axis));
+					}
+					for (const glm::vec2& p : pixels)
+					{
+						shapeMin = std::min(shapeMin, glm::dot(p, axis));
+						shapeMax = std::max(shapeMax, glm::dot(p, axis));
+					}
+					return shapeMax < boxMin || boxMax < shapeMin;
+				};
+			if (isApart({ 1.f, 0.f }) || isApart({ 0.f, 1.f }))
+				return;
+			for (size_t i = 0; isFlat && i < pixels.size(); ++i)
+			{
+				const glm::vec2 side = pixels[(i + 1) % pixels.size()] - pixels[i];
+				if (isApart({ -side.y, side.x }))
+					return;
+			}
+			found.push_back(entity);
+		});
+	return found;
 }
 
 glm::vec2 RSE::Canvas::ScreenToViewport(const ImVec2& screen) const
@@ -1151,7 +1302,11 @@ void RSE::Canvas::FrameSelection()
 		return;
 	}
 	Bounds bounds;
-	AddEntityBounds(*pLevel, selection.entity, bounds, true);
+	for (const ECS::Entity entity : selection.entities)
+	{
+		if (!pLevel->GetRegistry().Has<UIElementComponent>(entity))
+			AddEntityBounds(*pLevel, entity, bounds, true);
+	}
 	FitBounds(bounds);
 }
 
@@ -1251,6 +1406,7 @@ nlohmann::json RSE::Canvas::GetHistoryState() const
 		{"gizmo", {
 			{"operation", ToString(m_GizmoOperation)},
 			{"local", m_GizmoLocal},
+			{"each", m_GizmoEach},
 			{"snap", m_GizmoSnap},
 		}},
 	};
@@ -1271,10 +1427,12 @@ void RSE::Canvas::SetHistoryState(const nlohmann::json& state)
 		const std::string operation = gizmo->value("operation", std::string("translate"));
 		m_GizmoOperation = operation == "rotate" ? GizmoOperation::Rotate : operation == "scale" ? GizmoOperation::Scale : GizmoOperation::Translate;
 		m_GizmoLocal = gizmo->value("local", m_GizmoLocal);
+		m_GizmoEach = gizmo->value("each", m_GizmoEach);
 		m_GizmoSnap = gizmo->value("snap", m_GizmoSnap);
 	}
 	m_DraggedEntity = ECS::NullEntity;
 	m_Orbiting = false;
+	m_IsBox = false;
 
 	// The level may have been restored (a new generation): it is the same level, so it is not framed again.
 	if (Level* pLevel = Editor::Get()->GetLevel())
@@ -1315,6 +1473,8 @@ std::string RSE::Canvas::DescribeHistoryChange(const nlohmann::json& before, con
 		return "Gizmo: " + member(gizmoAfter, "operation").get<std::string>();
 	if (member(gizmoBefore, "local") != member(gizmoAfter, "local"))
 		return member(gizmoAfter, "local") == true ? "Gizmo: local axes" : "Gizmo: world axes";
+	if (member(gizmoBefore, "each") != member(gizmoAfter, "each"))
+		return member(gizmoAfter, "each") == true ? "Gizmo: each around its origin" : "Gizmo: around the middle";
 	if (member(gizmoBefore, "snap") != member(gizmoAfter, "snap"))
 		return member(gizmoAfter, "snap") == true ? "Gizmo: snap on" : "Gizmo: snap off";
 	return "Canvas settings";

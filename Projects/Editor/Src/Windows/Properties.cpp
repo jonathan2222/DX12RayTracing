@@ -9,6 +9,7 @@
 #include "Physics/ColliderGeometry.h"
 #include "Scene/Camera.h"
 #include "Scene/ComponentReflection.h"
+#include "Scene/EntityGroup.h"
 #include "Scene/Lighting.h"
 #include "Scene/SceneManager.h"
 #include "Scene/Systems.h"
@@ -29,8 +30,10 @@ void RSE::Properties::Render()
 	Editor* pEditor = Editor::Get();
 	Level* pLevel = pEditor->GetLevel();
 	const EditorSelection& selection = pEditor->GetSelection();
-	if (pLevel && selection.kind == EditorSelection::Kind::Entity && pLevel->IsValid(selection.entity))
-		DrawEntity(*pLevel, selection.entity);
+	std::vector<ECS::Entity> entities(selection.entities.rbegin(), selection.entities.rend()); // The main one first.
+	std::erase_if(entities, [pLevel](ECS::Entity entity) { return !pLevel || !pLevel->IsValid(entity); });
+	if (!entities.empty())
+		DrawEntities(*pLevel, entities);
 	else if (pLevel && selection.kind == EditorSelection::Kind::Layer && pLevel->GetLayer(selection.layer))
 		DrawLayer(*pLevel, selection.layer);
 	else if (pLevel && selection.kind == EditorSelection::Kind::Level)
@@ -118,9 +121,9 @@ void RSE::Properties::DrawPrefab(Level& level, ECS::Entity entity, const PrefabO
 	ImGui::PopID();
 }
 
-void RSE::Properties::DrawAnchorsButton(Level& level, ECS::Entity entity)
+void RSE::Properties::DrawAnchorsButton(Level& level, const std::vector<ECS::Entity>& entities)
 {
-	UIElementComponent& element = level.GetRegistry().Get<UIElementComponent>(entity);
+	const UIElementComponent& element = level.GetRegistry().Get<UIElementComponent>(entities.front());
 	const auto getChoice = [](float min, float max) { return min == 0.f && max == 1.f ? 3 : min != max ? -1 : min == 0.f ? 0 : min == 0.5f ? 1 : min == 1.f ? 2 : -1; };
 	const glm::ivec2 current(getChoice(element.anchorMin.x, element.anchorMax.x), getChoice(element.anchorMin.y, element.anchorMax.y));
 	static const char* s_Columns[4] = { "Left", "Center", "Right", "Stretch" };
@@ -147,14 +150,18 @@ void RSE::Properties::DrawAnchorsButton(Level& level, ECS::Entity entity)
 			{
 				const UILayout layout = UIEditing::MakeLayout(level);
 				const glm::ivec2 choice(x, y);
-				for (int axis = 0; axis < 2; ++axis)
+				for (const ECS::Entity entity : entities)
 				{
-					element.anchorMin[axis] = choice[axis] == 3 ? 0.f : (float)choice[axis] * 0.5f;
-					element.anchorMax[axis] = choice[axis] == 3 ? 1.f : (float)choice[axis] * 0.5f;
-					element.pivot[axis] = choice[axis] == 3 ? 0.5f : (float)choice[axis] * 0.5f;
+					UIElementComponent& changed = level.GetRegistry().Get<UIElementComponent>(entity);
+					for (int axis = 0; axis < 2; ++axis)
+					{
+						changed.anchorMin[axis] = choice[axis] == 3 ? 0.f : (float)choice[axis] * 0.5f;
+						changed.anchorMax[axis] = choice[axis] == 3 ? 1.f : (float)choice[axis] * 0.5f;
+						changed.pivot[axis] = choice[axis] == 3 ? 0.5f : (float)choice[axis] * 0.5f;
+					}
+					if (const UILayout::Item* pItem = layout.Find(entity))
+						UI::SetRect(changed, pItem->parentRect, pItem->rect);
 				}
-				if (const UILayout::Item* pItem = layout.Find(entity))
-					UI::SetRect(element, pItem->parentRect, pItem->rect);
 			}
 			ImGui::SetItemTooltip("%s, %s", s_Rows[y], s_Columns[x]);
 			// A small picture: the parent, and the element in it.
@@ -171,10 +178,13 @@ void RSE::Properties::DrawAnchorsButton(Level& level, ECS::Entity entity)
 	ImGui::EndPopup();
 }
 
-void RSE::Properties::DrawEntity(Level& level, ECS::Entity entity)
+void RSE::Properties::DrawEntities(Level& level, const std::vector<ECS::Entity>& entities)
 {
+	const ECS::Entity entity = entities.front();
+	const bool isSeveral = entities.size() > 1;
+	const auto isAny = [&](const auto& fn) { return std::any_of(entities.begin(), entities.end(), fn); };
 	ECS::Registry& registry = level.GetRegistry();
-	const PrefabOverrides overrides = Prefabs::GetOverrides(level, entity);
+	const PrefabOverrides overrides = isSeveral ? PrefabOverrides() : Prefabs::GetOverrides(level, entity);
 	FieldWidgets::OverrideMenu overrideMenu;
 	if (!overrides.root.IsNull())
 	{
@@ -186,17 +196,26 @@ void RSE::Properties::DrawEntity(Level& level, ECS::Entity entity)
 	ImGui::PushID((int)entity.index);
 	if (!overrides.root.IsNull())
 		DrawPrefab(level, entity, overrides);
+	if (isSeveral)
+	{
+		ImGui::TextDisabled(ICON_FA_CUBES " %d entities", (int)entities.size());
+		ImGui::SetItemTooltip("A change here goes to all of them. Only the components that all have are shown.");
+	}
 	if (FieldWidgets::BeginTable("Entity"))
 	{
 		const bool isNameOverridden = overrides.patch.contains("name");
-		if (isNameOverridden)
-			ImGui::PushStyleColor(ImGuiCol_Text, FieldWidgets::OverrideColor());
+		const bool isNameDifferent = isAny([&](ECS::Entity other) { return level.GetEntityName(other) != level.GetEntityName(entity); });
+		if (isNameOverridden || isNameDifferent)
+			ImGui::PushStyleColor(ImGuiCol_Text, isNameDifferent ? FieldWidgets::DifferentColor() : FieldWidgets::OverrideColor());
 		FieldWidgets::Label("Name");
-		if (isNameOverridden)
+		if (isNameOverridden || isNameDifferent)
 			ImGui::PopStyleColor();
-		std::string name = level.GetEntityName(entity);
-		if (Widgets::InputString("##Name", name))
-			level.SetEntityName(entity, name);
+		std::string name = isNameDifferent ? "" : level.GetEntityName(entity);
+		if (Widgets::InputString("##Name", name, 0, isNameDifferent ? FieldWidgets::DifferentText : nullptr))
+		{
+			for (const ECS::Entity other : entities)
+				level.SetEntityName(other, name);
+		}
 		if (isNameOverridden)
 		{
 			ImGui::SetItemTooltip("Differs from the prefab.");
@@ -209,11 +228,12 @@ void RSE::Properties::DrawEntity(Level& level, ECS::Entity entity)
 				overrideMenu.onChange("", "", false);
 		}
 
-		const bool canMove = !Prefabs::IsPartOfPrefab(level, entity);
+		const bool canMove = !isAny([&](ECS::Entity other) { return Prefabs::IsPartOfPrefab(level, other); });
+		const bool isLayerDifferent = isAny([&](ECS::Entity other) { return level.GetLayerOf(other) != level.GetLayerOf(entity); });
 		FieldWidgets::Label("Layer");
 		ImGui::BeginDisabled(!canMove);
-		const Layer* pCurrentLayer = level.GetLayer(level.GetLayerOf(entity));
-		if (ImGui::BeginCombo("##Layer", pCurrentLayer ? pCurrentLayer->name.c_str() : "?"))
+		const Layer* pCurrentLayer = isLayerDifferent ? nullptr : level.GetLayer(level.GetLayerOf(entity));
+		if (ImGui::BeginCombo("##Layer", pCurrentLayer ? pCurrentLayer->name.c_str() : isLayerDifferent ? FieldWidgets::DifferentText : "?"))
 		{
 			for (const Layer& layer : level.GetLayers())
 			{
@@ -221,7 +241,7 @@ void RSE::Properties::DrawEntity(Level& level, ECS::Entity entity)
 				if (ImGui::Selectable(layer.name.c_str(), isCurrent) && !isCurrent)
 				{
 					const LayerId target = layer.id;
-					Editor::Get()->Defer([&level, entity, target]() { level.MoveToLayer(entity, target); });
+					Editor::Get()->Defer([&level, entities, target]() { EntityGroup::Move(level, entities, ECS::NullEntity, target); });
 				}
 			}
 			ImGui::EndCombo();
@@ -230,15 +250,18 @@ void RSE::Properties::DrawEntity(Level& level, ECS::Entity entity)
 		if (canMove && level.GetParent(entity))
 			ImGui::SetItemTooltip("Moving a child to another layer makes it a root of that layer.");
 
-		FieldWidgets::Label("Parent");
-		const ECS::Entity parent = level.GetParent(entity);
-		if (parent.IsNull())
-			ImGui::TextDisabled("(none)");
-		else if (ImGui::Selectable((level.GetEntityName(parent) + "##Parent").c_str()))
-			Editor::Get()->GetSelection().SelectEntity(parent);
+		if (!isSeveral)
+		{
+			FieldWidgets::Label("Parent");
+			const ECS::Entity parent = level.GetParent(entity);
+			if (parent.IsNull())
+				ImGui::TextDisabled("(none)");
+			else if (ImGui::Selectable((level.GetEntityName(parent) + "##Parent").c_str()))
+				Editor::Get()->GetSelection().SelectEntity(parent);
 
-		FieldWidgets::Label("Id");
-		ImGui::TextDisabled("%llu", (unsigned long long)level.GetId(entity));
+			FieldWidgets::Label("Id");
+			ImGui::TextDisabled("%llu", (unsigned long long)level.GetId(entity));
+		}
 		ImGui::EndTable();
 	}
 	ImGui::Spacing();
@@ -249,10 +272,15 @@ void RSE::Properties::DrawEntity(Level& level, ECS::Entity entity)
 	{
 		if (!info.showInProperties)
 			continue;
-		if (info.typeId == ECS::GetComponentTypeId<TransformComponent>() && registry.Has<UIElementComponent>(entity))
+		if (info.typeId == ECS::GetComponentTypeId<TransformComponent>() && isAny([&](ECS::Entity other) { return registry.Has<UIElementComponent>(other); }))
 			continue; // UI does not use it.
-		void* pComponent = registry.GetRaw(entity, info.typeId);
-		if (!pComponent)
+		std::vector<void*> components;
+		for (const ECS::Entity other : entities)
+		{
+			if (void* pComponent = registry.GetRaw(other, info.typeId))
+				components.push_back(pComponent);
+		}
+		if (components.size() != entities.size())
 			continue;
 
 		ImGui::PushID(info.name.c_str());
@@ -270,26 +298,29 @@ void RSE::Properties::DrawEntity(Level& level, ECS::Entity entity)
 		if (open && FieldWidgets::BeginTable("Fields"))
 		{
 			if (info.typeId == ECS::GetComponentTypeId<UIElementComponent>())
-				DrawAnchorsButton(level, entity);
-			if (FieldWidgets::DrawFields(level, info, pComponent, overrideMenu) && info.typeId == ECS::GetComponentTypeId<TransformComponent>())
+				DrawAnchorsButton(level, entities);
+			if (FieldWidgets::DrawFields(level, info, components, overrideMenu) && info.typeId == ECS::GetComponentTypeId<TransformComponent>())
 				changedTransform = true;
 			ImGui::EndTable();
 		}
 		if (!keep)
 		{
 			const ECS::ComponentTypeId typeId = info.typeId;
-			Editor::Get()->Defer([&level, entity, typeId]()
+			Editor::Get()->Defer([&level, entities, typeId]()
 				{
 					const ComponentInfo* pInfo = ComponentReflection::Find(typeId);
-					if (pInfo && level.IsValid(entity))
-						UnknownData::RemoveComponent(level.GetRegistry(), entity, *pInfo);
+					for (const ECS::Entity other : entities)
+					{
+						if (pInfo && level.IsValid(other))
+							UnknownData::RemoveComponent(level.GetRegistry(), other, *pInfo);
+					}
 				});
 		}
 		ImGui::PopID();
 	}
 
 	// Then what the level file had that this editor does not know.
-	for (const std::string& name : UnknownData::GetComponentNames(registry, entity))
+	for (const std::string& name : isSeveral ? std::vector<std::string>() : UnknownData::GetComponentNames(registry, entity))
 	{
 		ImGui::PushID(name.c_str());
 		ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
@@ -303,7 +334,10 @@ void RSE::Properties::DrawEntity(Level& level, ECS::Entity entity)
 	}
 
 	if (changedTransform)
-		TransformSystem::UpdateSubtree(registry, entity);
+	{
+		for (const ECS::Entity other : EntityGroup::GetTopmost(level, entities))
+			TransformSystem::UpdateSubtree(registry, other);
+	}
 
 	// Add Component
 	ImGui::Spacing();
@@ -318,26 +352,30 @@ void RSE::Properties::DrawEntity(Level& level, ECS::Entity entity)
 		bool any = false;
 		for (const ComponentInfo& info : ComponentReflection::GetAll())
 		{
-			if (!info.userAddable || registry.Has(entity, info.typeId))
+			if (!info.userAddable || !isAny([&](ECS::Entity other) { return !registry.Has(other, info.typeId); }))
 				continue;
 			any = true;
-			if (ImGui::MenuItem(info.name.c_str()))
+			if (!ImGui::MenuItem(info.name.c_str()))
+				continue;
+			for (const ECS::Entity other : entities)
 			{
-				void* pComponent = info.add(registry, entity);
+				if (registry.Has(other, info.typeId))
+					continue;
+				void* pComponent = info.add(registry, other);
 				if (info.typeId == ECS::GetComponentTypeId<CameraComponent>())
 					*static_cast<CameraComponent*>(pComponent) = MakeDefaultCamera(level.GetSettings().dimension);
 				else if (info.typeId == ECS::GetComponentTypeId<LightComponent>())
 					*static_cast<LightComponent*>(pComponent) = Editor::Get()->MakeDefaultLight(LightType::Point);
-				else if (info.typeId == ECS::GetComponentTypeId<TextComponent>() && !registry.Has<UIElementComponent>(entity))
+				else if (info.typeId == ECS::GetComponentTypeId<TextComponent>() && !registry.Has<UIElementComponent>(other))
 					*static_cast<TextComponent*>(pComponent) = Editor::Get()->MakeDefaultText();
 				else if (info.typeId == ECS::GetComponentTypeId<SoundComponent>())
 					*static_cast<SoundComponent*>(pComponent) = Editor::Get()->MakeDefaultSound();
 				else if (info.typeId == ECS::GetComponentTypeId<ColliderComponent>())
-					*static_cast<ColliderComponent*>(pComponent) = MakeDefaultCollider(registry, entity);
+					*static_cast<ColliderComponent*>(pComponent) = MakeDefaultCollider(registry, other);
 			}
 		}
 		if (!any)
-			ImGui::TextDisabled("The entity has every component.");
+			ImGui::TextDisabled(isSeveral ? "They have every component." : "The entity has every component.");
 		ImGui::EndPopup();
 	}
 	ImGui::PopID();
