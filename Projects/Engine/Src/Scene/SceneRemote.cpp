@@ -5,6 +5,7 @@
 #include "Scene/ComponentReflection.h"
 #include "Scene/LevelSerializer.h"
 #include "Scene/SceneManager.h"
+#include "Scene/UnknownData.h"
 
 #include <nlohmann/json.hpp>
 
@@ -140,6 +141,10 @@ namespace RS::SceneRemote
 					components[info.name] = ComponentReflection::ComponentToJson(info, pComponent);
 			}
 			result["components"] = std::move(components);
+
+			const std::vector<std::string> unknown = UnknownData::GetComponentNames(level.GetRegistry(), entity);
+			if (!unknown.empty())
+				result["unknownComponents"] = unknown;
 		}
 		return result;
 	}
@@ -233,7 +238,7 @@ namespace RS::SceneRemote
 
 		Register("scene.load_level",
 			"Replaces the open level with one loaded from a level file (path as for scene_save_level). Unsaved changes "
-			"are lost. Unknown components or fields are skipped and listed in 'warnings'.",
+			"are lost. Unknown components and fields are kept when saving, and listed in 'warnings'.",
 			R"({"type":"object","properties":{"path":{"type":"string"}},"required":["path"]})",
 			[](const json& params) -> json
 			{
@@ -346,7 +351,8 @@ namespace RS::SceneRemote
 			});
 
 		Register("scene.get_entity",
-			"One entity: name, layer, parent, children and all of its components with their field values.",
+			"One entity: name, layer, parent, children and all of its components with their field values. "
+			"'unknownComponents' names those this application does not know (kept when saving).",
 			R"({"type":"object","properties":{"entity":{"type":"integer"}},"required":["entity"]})",
 			[](const json& params) -> json
 			{
@@ -377,7 +383,7 @@ namespace RS::SceneRemote
 			});
 
 		Register("scene.remove_component",
-			"Removes a component from an entity. Name and Transform cannot be removed.",
+			"Removes a component from an entity, also one of its 'unknownComponents'. Name and Transform cannot be removed.",
 			R"({"type":"object","properties":{"entity":{"type":"integer"},"component":{"type":"string"}},"required":["entity","component"]})",
 			[](const json& params) -> json
 			{
@@ -386,10 +392,14 @@ namespace RS::SceneRemote
 				const std::string name = params.at("component").get<std::string>();
 				const ComponentInfo* pInfo = ComponentReflection::Find(name);
 				if (!pInfo)
-					throw std::runtime_error("Unknown component '" + name + "'.");
+				{
+					if (!UnknownData::RemoveUnknownComponent(level.GetRegistry(), entity, name))
+						throw std::runtime_error("Unknown component '" + name + "'.");
+					return json{ {"removed", true} };
+				}
 				if (!pInfo->userAddable)
 					throw std::runtime_error("Component '" + name + "' cannot be removed.");
-				return json{ {"removed", level.GetRegistry().Remove(entity, pInfo->typeId)} };
+				return json{ {"removed", UnknownData::RemoveComponent(level.GetRegistry(), entity, *pInfo)} };
 			});
 
 		Register("scene.move_entity",

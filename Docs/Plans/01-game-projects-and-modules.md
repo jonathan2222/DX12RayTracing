@@ -271,38 +271,38 @@ Each part builds, passes the tests and can be committed on its own.
 
 First, because it protects levels as soon as there are game components.
 
-- [ ] `UnknownDataComponent`, and reading and writing it in `LevelSerializer`.
-- [ ] Shared component removal, used by Properties and `scene.remove_component`.
-- [ ] Unknown components shown in Properties and in the remote commands.
-- [ ] One log warning per component name when loading.
-- [ ] The comment in `LevelSerializer.h` that says unknown data is skipped.
+- [x] `UnknownDataComponent`, and reading and writing it in `LevelSerializer`.
+- [x] Shared component removal, used by Properties and `scene.remove_component`.
+- [x] Unknown components shown in Properties and in the remote commands.
+- [x] One log warning per component name when loading.
+- [x] The comment in `LevelSerializer.h` that says unknown data is skipped.
 
 ### 2. Project file and paths
 
-- [ ] `Project::Load` and `Project::Apply`.
-- [ ] The `project` launch parameter. Add it at the end of `LaunchParams.h`: ids come from line numbers.
-- [ ] `RS_ENGINE_ROOT`, and the editor's folders set from it.
-- [ ] `PersistentData.cfg` and `imgui.ini` in the project.
-- [ ] The VMap test removed from `EditorMain.cpp`.
+- [x] `Project::Load` and `Project::Apply`.
+- [x] The `project` launch parameter. Add it at the end of `LaunchParams.h`: ids come from line numbers.
+- [x] `RS_ENGINE_ROOT`, and the editor's folders set from it.
+- [x] `PersistentData.cfg` and `imgui.ini` in the project.
+- [x] The VMap test removed from `EditorMain.cpp`.
 
 ### 3. Split the editor
 
-- [ ] `EditorLib`, `RunEditor`, and the small `Editor` executable. No change in behavior.
-- [ ] `EditorExecutable` in the premake helpers.
+- [x] `EditorLib`, `RunEditor`, and the small `Editor` executable. No change in behavior.
+- [x] `EditorExecutable` in the premake helpers.
 
 ### 4. Modules and Game1
 
-- [ ] `GameModule`, and `SceneManager::Init` and `Editor::Init` taking one.
-- [ ] Name clash check in `ComponentReflection`.
-- [ ] `Game1Module` with `PlayerComponent`, `Game1.rsproject`, `Game1Editor`.
-- [ ] Module check, start level, window title and project name in the menu bar.
-- [ ] `Main.level.json`, made in `Game1Editor`: a 2D level with a player sprite that has a `PlayerComponent`.
+- [x] `GameModule`, and `SceneManager::Init` and `Editor::Init` taking one.
+- [x] Name clash check in `ComponentReflection`.
+- [x] `Game1Module` with `PlayerComponent`, `Game1.rsproject`, `Game1Editor`.
+- [x] Module check, start level, window title and project name in the menu bar.
+- [x] `Main.level.json`, made in `Game1Editor`: a 2D level with a player sprite that has a `PlayerComponent`.
 
 ### 5. Tools and docs
 
-- [ ] `engine_launch` and `engine.info`.
-- [ ] `Docs/EngineMCP.md`, and the README's build section.
-- [ ] Status and Progress in the roadmap.
+- [x] `engine_launch` and `engine.info`.
+- [x] `Docs/EngineMCP.md`, and the README's build section.
+- [x] Status and Progress in the roadmap.
 
 ## Tests
 

@@ -476,11 +476,11 @@ namespace
 			});
 			tools.push_back({
 				{"name", "engine_launch"},
-				{"description", "Starts an application from the build output (Build/bin/<config>-windows-x86_64-x64/<app>/<app>.exe) in its project folder, waits until it accepts commands and connects to it. The application must already be built. It opens a window on the user's desktop and keeps running until engine_quit or the user closes it."},
+				{"description", "Starts an application from the build output (Build/bin/<config>-windows-x86_64-x64/<app>/<app>.exe) in its project folder (Projects/<app> or Projects/Games/<app>; for <game>Editor the game's folder), waits until it accepts commands and connects to it. The application must already be built. It opens a window on the user's desktop and keeps running until engine_quit or the user closes it."},
 				{"inputSchema", json::parse(R"({"type":"object","properties":{
-					"app":{"type":"string","description":"Sandbox, Game1 or Editor (any project under Projects/ works)."},
+					"app":{"type":"string","description":"Any built executable, for example Sandbox, Editor, Game1 or Game1Editor (the editor with Game1's components and project)."},
 					"config":{"type":"string","enum":["Debug","Release"],"description":"Default Release (profiling numbers of Debug builds are not representative)."},
-					"args":{"type":"array","items":{"type":"string"},"description":"Extra launch arguments, for example [\"-noSound\"] or [\"-stablePowerState\"]."},
+					"args":{"type":"array","items":{"type":"string"},"description":"Extra launch arguments, for example [\"-noSound\"], [\"-stablePowerState\"] or, for an editor, [\"-project\", \"<path to a .rsproject file>\"]."},
 					"waitSeconds":{"type":"integer","minimum":1,"description":"How long to wait for the application to start. Default 120."}
 				},"required":["app"]})")},
 			});
@@ -660,6 +660,19 @@ namespace
 			return JsonResult(result);
 		}
 
+		// The application's project folder. For "<game>Editor" the game's, and the repository root if there is none.
+		fs::path FindWorkingDir(const std::string& app) const
+		{
+			std::vector<fs::path> candidates = { m_Root / "Projects" / app, m_Root / "Projects" / "Games" / app };
+			const std::string suffix = "Editor";
+			if (app.size() > suffix.size() && app.ends_with(suffix))
+				candidates.push_back(m_Root / "Projects" / "Games" / app.substr(0, app.size() - suffix.size()));
+			for (const fs::path& candidate : candidates)
+				if (fs::is_directory(candidate))
+					return candidate;
+			return m_Root;
+		}
+
 		json Launch(const json& args)
 		{
 			const std::string app = args.value("app", std::string());
@@ -675,12 +688,7 @@ namespace
 			const fs::path exe = m_Root / "Build" / "bin" / (config + "-windows-x86_64-x64") / app / (app + ".exe");
 			if (!fs::exists(exe))
 				return TextResult(std::format("{} does not exist. Build {} ({}) first.", exe.string(), app, config), true);
-			fs::path workingDir;
-			for (const fs::path& candidate : { m_Root / "Projects" / app, m_Root / "Projects" / "Games" / app })
-				if (fs::is_directory(candidate))
-					workingDir = candidate;
-			if (workingDir.empty())
-				return TextResult(std::format("No project folder for {} under Projects/ or Projects/Games/.", app), true);
+			const fs::path workingDir = FindWorkingDir(app);
 
 			std::wstring commandLine = L"\"" + exe.wstring() + L"\"";
 			for (const json& arg : args.value("args", json::array()))

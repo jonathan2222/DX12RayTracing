@@ -28,7 +28,7 @@ The bridge's own tools:
 | Tool | Use |
 | --- | --- |
 | `engine_list_instances` | Running applications: port, app, pid, config, working directory, frame, and which one is connected. |
-| `engine_launch` | Starts `Build/bin/<config>-windows-x86_64-x64/<app>/<app>.exe` in its project folder (`Projects/<app>` or `Projects/Games/<app>`), waits until its main loop runs and connects. Arguments: `app`, `config` (`Release` by default), `args`, `waitSeconds`. |
+| `engine_launch` | Starts `Build/bin/<config>-windows-x86_64-x64/<app>/<app>.exe` in its project folder (`Projects/<app>` or `Projects/Games/<app>`; for `<game>Editor`, such as `Game1Editor`, the game's folder; else the repository root), waits until its main loop runs and connects. Arguments: `app`, `config` (`Release` by default), `args`, `waitSeconds`. |
 | `engine_connect` | Connects to an application by `port`, `pid` or `app`. Not needed when only one application runs: engine tools then connect by themselves. |
 | `engine_commands` | The connected application's commands with their parameter schemas. |
 | `engine_call` | Runs any engine command by its engine name (`profiler.stats`) with a `params` object. |
@@ -37,7 +37,7 @@ Engine commands (tool name = command name with `_` for `.`):
 
 | Command | What it returns or does |
 | --- | --- |
-| `engine.info` | App, pid, exe, working directory, config, frame, average FPS, window size and title, vsync. |
+| `engine.info` | App, pid, exe, working directory, config, frame, average FPS, window size and title, vsync, and the open project (`name` and `file`, null without one). |
 | `engine.wait_frames` | Answers after N more frames. |
 | `engine.quit` | Closes the application normally. The bridge answers when the process has exited. |
 | `console.execute` | Runs a command line in the engine console exactly as a user typing it (read or write a variable, call a function with arguments). Answers `ok` and the lines the command printed, each with a level (`info`, `warning`, `error`). |
@@ -58,7 +58,7 @@ Engine commands (tool name = command name with `_` for `.`):
 | `scene.get_tree` | The open level as trees: layers in draw order, each with its entities nested by parent (ids and names). |
 | `scene.component_types` | The components an entity can have, with their fields and field types. |
 | `scene.create_entity` / `scene.destroy_entity` / `scene.duplicate_entity` | Entities. `create_entity` takes `layer` or `parent` and `components` (`{"Sprite": {"Size": [64, 64]}}`). |
-| `scene.get_entity` / `scene.find_entity` | An entity's name, layer, parent, children and component field values. |
+| `scene.get_entity` / `scene.find_entity` | An entity's name, layer, parent, children and component field values. `unknownComponents` names components of the level file that this application does not know; they are kept when saving. |
 | `scene.set_components` / `scene.remove_component` | Set fields (adding missing components) or remove a component. Bad input changes nothing. |
 | `scene.move_entity` | Reparent, move to a layer, or reorder among siblings. |
 | `scene.create_layer` / `scene.update_layer` / `scene.destroy_layer` / `scene.new_level` | Layers (name, visible, locked, draw order) and a fresh level (2D or 3D). |
@@ -86,6 +86,7 @@ A typical session: `engine_launch` (Sandbox) → `profiler_frames` → `profiler
 | Argument | Effect |
 | --- | --- |
 | `-noRemoteControl` | The application does not listen. |
+| `-project <file>` | Editors only: open this `.rsproject` file instead of the editor's own. An editor without the module the project needs refuses it. |
 | `-remoteControlPort <port>` | Listen on this port instead of the first free one in 47600-47615. The bridge only probes that range. |
 
 The remote control is compiled out of Production builds (`RS_REMOTE_CONTROL_ENABLED`).

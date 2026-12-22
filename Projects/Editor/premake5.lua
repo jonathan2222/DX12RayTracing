@@ -1,5 +1,6 @@
-project "Editor"
-	kind "ConsoleApp"
+-- Everything in the editor except main(), so each game can have an editor with its own module (EditorExecutable).
+project "EditorLib"
+	kind "StaticLib"
 	language "C++"
 
 	-- Targets
@@ -15,6 +16,11 @@ project "Editor"
 	files { "%{wks.location}/Externals/ImGuizmo/src/ImGuizmo.h" }
 	externalincludedirs { "%{wks.location}/Externals/ImGuizmo/src" }
 
-	UseEngine()
+	-- Not UseEngine: a static library must not link the engine, or its contents could be merged in twice.
+	EngineIncludes()
+	DefineEngineRoot()
+
+-- The editor without a game.
+EditorExecutable("Editor", { GetFiles("Main/") }, {})
 
 project "*"

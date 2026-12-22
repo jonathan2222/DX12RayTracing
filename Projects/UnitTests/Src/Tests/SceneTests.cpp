@@ -8,10 +8,12 @@
 #include "Scene/Level.h"
 #include "Scene/LevelSerializer.h"
 #include "Scene/SceneManager.h"
+#include "Scene/UnknownData.h"
 
 #include <nlohmann/json.hpp>
 
 #include <filesystem>
+#include <fstream>
 
 using namespace RS;
 
@@ -320,7 +322,7 @@ TEST_CASE("Level save and load", "[Scene]")
 	// Saving the loaded level gives the same document.
 	CHECK(LevelSerializer::ToJson(copy) == document);
 
-	// Unknown components and fields, and values that do not fit, are skipped with warnings.
+	// Unknown components and fields are kept, and values that do not fit are dropped, with warnings.
 	nlohmann::json changed = document;
 	nlohmann::json& playerJson = changed["layers"][0]["entities"][0];
 	playerJson["components"]["Jetpack"] = { {"Fuel", 3} };
@@ -332,6 +334,11 @@ TEST_CASE("Level save and load", "[Scene]")
 	const ECS::Entity lenientPlayer = lenient.pLevel->GetLayers()[0].roots[0];
 	CHECK(lenient.pLevel->GetRegistry().Get<SpriteComponent>(lenientPlayer).size == SpriteComponent{}.size);
 	CHECK(lenient.pLevel->GetRegistry().Get<SpriteComponent>(lenientPlayer).color == glm::vec4(0.25f, 0.5f, 0.75f, 1.f));
+
+	const nlohmann::json lenientSaved = LevelSerializer::ToJson(*lenient.pLevel)["layers"][0]["entities"][0]["components"];
+	CHECK(lenientSaved["Jetpack"] == nlohmann::json{ {"Fuel", 3} });
+	CHECK(lenientSaved["Sprite"]["Sparkle"] == true);
+	CHECK(lenientSaved["Sprite"]["Size"].is_array()); // The default, not the value that did not fit.
 
 	// Broken files fail.
 	CHECK_FALSE(LevelSerializer::FromJson(nlohmann::json::array()));
@@ -355,6 +362,115 @@ TEST_CASE("Level save and load", "[Scene]")
 
 	CHECK(LevelSerializer::GetLevelNameFromPath("a/b/Main.level.json") == "Main");
 	CHECK(LevelSerializer::GetLevelNameFromPath("Other.json") == "Other");
+}
+
+namespace
+{
+	// "Root" with "Child", and what a build without some game's module does not know on both.
+	nlohmann::json MakeDocumentWithUnknownData()
+	{
+		Level level("Unknown");
+		const LayerId layer = level.CreateLayer("Default");
+		const ECS::Entity root = level.CreateEntity("Root", layer);
+		level.CreateEntity("Child", InvalidLayerId, root);
+		level.GetRegistry().Add<SpriteComponent>(root);
+
+		nlohmann::json document = LevelSerializer::ToJson(level);
+		nlohmann::json& rootJson = document["layers"][0]["entities"][0];
+		rootJson["components"]["Jetpack"] = { {"Fuel", 3}, {"Nozzles", { {{"Angle", 0.1}}, nullptr }} };
+		rootJson["components"]["Marker"] = "not an object";
+		rootJson["components"]["Sprite"]["Sparkle"] = { {"Rate", 0.1} };
+		rootJson["children"][0]["components"]["Jetpack"] = { {"Fuel", 7} };
+		rootJson["children"][0]["components"]["Transform"]["Pivot"] = { 1, 2 };
+		return document;
+	}
+}
+
+TEST_CASE("Unknown level data is kept", "[Scene]")
+{
+	ComponentReflection::RegisterBuiltIns();
+	const nlohmann::json document = MakeDocumentWithUnknownData();
+	LevelLoadResult loaded = LevelSerializer::FromJson(document);
+	REQUIRE(loaded);
+	Level& level = *loaded.pLevel;
+	ECS::Registry& registry = level.GetRegistry();
+	const ECS::Entity root = level.FindEntity("Root");
+
+	SECTION("Loading and saving gives the same document")
+	{
+		CHECK(loaded.warnings.size() == 5);
+		CHECK(loaded.warningSummary.size() == 4); // Both Jetpacks in one line.
+		CHECK(LevelSerializer::ToJson(level).dump() == document.dump());
+		CHECK(UnknownData::GetComponentNames(registry, root) == std::vector<std::string>{ "Jetpack", "Marker" });
+	}
+	SECTION("Unknown fields are kept next to edited ones")
+	{
+		registry.Get<SpriteComponent>(root).texture = "test.png";
+		const nlohmann::json sprite = LevelSerializer::ToJson(level)["layers"][0]["entities"][0]["components"]["Sprite"];
+		CHECK(sprite["Texture"] == "test.png");
+		CHECK(sprite["Sparkle"] == nlohmann::json{ {"Rate", 0.1} });
+	}
+	SECTION("Unknown fields go with their component")
+	{
+		const ComponentInfo& info = *ComponentReflection::Find("Sprite");
+		CHECK(UnknownData::RemoveComponent(registry, root, info));
+		CHECK_FALSE(UnknownData::RemoveComponent(registry, root, info));
+		CHECK_FALSE(LevelSerializer::ToJson(level)["layers"][0]["entities"][0]["components"].contains("Sprite"));
+		info.add(registry, root);
+		CHECK_FALSE(LevelSerializer::ToJson(level)["layers"][0]["entities"][0]["components"]["Sprite"].contains("Sparkle"));
+	}
+	SECTION("Unknown components can be removed")
+	{
+		CHECK(UnknownData::RemoveUnknownComponent(registry, root, "Jetpack"));
+		CHECK_FALSE(UnknownData::RemoveUnknownComponent(registry, root, "Jetpack"));
+		CHECK(UnknownData::GetComponentNames(registry, root) == std::vector<std::string>{ "Marker" });
+		CHECK_FALSE(LevelSerializer::ToJson(level)["layers"][0]["entities"][0]["components"].contains("Jetpack"));
+	}
+	SECTION("A duplicate has its own copy")
+	{
+		const ECS::Entity copy = level.DuplicateEntity(root);
+		REQUIRE(copy);
+		CHECK(UnknownData::RemoveUnknownComponent(registry, root, "Jetpack"));
+		CHECK(UnknownData::GetComponentNames(registry, copy) == std::vector<std::string>{ "Jetpack", "Marker" });
+		CHECK(UnknownData::GetComponentNames(registry, level.GetChildren(copy)[0]) == std::vector<std::string>{ "Jetpack" });
+	}
+}
+
+TEST_CASE("SceneManager keeps unknown data", "[Scene]")
+{
+	SceneManager* pScenes = SceneManager::Get();
+	pScenes->Init();
+	const nlohmann::json document = MakeDocumentWithUnknownData();
+	const std::filesystem::path path = std::filesystem::temp_directory_path() / "RSLevelTest3" / "Unknown.level.json";
+	std::filesystem::create_directories(path.parent_path());
+	std::ofstream(path) << document.dump();
+
+	// Opening the level is not a change.
+	REQUIRE(pScenes->LoadLevel(path.generic_string()));
+	CHECK_FALSE(pScenes->HasUnsavedChanges());
+
+	// Undo keeps it.
+	REQUIRE(pScenes->RestoreLevel(LevelSerializer::ToJson(*pScenes->GetActiveLevel()), path.generic_string(), ""));
+	CHECK_FALSE(pScenes->HasUnsavedChanges());
+
+	REQUIRE(pScenes->SaveActiveLevel());
+	std::ifstream file(path);
+	CHECK(nlohmann::json::parse(file) == document);
+	file.close();
+
+#if RS_REMOTE_CONTROL_ENABLED
+	const uint64 root = pScenes->GetActiveLevel()->FindEntity("Root").ToId();
+	nlohmann::json response = RemoteControl::ExecuteForTest("scene.get_entity", { {"entity", root} });
+	CHECK(response["result"]["unknownComponents"] == nlohmann::json{ "Jetpack", "Marker" });
+	CHECK_FALSE(response["result"]["components"].contains("Jetpack"));
+	response = RemoteControl::ExecuteForTest("scene.remove_component", { {"entity", root}, {"component", "Jetpack"} });
+	CHECK(response["result"]["removed"] == true);
+	response = RemoteControl::ExecuteForTest("scene.remove_component", { {"entity", root}, {"component", "Jetpack"} });
+	CHECK(response.contains("error"));
+#endif
+
+	pScenes->Release();
+	std::filesystem::remove_all(path.parent_path());
 }
 
 TEST_CASE("Level settings", "[Scene]")

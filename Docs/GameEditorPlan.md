@@ -48,7 +48,7 @@ These are the defaults this roadmap uses. Change them here if needed.
 | # | Step | Depends on | Size | Status |
 |---|---|---|---|---|
 | | **Part A: play a level** | | | |
-| 1 | [Game projects and modules](#1-game-projects-and-modules) | – | M | [Planned](Plans/01-game-projects-and-modules.md) |
+| 1 | [Game projects and modules](#1-game-projects-and-modules) | – | M | [Done](Plans/01-game-projects-and-modules.md) |
 | 2 | [Level runtime](#2-level-runtime) | 1 | M | Not started |
 | 3 | [Play, Pause and Stop](#3-play-pause-and-stop) | 2 | M | Not started |
 | 4 | [Camera component and Game view](#4-camera-component-and-game-view) | 3 | M | Not started |
@@ -418,4 +418,13 @@ Not needed for a first game. Each needs its own place in the roadmap, and its ow
 
 ## Progress
 
-Nothing has been implemented yet. Step 1 is planned.
+### Step 1: Game projects and modules (December 2026)
+
+**Built:** as [planned](Plans/01-game-projects-and-modules.md). `Game1Editor` opens `Game1.rsproject` with the `Player` component from `Game1Module`. Unknown components and fields are kept through load, undo and save.
+
+**Deviated**
+- The compiled-in paths use `RepositoryRoot` in `premake5-helper.lua`, not `%{wks.location}`: Premake makes that relative to the project inside defines. The unit tests' asset path had the same problem and is fixed.
+- The log joins all warnings per component name, also those about fields. `LevelLoadResult::warningSummary` holds them.
+- The active project is available as `Project::GetActive()`.
+
+**Left out:** nothing. A game's executable does not use the module or the project file until steps 5 and 6.

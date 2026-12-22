@@ -22,3 +22,4 @@ DEF_LAUNCH_PARAM(logInputCursor, 0, "With logInput, also log every cursor move. 
 DEF_LAUNCH_PARAM(noRemoteControl, 0, "Do not listen for remote control connections (EngineMCP).")
 DEF_LAUNCH_PARAM(logMaxAgeDays, 1, "Delete log files older than N days at startup (default 2, from Log/MaxAgeDays in the config). 0 keeps every log file.")
 DEF_LAUNCH_PARAM(remoteControlPort, 1, "Listen for remote control connections (EngineMCP) on this port instead of the first free one in 47600-47615.")
+DEF_LAUNCH_PARAM(project, 1, "Editor: open this project file (.rsproject) instead of the editor's own.")

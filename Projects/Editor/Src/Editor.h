@@ -11,6 +11,11 @@
 #include <functional>
 #include <optional>
 
+namespace RS
+{
+	class GameModule;
+}
+
 namespace RSE
 {
 	// What the user has selected in the editor: one entity, one layer, the level itself (its settings) or nothing.
@@ -41,8 +46,12 @@ namespace RSE
 
 		static Editor* Get();
 
-		void Init();
+		// 'pModule' (may be null) is the game's code. Opens the last level, or the project's start level.
+		void Init(RS::GameModule* pModule = nullptr);
 		void Release();
+
+		// Where the editor's own files for the active project go (layout, recent levels). Needs a project.
+		static std::string GetProjectDataFolder();
 
 		void Update();
 		void FixedUpdate();
@@ -141,7 +150,7 @@ namespace RSE
 		inline static const std::string m_sToastDemoWindowName = "Toast Demo";
 		inline static const std::string m_sImGuiDemoWindowName = "ImGui Demo";
 
-		inline static const std::string m_sPersistentDataPath = RS_PROJECT_NAME "/PersistentData.cfg";
+		static std::string GetPersistentDataPath();
 		RS::VMap m_PersistentData;
 
 		EditorSelection m_Selection;

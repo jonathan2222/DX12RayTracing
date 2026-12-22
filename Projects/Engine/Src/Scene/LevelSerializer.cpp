@@ -5,11 +5,13 @@
 #include "Scene/ComponentReflection.h"
 #include "Scene/Level.h"
 #include "Scene/Systems.h"
+#include "Scene/UnknownData.h"
 
 #include <nlohmann/json.hpp>
 
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <stdexcept>
 
@@ -27,13 +29,26 @@ namespace RS
 
 		json EntityToJson(Level& level, ECS::Entity entity)
 		{
-			json components = json::object();
+			// What this build does not know is written back as it was read. Known components and fields win over it.
+			const UnknownDataComponent* pUnknown = level.GetRegistry().TryGet<UnknownDataComponent>(entity);
+			json components = pUnknown ? pUnknown->components : json::object();
 			for (const ComponentInfo& info : ComponentReflection::GetAll())
 			{
-				if (!IsSavedComponent(info))
+				void* pComponent = level.GetRegistry().GetRaw(entity, info.typeId);
+				if (!pComponent)
 					continue;
-				if (void* pComponent = level.GetRegistry().GetRaw(entity, info.typeId))
-					components[info.name] = ComponentReflection::ComponentToJson(info, pComponent);
+
+				json fields = IsSavedComponent(info) ? ComponentReflection::ComponentToJson(info, pComponent) : json::object();
+				if (pUnknown && pUnknown->fields.contains(info.name))
+				{
+					for (const auto& [name, value] : pUnknown->fields[info.name].items())
+					{
+						if (!info.FindField(name))
+							fields[name] = value;
+					}
+				}
+				if (IsSavedComponent(info) || !fields.empty())
+					components[info.name] = std::move(fields);
 			}
 
 			json node{ {"name", level.GetEntityName(entity)}, {"components", std::move(components)} };
@@ -49,7 +64,7 @@ namespace RS
 			return node;
 		}
 
-		// Throws std::runtime_error for a broken structure. Adds warnings for what it skips.
+		// Throws std::runtime_error for a broken structure. Adds warnings for what it does not know or cannot use.
 		class Reader
 		{
 		public:
@@ -83,7 +98,32 @@ namespace RS
 				}
 			}
 
+			// The warnings, with those about components joined per component name: a level can have the same one for
+			// every entity.
+			std::vector<std::string> MakeSummary() const
+			{
+				std::vector<std::string> summary = m_StructureWarnings;
+				for (const auto& [name, issues] : m_ComponentIssues)
+				{
+					if (issues.unknownCount > 0)
+						summary.push_back("Unknown component '" + name + "' on " + std::to_string(issues.unknownCount) +
+							(issues.unknownCount == 1 ? " entity" : " entities") + "; kept when saving.");
+					if (issues.otherCount == 1)
+						summary.push_back(issues.firstOther);
+					else if (issues.otherCount > 1)
+						summary.push_back(std::to_string(issues.otherCount) + " warnings about component '" + name + "'. The first: " + issues.firstOther);
+				}
+				return summary;
+			}
+
 		private:
+			struct ComponentIssues
+			{
+				uint32 unknownCount = 0;	// Entities that have it, when the component is unknown.
+				uint32 otherCount = 0;		// Unknown fields and values that do not fit.
+				std::string firstOther;
+			};
+
 			void ReadEntity(Level& level, const json& node, LayerId layer, ECS::Entity parent, const std::string& where)
 			{
 				if (!node.is_object())
@@ -118,12 +158,14 @@ namespace RS
 				const ComponentInfo* pInfo = ComponentReflection::Find(name);
 				if (!pInfo)
 				{
-					Warn("Entity '" + entityName + "' (" + where + "): unknown component '" + name + "' skipped.");
+					m_Warnings.push_back("Entity '" + entityName + "' (" + where + "): unknown component '" + name + "' kept.");
+					++m_ComponentIssues[name].unknownCount;
+					level.GetRegistry().GetOrAdd<UnknownDataComponent>(entity).components[name] = fields;
 					return;
 				}
 				if (!fields.is_object())
 				{
-					Warn("Entity '" + entityName + "' (" + where + "): component '" + name + "' is not an object; skipped.");
+					WarnComponent(name, "Entity '" + entityName + "' (" + where + "): component '" + name + "' is not an object; skipped.");
 					return;
 				}
 
@@ -133,7 +175,8 @@ namespace RS
 					const FieldInfo* pField = pInfo->FindField(it.key());
 					if (!pField)
 					{
-						Warn("Entity '" + entityName + "': component '" + name + "' has no field '" + it.key() + "'; skipped.");
+						WarnComponent(name, "Entity '" + entityName + "': component '" + name + "' has no field '" + it.key() + "'; kept.");
+						level.GetRegistry().GetOrAdd<UnknownDataComponent>(entity).fields[name][it.key()] = it.value();
 						continue;
 					}
 					try
@@ -142,7 +185,7 @@ namespace RS
 					}
 					catch (const std::exception& e)
 					{
-						Warn("Entity '" + entityName + "', component '" + name + "': " + e.what() + " Kept the default.");
+						WarnComponent(name, "Entity '" + entityName + "', component '" + name + "': " + e.what() + " Kept the default.");
 					}
 				}
 			}
@@ -154,7 +197,7 @@ namespace RS
 					return fallback;
 				if (!it->is_string())
 				{
-					Warn(where + "." + key + " is not a string; using \"" + fallback + "\".");
+					WarnStructure(where + "." + key + " is not a string; using \"" + fallback + "\".");
 					return fallback;
 				}
 				return it->get<std::string>();
@@ -167,15 +210,29 @@ namespace RS
 					return fallback;
 				if (!it->is_boolean())
 				{
-					Warn(where + "." + key + " is not a boolean; using " + (fallback ? "true" : "false") + ".");
+					WarnStructure(where + "." + key + " is not a boolean; using " + (fallback ? "true" : "false") + ".");
 					return fallback;
 				}
 				return it->get<bool>();
 			}
 
-			void Warn(std::string message) { m_Warnings.push_back(std::move(message)); }
+			void WarnStructure(const std::string& message)
+			{
+				m_Warnings.push_back(message);
+				m_StructureWarnings.push_back(message);
+			}
+
+			void WarnComponent(const std::string& component, const std::string& message)
+			{
+				m_Warnings.push_back(message);
+				ComponentIssues& issues = m_ComponentIssues[component];
+				if (issues.otherCount++ == 0)
+					issues.firstOther = message;
+			}
 
 			std::vector<std::string>& m_Warnings;
+			std::vector<std::string> m_StructureWarnings;
+			std::map<std::string, ComponentIssues> m_ComponentIssues;
 		};
 
 		bool EndsWith(const std::string& text, const std::string& suffix)
@@ -246,10 +303,13 @@ namespace RS
 							std::string(LevelDimensionToString(pLevel->GetSettings().dimension)) + ".");
 				}
 			}
+			result.warningSummary = result.warnings;
 			if (document.contains("layers"))
 			{
 				Reader reader(result.warnings);
 				reader.ReadLayers(*pLevel, document["layers"]);
+				for (std::string& line : reader.MakeSummary())
+					result.warningSummary.push_back(std::move(line));
 			}
 
 			// World transforms are derived: compute them now so the level is complete before its first update.

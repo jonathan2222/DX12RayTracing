@@ -93,13 +93,23 @@ namespace RS
 		return nullptr;
 	}
 
-	ComponentInfo& ComponentReflection::AddOrReplace(const std::string& name, ECS::ComponentTypeId typeId)
+	ComponentInfo& ComponentReflection::AddOrReset(const std::string& name, ECS::ComponentTypeId typeId)
 	{
 		std::vector<ComponentInfo>& infos = GetInfos();
 		for (ComponentInfo& info : infos)
 		{
 			if (info.name == name || info.typeId == typeId)
 			{
+				if (info.name != name || info.typeId != typeId)
+				{
+					if (info.name == name)
+						RS_LOG_ERROR("The component name '{}' is already used by another type. The new one is not registered.", name);
+					else
+						RS_LOG_ERROR("The component type of '{}' is already registered as '{}'. The new name is not used.", name, info.name);
+					static ComponentInfo s_Discarded;
+					s_Discarded = ComponentInfo{};
+					return s_Discarded;
+				}
 				info = ComponentInfo{};
 				info.name = name;
 				info.typeId = typeId;

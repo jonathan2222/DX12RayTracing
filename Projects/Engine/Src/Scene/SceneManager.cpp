@@ -1,6 +1,7 @@
 #include "PreCompiled.h"
 #include "Scene/SceneManager.h"
 
+#include "Project/GameModule.h"
 #include "Scene/ComponentReflection.h"
 #include "Scene/SceneRemote.h"
 
@@ -12,13 +13,15 @@ RS::SceneManager* RS::SceneManager::Get()
 	return &s_Instance;
 }
 
-void RS::SceneManager::Init()
+void RS::SceneManager::Init(GameModule* pModule)
 {
 	if (m_Initialized)
 		return;
 	m_Initialized = true;
 
 	ComponentReflection::RegisterBuiltIns();
+	if (pModule)
+		pModule->RegisterComponents();
 	SceneRemote::RegisterCommands();
 }
 
@@ -57,7 +60,8 @@ bool RS::SceneManager::LoadLevel(const std::string& path, std::string* pError, s
 		return false;
 	}
 
-	for (const std::string& warning : result.warnings)
+	// Each of these becomes a toast in the editor, so not one per entity.
+	for (const std::string& warning : result.warningSummary)
 		RS_LOG_WARNING("Level '{}': {}", resolved, warning);
 
 	SetActiveLevel(std::move(result.pLevel), resolved);

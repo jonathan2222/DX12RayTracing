@@ -114,7 +114,9 @@ namespace RS
 			ComponentInfo& m_Info;
 		};
 
-		// Registers (or re-registers) a component type under 'name'.
+		// Registers a component type under 'name'. Again with the same type and name describes it anew. If the name or the
+		// type is already taken by another registration, that one stays: an error is logged and what the builder
+		// describes is discarded.
 		template<typename T>
 		static Builder<T> Register(const std::string& name);
 
@@ -138,13 +140,13 @@ namespace RS
 		static const char* GetTypeName(FieldType type);
 
 	private:
-		static ComponentInfo& AddOrReplace(const std::string& name, ECS::ComponentTypeId typeId);
+		static ComponentInfo& AddOrReset(const std::string& name, ECS::ComponentTypeId typeId);
 	};
 
 	template<typename T>
 	inline ComponentReflection::Builder<T> ComponentReflection::Register(const std::string& name)
 	{
-		ComponentInfo& info = AddOrReplace(name, ECS::GetComponentTypeId<T>());
+		ComponentInfo& info = AddOrReset(name, ECS::GetComponentTypeId<T>());
 		info.add = [](ECS::Registry& registry, ECS::Entity entity) -> void* { return &registry.GetOrAdd<T>(entity); };
 		return Builder<T>(info);
 	}

@@ -20,6 +20,7 @@
 #include "Audio/AudioSystem.h"
 #include "Profiler/Profiler.h"
 #include "Core/Remote/RemoteControl.h"
+#include "Project/Project.h"
 
 using namespace RS;
 
@@ -831,13 +832,15 @@ void RS::EngineLoop::InitConsoleCommands()
 #if RS_REMOTE_CONTROL_ENABLED
     RemoteControl::RegisterCommand({ "engine.info",
         "The running application: name, process id, executable, working directory, build configuration, frame number, "
-        "average FPS and frame time, window size and title, fullscreen and vsync.",
+        "average FPS and frame time, window size and title, fullscreen and vsync, and the open project (name and file, null without one).",
         R"({"type":"object","properties":{}})" },
         [this](const nlohmann::json&, RemoteControl::Reply reply)
         {
             std::shared_ptr<Display> pDisplay = Display::Get();
             char modulePath[MAX_PATH] = {};
             GetModuleFileNameA(nullptr, modulePath, MAX_PATH);
+            const Project* pProject = Project::GetActive();
+            const nlohmann::json project = pProject ? nlohmann::json{ {"name", pProject->name}, {"file", pProject->filePath} } : nlohmann::json(nullptr);
             reply.Ok({
                 {"app", std::filesystem::path(modulePath).stem().string()},
                 {"pid", (uint32)GetCurrentProcessId()},
@@ -848,6 +851,7 @@ void RS::EngineLoop::InitConsoleCommands()
 #else
                 {"config", "Release"},
 #endif
+                {"project", project},
                 {"frame", m_CurrentFrameNumber},
                 {"avgFps", m_FrameStats.frame.avgFPS},
                 {"avgFrameMs", m_FrameStats.frame.avgDTMs},

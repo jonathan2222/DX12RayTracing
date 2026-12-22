@@ -7,6 +7,7 @@
 #include "Scene/ComponentReflection.h"
 #include "Scene/SceneManager.h"
 #include "Scene/Systems.h"
+#include "Scene/UnknownData.h"
 #include "Render/MeshAsset.h"
 
 #include <filesystem>
@@ -166,10 +167,30 @@ void RSE::Properties::DrawEntity(Level& level, ECS::Entity entity)
 		if (!keep)
 		{
 			const ECS::ComponentTypeId typeId = info.typeId;
-			Editor::Get()->Defer([&level, entity, typeId]() { if (level.IsValid(entity)) level.GetRegistry().Remove(entity, typeId); });
+			Editor::Get()->Defer([&level, entity, typeId]()
+				{
+					const ComponentInfo* pInfo = ComponentReflection::Find(typeId);
+					if (pInfo && level.IsValid(entity))
+						UnknownData::RemoveComponent(level.GetRegistry(), entity, *pInfo);
+				});
 		}
 		ImGui::PopID();
 	}
+
+	// Then what the level file had that this editor does not know.
+	for (const std::string& name : UnknownData::GetComponentNames(registry, entity))
+	{
+		ImGui::PushID(name.c_str());
+		ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+		const bool open = ImGui::CollapsingHeader((name + "###Unknown").c_str(), ImGuiTreeNodeFlags_DefaultOpen);
+		if (open)
+			ImGui::TextWrapped("Not known to this editor. Kept when saving.");
+		ImGui::PopStyleColor();
+		if (open && ImGui::Button("Remove"))
+			Editor::Get()->Defer([&level, entity, name]() { if (level.IsValid(entity)) UnknownData::RemoveUnknownComponent(level.GetRegistry(), entity, name); });
+		ImGui::PopID();
+	}
+
 	if (changedTransform)
 		TransformSystem::UpdateSubtree(registry, entity);
 

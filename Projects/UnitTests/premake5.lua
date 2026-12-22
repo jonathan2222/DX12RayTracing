@@ -14,7 +14,7 @@ project "UnitTests"
 	defines
 	{
 		-- Absolute path to the engine assets, so the tests do not depend on the working directory.
-		"RS_TEST_ENGINE_ASSETS_PATH=\"%{wks.location}/Assets/\""
+		"RS_TEST_ENGINE_ASSETS_PATH=\"" .. RepositoryRoot .. "/Assets/\""
 	}
 
 	UseEngine()

@@ -1,0 +1,57 @@
+{
+	"format": "RSLevel",
+	"layers": [
+		{
+			"entities": [
+				{
+					"components": {
+						"Player": {
+							"Max Health": 100,
+							"Speed": 12.5
+						},
+						"Sprite": {
+							"Color": [
+								0.25,
+								0.75,
+								1.0,
+								1.0
+							],
+							"Size": [
+								100.0,
+								100.0
+							],
+							"Texture": "",
+							"Visible": true
+						},
+						"Transform": {
+							"Position": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Rotation": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						}
+					},
+					"name": "Player"
+				}
+			],
+			"locked": false,
+			"name": "Default",
+			"visible": true
+		}
+	],
+	"name": "Main",
+	"settings": {
+		"dimension": "2D"
+	},
+	"version": 1
+}

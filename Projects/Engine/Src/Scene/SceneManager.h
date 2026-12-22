@@ -9,11 +9,13 @@
 
 namespace RS
 {
+	class GameModule;
+
 	/*
 		Owns the level that is open. The editor edits it and a game plays it.
 
-		Init registers the built-in components (ComponentReflection) and the scene.* remote commands, which act on
-		the active level.
+		Init registers the built-in components (ComponentReflection), those of the game's module if there is one, and the
+		scene.* remote commands, which act on the active level.
 
 		Levels are saved to and loaded from JSON files (Scene/LevelSerializer.h). The manager remembers the file of the
 		active level and what was last saved, so callers can save again without asking for a path and warn before
@@ -24,7 +26,7 @@ namespace RS
 	public:
 		static SceneManager* Get();
 
-		void Init();
+		void Init(GameModule* pModule = nullptr);
 		void Release();
 
 		// Replaces the active level with an empty one. With 'addDefaultLayer', the level gets one layer, "Default".
@@ -32,7 +34,7 @@ namespace RS
 		Level* GetActiveLevel() { return m_pActiveLevel.get(); }
 
 		// Replaces the active level with the one in the file. On failure the active level stays and 'pError' says why.
-		// 'pWarnings' gets what was skipped (LevelSerializer). 'path' goes through LevelSerializer::ResolvePath.
+		// 'pWarnings' gets what was unknown or did not fit (LevelSerializer). 'path' goes through LevelSerializer::ResolvePath.
 		bool LoadLevel(const std::string& path, std::string* pError = nullptr, std::vector<std::string>* pWarnings = nullptr);
 		// Saves the active level to 'path' (LevelSerializer::ResolvePath), which becomes its file. An empty path saves
 		// to the level's current file. A level named "Untitled" takes the file's name.

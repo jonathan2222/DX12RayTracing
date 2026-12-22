@@ -62,15 +62,58 @@ function EngineLinks()
 	filter {}
 end
 
+-- The repository's absolute path with forward slashes, for defines. Not %{wks.location}: Premake makes a path that comes
+-- from a token relative to the project.
+RepositoryRoot = path.translate(_MAIN_SCRIPT_DIR, "/")
+
+-- So development builds find the engine's assets from any working directory.
+function DefineEngineRoot()
+	defines { "RS_ENGINE_ROOT=\"" .. RepositoryRoot .. "\"" }
+end
+
+-- For executables only. Static libraries use EngineIncludes.
 function UseEngine()
 	links "Engine"
 	EngineIncludes()
+	DefineEngineRoot()
 
 	filter {"system:windows"}
 		--D:\Dev\Projects\C++\DirectX\DX12Projects\RayTracingProject\Projects\Sandbox
 		postbuildcommands {"xcopy /y /d %{dllDir.dxc}dxil.dll %{wks.location}Build\\bin\\" .. outputdir .. "\\%{prj.name}\\"}
 		postbuildcommands {"xcopy /y /d %{dllDir.dxc}dxcompiler.dll %{wks.location}Build\\bin\\" .. outputdir .. "\\%{prj.name}\\"}
 	filter {}
+end
+
+-- An editor executable: 'sourceFiles' has its main(), which calls RSE::RunEditor (Projects/Editor/Src/EditorApp.h).
+-- 'libraries' are linked too, for example the game's module. The project stays selected, to add settings to it.
+function EditorExecutable(name, sourceFiles, libraries)
+	project(name)
+	kind "ConsoleApp"
+	language "C++"
+
+	targetdir ("%{wks.location}/Build/bin/" .. outputdir .. "/%{prj.name}")
+	objdir ("%{wks.location}/Build/obj/" .. outputdir .. "/%{prj.name}")
+
+	files(sourceFiles)
+	includedirs { "%{wks.location}/Projects/Editor/Src" }
+
+	links { "EditorLib" }
+	links(libraries)
+	UseEngine()
+end
+
+-- The static library "<name>Module" with a game's code (RS::GameModule), from the folder Module/ next to the calling
+-- script. The project stays selected, to add settings to it.
+function GameModuleProject(name)
+	project(name .. "Module")
+	kind "StaticLib"
+	language "C++"
+
+	targetdir ("%{wks.location}/Build/bin/" .. outputdir .. "/%{prj.name}")
+	objdir ("%{wks.location}/Build/obj/" .. outputdir .. "/%{prj.name}")
+
+	files { GetFiles("Module/") }
+	EngineIncludes()
 end
 
 function GetFiles(path)

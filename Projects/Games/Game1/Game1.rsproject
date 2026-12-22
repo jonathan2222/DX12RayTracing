@@ -1,0 +1,8 @@
+{
+	"format": "RSProject",
+	"version": 1,
+	"name": "Game1",
+	"module": "Game1",
+	"assets": "Assets",
+	"startLevel": "Main.level.json"
+}

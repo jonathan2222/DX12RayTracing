@@ -32,9 +32,11 @@
 	Components and fields use the names of ComponentReflection, so every reflected component is saved without code
 	here. Components that are not reflected (the world transform, the hierarchy) are derived and not saved.
 
-	Loading is lenient where it can be: an unknown component, an unknown field or a value that does not fit is skipped
-	with a warning (the field keeps its default), so a level still opens after a component changes. Missing settings
-	keep their defaults. A file that is not a level, or whose structure is broken, fails to load and changes nothing.
+	Loading is lenient where it can be, with a warning, so a level still opens after a component changes or without the
+	game module that has it. Unknown components and unknown fields are kept on the entity (Scene/UnknownData.h) and
+	saved again unchanged. A value that does not fit its field is dropped, and the field gets its default. Missing
+	settings keep their defaults. A file that is not a level, or whose structure is broken, fails to load and changes
+	nothing.
 */
 
 #include <nlohmann/json_fwd.hpp>
@@ -51,7 +53,8 @@ namespace RS
 	{
 		std::unique_ptr<Level>		pLevel;		// Null when loading failed.
 		std::string					error;		// Why it failed.
-		std::vector<std::string>	warnings;	// What was skipped.
+		std::vector<std::string>	warnings;	// What was unknown (and kept) or did not fit (and was dropped).
+		std::vector<std::string>	warningSummary;	// The same with one line per component name, for the log.
 
 		explicit operator bool() const { return pLevel != nullptr; }
 	};

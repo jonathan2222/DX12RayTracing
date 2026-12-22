@@ -11,12 +11,14 @@ project "Game1"
 
     --includedirs { "Src" }
 
-	defines
-	{
-		"RS_LOG_FILE_PATH=\"./Debug/Tmp/\"",
-		"RS_ASSETS_PATH=\"./Assets/\""
-	}
-
 	UseEngine()
+
+-- Game1's components for levels made in the editor. The game above does not use it yet.
+GameModuleProject("Game1")
+
+-- The editor with Game1's module, which opens Game1.rsproject.
+EditorExecutable("Game1Editor", { GetFiles("EditorMain/") }, { "Game1Module" })
+	includedirs { "Module" }
+	defines { "RS_DEFAULT_PROJECT=\"" .. RepositoryRoot .. "/Projects/Games/Game1/Game1.rsproject\"" }
 
 project "*"

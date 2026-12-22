@@ -14,6 +14,7 @@
 #include "Windows/HistoryWindow.h"
 #include "Windows/EditorWidgets.h"
 #include "Profiler/Profiler.h"
+#include "Project/Project.h"
 #include "Render/Renderer.h"
 #include "Core/Remote/RemoteControl.h"
 #include "Scene/LevelSerializer.h"
@@ -25,13 +26,25 @@
 #include <filesystem>
 #include <nlohmann/json.hpp>
 
+namespace
+{
+    // The editor's saved paths must not depend on the folder it was started from. Empty stays empty.
+    std::string ToAbsolutePath(const std::string& path)
+    {
+        if (path.empty())
+            return path;
+        std::error_code ec;
+        return std::filesystem::absolute(path, ec).lexically_normal().generic_string();
+    }
+}
+
 RSE::Editor* RSE::Editor::Get()
 {
     static std::unique_ptr<Editor> pEditor(new Editor());
     return pEditor.get();
 }
 
-void RSE::Editor::Init()
+void RSE::Editor::Init(RS::GameModule* pModule)
 {
     LoadPersistentData();
 
@@ -68,12 +81,16 @@ void RSE::Editor::Init()
     );
     pConsole->SetArgSuggestions("Editor.CloseAllWindows", { "-a" });
 
-    // The level being edited: the one open when the editor last closed, or a new one.
+    // The level being edited: the one open when the editor last closed, the project's start level, or a new one.
     RS::SceneManager* pScene = RS::SceneManager::Get();
-    pScene->Init();
+    pScene->Init(pModule);
     LoadRecentLevels();
     const std::string lastLevel = m_PersistentData["Level"].Fetch("LastPath", "");
-    if (lastLevel.empty() || !std::filesystem::exists(lastLevel) || !pScene->LoadLevel(lastLevel))
+    const RS::Project* pProject = RS::Project::GetActive();
+    bool opened = !lastLevel.empty() && std::filesystem::exists(lastLevel) && pScene->LoadLevel(lastLevel);
+    if (!opened && pProject && !pProject->startLevel.empty())
+        opened = pScene->LoadLevel(pProject->startLevel);
+    if (!opened)
         pScene->NewLevel("Untitled");
     m_LevelGeneration = pScene->GetLevelGeneration();
     RegisterRemoteCommands();
@@ -93,7 +110,7 @@ void RSE::Editor::Release()
     for (EditorWindow* pWindow : m_EditorWindows)
         m_PersistentData["Windows"][pWindow->GetName()]["Active"] = pWindow->GetEnable();
     // Reopen this level next time (none if it was never saved).
-    m_PersistentData["Level"]["LastPath"] = RS::SceneManager::Get()->GetActiveLevelPath();
+    m_PersistentData["Level"]["LastPath"] = ToAbsolutePath(RS::SceneManager::Get()->GetActiveLevelPath());
     SaveRecentLevels();
     SavePersistentData();
 
@@ -391,8 +408,8 @@ void RSE::Editor::RenderMenuBar()
 
 void RSE::Editor::RenderLevelStatus()
 {
-    // "Main *   Main.level.json" at the right end of the menu bar: the level's name in bold, with '*' and in another
-    // color while it has unsaved changes, then its file.
+    // "Game1   Main *   Main.level.json" at the right end of the menu bar: the project (if one is open), the level's
+    // name in bold, with '*' and in another color while it has unsaved changes, then its file.
     RS::Level* pLevel = GetLevel();
     if (!pLevel)
         return;
@@ -402,11 +419,20 @@ void RSE::Editor::RenderLevelStatus()
     const std::string file = path.empty() ? "(not saved)" : std::filesystem::path(path).filename().string();
 
     const ImGuiStyle& style = ImGui::GetStyle();
-    const float width = ImGui::CalcTextSize(name.c_str()).x + 1.f + style.ItemSpacing.x * 2.f + ImGui::CalcTextSize(file.c_str()).x;
+    const RS::Project* pProject = RS::Project::GetActive();
+    const float projectWidth = pProject ? ImGui::CalcTextSize(pProject->name.c_str()).x + style.ItemSpacing.x * 2.f : 0.f;
+    const float width = projectWidth + ImGui::CalcTextSize(name.c_str()).x + 1.f + style.ItemSpacing.x * 2.f + ImGui::CalcTextSize(file.c_str()).x;
     const float x = ImGui::GetWindowContentRegionMax().x - width - style.ItemSpacing.x;
     if (x > ImGui::GetCursorPosX())
         ImGui::SetCursorPosX(x);
 
+    if (pProject)
+    {
+        ImGui::TextUnformatted(pProject->name.c_str());
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", pProject->filePath.c_str());
+        ImGui::SameLine(0.f, style.ItemSpacing.x * 2.f);
+    }
     Widgets::TextBold(name, m_HasUnsavedChanges ? Widgets::UnsavedChangesColor() : style.Colors[ImGuiCol_Text]);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", m_HasUnsavedChanges ? "Unsaved changes (Ctrl+S to save)." : "No unsaved changes.");
@@ -630,15 +656,14 @@ void RSE::Editor::OnLevelFileChanged()
     if (activePath.empty())
         return;
 
-    std::error_code ec;
-    const std::string path = std::filesystem::absolute(activePath, ec).lexically_normal().generic_string();
+    const std::string path = ToAbsolutePath(activePath);
     std::erase(m_RecentLevels, path);
     m_RecentLevels.insert(m_RecentLevels.begin(), path);
     if (m_RecentLevels.size() > s_MaxRecentLevels)
         m_RecentLevels.resize(s_MaxRecentLevels);
 
     // Saved right away, so a crash still reopens this level.
-    m_PersistentData["Level"]["LastPath"] = activePath;
+    m_PersistentData["Level"]["LastPath"] = path;
     SaveRecentLevels();
     SavePersistentData();
 }
@@ -1072,17 +1097,25 @@ void RSE::Editor::RenderToastDemo()
     ImGui::End();
 }
 
+std::string RSE::Editor::GetProjectDataFolder()
+{
+    return RS::Engine::GetTempFilePath() + "Editor/";
+}
+
+std::string RSE::Editor::GetPersistentDataPath()
+{
+    // Each project has its own. Without one it is in the user's documents.
+    if (RS::Project::GetActive())
+        return GetProjectDataFolder() + "PersistentData.cfg";
+    return RS::CorePlatform::GetTemporaryDirectoryPath() + RS_PROJECT_NAME "/PersistentData.cfg";
+}
+
 void RSE::Editor::LoadPersistentData()
 {
-    std::string filePath = RS::CorePlatform::GetTemporaryDirectoryPath();
-    filePath += m_sPersistentDataPath;
-
-    m_PersistentData = RS::VMap::ReadFromDisk(filePath);
+    m_PersistentData = RS::VMap::ReadFromDisk(GetPersistentDataPath());
 }
 
 void RSE::Editor::SavePersistentData()
 {
-    std::string filePath = RS::CorePlatform::GetTemporaryDirectoryPath();
-    filePath += m_sPersistentDataPath;
-    RS::VMap::WriteToDisk(m_PersistentData, filePath, true);
+    RS::VMap::WriteToDisk(m_PersistentData, GetPersistentDataPath(), true);
 }
