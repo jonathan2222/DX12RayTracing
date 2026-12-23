@@ -20,10 +20,12 @@ The paths to the engine's assets and to a game's project are compiled in, so run
 - **\<Game\>.rsproject**: name, module, asset folder, start level, icon and window (see `Projects/Engine/Src/Project/Project.h`). File > Project Settings in the editor changes it.
 - **Module/**: a static library that registers the game's components and systems (`RS::GameModule`).
 - **EditorMain/**: `main()` of the game's editor.
-- **PlayerMain/**: `main()` of the game itself, such as **Game1Player**, which plays the start level without the editor.
+- **PlayerMain/**: `main()` of the game itself, such as **Game1**, which plays the start level without the editor.
 
 `Projects/Games/Game1` is the example. Its premake script makes the projects with `GameModuleProject`, `EditorExecutable` and `GameExecutable`.
 Use `-project <file>` to open another project file, and `-level <file>` to open another level.
+
+**[Docs/MakingAGame.md](Docs/MakingAGame.md)** explains step by step how to make a game.
 
 **A new game:** File > New Game in any editor copies `Tools/GameTemplate` to `Projects/Games/<Name>`, runs Premake and compiles the game's editor.
 

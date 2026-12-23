@@ -26,13 +26,20 @@ namespace Game1
 						.Tooltip("Seconds. The player stands still and is not drawn.")
 					.Field("Attack Damage", &PlayerComponent::attackDamage, FieldHint::None, 1.f).Range(0.f)
 					.Field("Move Speed", &PlayerComponent::moveSpeed, FieldHint::None, 1.f).Range(0.f)
-						.Tooltip("World units per second, with the keyboard or a gamepad.");
+						.Tooltip("World units per second, with the keyboard or a gamepad.")
+					.Group("Sounds")
+					.Field("Kill Sound", &PlayerComponent::killSound).Tooltip("An entity with a Sound.")
+					.Field("Pickup Sound", &PlayerComponent::pickupSound).Tooltip("An entity with a Sound.")
+					.Field("Game Over Sound", &PlayerComponent::gameOverSound).Tooltip("An entity with a Sound.");
 				ComponentReflection::Register<HealthComponent>("Health")
-					.Field("Health", &HealthComponent::health, FieldHint::None, 1.f);
+					.Field("Health", &HealthComponent::health, FieldHint::None, 1.f)
+					.Field("Full Health", &HealthComponent::fullHealth, FieldHint::None, 1.f).Range(1.f).Tooltip("Bits do not heal above it.");
 				ComponentReflection::Register<EnemyComponent>("Enemy")
-					.Field("Attack", &EnemyComponent::attack, FieldHint::None, 1.f).Tooltip("What it costs the player to hit it.")
-					.Field("Bits", &EnemyComponent::bits).Range(0, 1000).Tooltip("How many it leaves when it dies.");
+					.Field("Attack", &EnemyComponent::attack, FieldHint::None, 1.f).Tooltip("What it costs the player to hit it without killing it.")
+					.Field("Bits", &EnemyComponent::bits).Range(0, 1000).Tooltip("How many it leaves when it dies.")
+					.Asset("Bit", &EnemyComponent::bit, RS::AssetKind::Prefab).Tooltip("What each of them is.");
 				ComponentReflection::Register<BitComponent>("Bit")
+					.Field("Heal", &BitComponent::heal, FieldHint::None, 0.1f).Tooltip("The health the player gets for it.")
 					.Field("Pickup Speed", &BitComponent::pickupSpeed, FieldHint::None, 1.f).Range(0.f)
 						.Tooltip("It cannot be picked up while it is faster.");
 				ComponentReflection::Register<VelocityComponent>("Velocity")
@@ -44,16 +51,29 @@ namespace Game1
 					.Field("Health", &HudComponent::health).Tooltip("A Text.")
 					.Field("Bits", &HudComponent::bits).Tooltip("A Text.")
 					.Field("Health Bar", &HudComponent::healthBar).Tooltip("A UI Progress Bar.")
-					.Field("Full Health", &HudComponent::fullHealth, FieldHint::None, 1.f).Range(1.f).Tooltip("What the bar shows as full.")
+
 					.Field("Game Over", &HudComponent::gameOver).Tooltip("A UI Element that is shown when the player is dead.")
-					.Field("Result", &HudComponent::result).Tooltip("A Text for the score when the game is over.");
+					.Field("Result", &HudComponent::result).Tooltip("A Text for the score when the game is over.")
+					.Field("Best", &HudComponent::best).Tooltip("A Text for the best score when the game is over.");
 				ComponentReflection::Register<MenuComponent>("Menu")
 					.Asset("Play Level", &MenuComponent::playLevel, RS::AssetKind::Level)
 						.Tooltip("Where the buttons with the action \"Play\" go, with a new score. None: this level, from its beginning.")
-					.Asset("Menu Level", &MenuComponent::menuLevel, RS::AssetKind::Level).Tooltip("Where the buttons with the action \"Menu\" go.");
+					.Asset("Menu Level", &MenuComponent::menuLevel, RS::AssetKind::Level).Tooltip("Where the buttons with the action \"Menu\" go.")
+					.Field("Pause Menu", &MenuComponent::isPauseMenu)
+						.Tooltip("Its UI Element is shown while the game is paused, with the input action \"Pause\".")
+					.Group("Texts")
+					.Field("Music", &MenuComponent::music).Tooltip("A Text that says whether the music is on. The button's action is \"Music\".")
+					.Field("Sounds", &MenuComponent::sounds).Tooltip("A Text that says whether the sounds are on. The button's action is \"Sounds\".")
+					.Field("Best", &MenuComponent::best).Tooltip("A Text for the best score.");
 				ComponentReflection::Register<EnemySpawnerComponent>("Enemy Spawner")
 					.Field("Interval", &EnemySpawnerComponent::interval, FieldHint::None, 0.01f).Range(0.f)
 						.Tooltip("Seconds between enemies. 0: none.")
+					.Field("Final Interval", &EnemySpawnerComponent::finalInterval, FieldHint::None, 0.01f).Range(0.f)
+						.Tooltip("What the interval slowly becomes. 0: it stays.")
+					.Field("Ramp Time", &EnemySpawnerComponent::rampTime, FieldHint::None, 1.f).Range(0.f)
+						.Tooltip("Seconds until the final interval is reached.")
+					.Field("Start After", &EnemySpawnerComponent::startAfter, FieldHint::None, 1.f).Range(0.f)
+						.Tooltip("Seconds without enemies when the level starts.")
 					.Field("Distance", &EnemySpawnerComponent::distance, FieldHint::None, 1.f).Range(0.f)
 						.Tooltip("They come from a circle this large around the spawner. It should be outside the picture.")
 					.Asset("Enemies", &EnemySpawnerComponent::enemies, RS::AssetKind::Prefab)

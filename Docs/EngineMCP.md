@@ -114,7 +114,7 @@ A typical session: `engine_launch` (Sandbox) → `profiler_frames` → `profiler
 | Argument | Effect |
 | --- | --- |
 | `-noRemoteControl` | The application does not listen. |
-| `-project <file>` | Editors and game players (`Game1Player`): open this `.rsproject` file instead of the program's own. A program without the module the project needs refuses it. |
+| `-project <file>` | Editors and games (`Game1`): open this `.rsproject` file instead of the program's own. A program without the module the project needs refuses it. |
 | `-level <file>` | Editors and game players: open this level instead of the last one or the project's start level. A relative path is in the `Levels` folder. |
 | `-userFolder <folder>` | Game players: keep the settings and the log there instead of in the usual folder. |
 | `-packShaders <file>` | Game players: write every shader that was compiled to this file at the end. Build Game uses it. |

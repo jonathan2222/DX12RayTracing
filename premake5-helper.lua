@@ -109,7 +109,7 @@ end
 
 -- A game without the editor: 'sourceFiles' has its main(), which calls RS::RunGame (Projects/Engine/Src/Project/GameApp.h).
 -- 'libraries' and 'projectFile' are as for EditorExecutable. The project stays selected, to add settings to it.
--- Build Game in the editor makes a packaged game of the Production build of "<Module>Player".
+-- Build Game in the editor makes a packaged game of the Production build of "<Module>".
 function GameExecutable(name, sourceFiles, libraries, projectFile)
 	project(name)
 	kind "ConsoleApp"

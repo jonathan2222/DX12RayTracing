@@ -35,6 +35,8 @@ void Config::Load()
 
 void Config::Save()
 {
+	if (m_FilePath.empty())
+		return; // Not initialized.
 	RS::VMap::FileIOErrorCode errorCode;
 	std::optional<std::string> errorMessage;
 	VMap::WriteToDisk(Map, m_FilePath, true, errorMessage, errorCode);

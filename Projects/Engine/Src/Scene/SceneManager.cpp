@@ -190,6 +190,7 @@ void RS::SceneManager::ReplaceLevel(std::unique_ptr<Level> pLevel)
 	if (m_pActiveLevel && m_pActiveLevel->IsPlaying())
 		RunSystems([this]() { m_pActiveLevel->Stop(); });
 	m_pActiveLevel = std::move(pLevel);
+	m_IsTimeStopped = false;
 	++m_LevelGeneration;
 }
 
@@ -316,6 +317,9 @@ void RS::SceneManager::StartPlaying()
 	m_RequestedLevel.reset();
 	m_IsQuitRequested = false;
 	m_GameState.Clear();
+	m_VolumesBeforePlay.clear();
+	for (size_t i = 0; i < (size_t)SoundGroup::Count; ++i)
+		m_VolumesBeforePlay.push_back(AudioSystem::Get()->GetGroupVolume((SoundGroup)i));
 	StartActiveLevel();
 }
 
@@ -336,8 +340,11 @@ void RS::SceneManager::EndPlay()
 	if (m_pActiveLevel)
 		RunSystems([this]() { m_pActiveLevel->Stop(); });
 	m_IsPlaying = false;
+	m_IsTimeStopped = false;
 	SetPaused(false);
 	AudioSystem::Get()->StopGameSounds();
+	for (size_t i = 0; i < m_VolumesBeforePlay.size(); ++i)
+		AudioSystem::Get()->SetGroupVolume((SoundGroup)i, m_VolumesBeforePlay[i]);
 	AudioSystem::Get()->ReleaseUnusedFiles(); // They may be changed before the next play.
 	m_RequestedLevel.reset();
 	m_IsQuitRequested = false;
@@ -395,7 +402,7 @@ void RS::SceneManager::FixedUpdate(float fixedDeltaTime)
 	if (!m_IsPlaying || m_IsPaused || !m_pActiveLevel)
 		return;
 	StartActiveLevel(); // A level opened since the last update.
-	if (!m_IsPaused)
+	if (!m_IsPaused && !m_IsTimeStopped)
 		RunSystems([&]() { m_pActiveLevel->FixedUpdate(fixedDeltaTime); });
 }
 
@@ -417,11 +424,15 @@ void RS::SceneManager::Update(float deltaTime, float fixedFraction)
 {
 	if (m_pActiveLevel && !m_IsPaused)
 		StartActiveLevel();
+	if (!m_IsTimeStopped)
+		m_FixedFraction = fixedFraction;
 	if (m_pActiveLevel)
 		RunSystems([&]()
 			{
 				if (m_IsPaused)
 					m_pActiveLevel->UpdatePaused();
+				else if (m_IsTimeStopped)
+					m_pActiveLevel->UpdateStopped(deltaTime, m_FixedFraction);
 				else
 					m_pActiveLevel->Update(deltaTime, fixedFraction);
 			});

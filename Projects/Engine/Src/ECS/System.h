@@ -31,6 +31,8 @@ namespace RS::ECS
 		bool		isPlaying = false;	// False while editing a level in the editor, and while paused.
 		Level*		pLevel = nullptr;	// The level being updated. Null only for a scheduler used without one.
 		float		fixedFraction = 1.f;	// In Update: how far this frame is between the last fixed update (0) and the next (1).
+		float		frameTime = 0.f;	// In Update: as deltaTime, but it goes on while the game's time is stopped
+										// (SceneManager::SetTimeStopped). For menus.
 	};
 
 	/*

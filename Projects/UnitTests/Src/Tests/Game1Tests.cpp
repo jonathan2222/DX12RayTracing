@@ -2,6 +2,8 @@
 
 #include "TestEnvironment.h"
 #include "Components.h"
+#include "Audio/AudioSystem.h"
+#include "Core/Config.h"
 #include "Core/Engine.h"
 #include "Core/Input.h"
 #include "Core/InputActions.h"
@@ -30,6 +32,7 @@ namespace
 		GameScope()
 		{
 			Engine::SetDataFilePath(std::string(RS_TEST_ENGINE_ASSETS_PATH) + "../Projects/Games/Game1/Assets/"); // Its prefabs.
+			Config::Map = VMap(); // What the player kept.
 			Input::ResetState();
 			Input::Get()->SetView(glm::vec2(0.f), glm::vec2(1920.f, 1080.f));
 			MoveMouse(glm::vec2(0.f));
@@ -49,6 +52,7 @@ namespace
 		{
 			pScenes->Release();
 			Input::ResetState();
+			Config::Map = VMap();
 			Engine::SetDataFilePath(previousData);
 		}
 
@@ -146,6 +150,8 @@ TEST_CASE("Game1: attacks", "[Game1]")
 	// One hit per attack.
 	scope.Run(1.7f);
 	CHECK(registry.Get<HealthComponent>(touched).health == 50.f);
+	CHECK(registry.Get<TransformComponent>(touched).scale.x < 0.9f); // One can see that it is hurt.
+	CHECK(registry.Get<TransformComponent>(distant).scale.x == 1.f);
 	CHECK(registry.Get<HealthComponent>(distant).health == 100.f);
 	CHECK(scope.GetHealth() == 90.f);
 	CHECK(scope.GetScore().kills == 0);
@@ -156,11 +162,11 @@ TEST_CASE("Game1: attacks", "[Game1]")
 	CHECK(registry.Get<SpriteComponent>(touched).color == red);
 	scope.MoveMouse(glm::vec2(0.f));
 
-	// The second hit kills it. Its bits fly off, slow down, and are picked up.
+	// The second hit kills it, which costs nothing. Its bits fly off, slow down, and are picked up.
 	scope.Run(1.5f);
 	CHECK_FALSE(scope.GetLevel().IsValid(touched));
 	CHECK(scope.GetScore().kills == 1);
-	CHECK(scope.GetHealth() == 80.f);
+	CHECK(scope.GetHealth() == 90.f);
 	CHECK(scope.Count<BitComponent>() == 5);
 	CHECK(scope.GetScore().bits == 0);
 	scope.MoveMouse(glm::vec2(-600.f, 0.f));
@@ -175,6 +181,37 @@ TEST_CASE("Game1: attacks", "[Game1]")
 	CHECK(scope.Count<BitComponent>() == 0);
 	CHECK(scope.GetScore().bits == 5);
 	CHECK(scope.GetScore().kills == 1);
+	CHECK(scope.GetHealth() == 100.f); // 90 and 2 for each.
+}
+
+TEST_CASE("Game1: bits heal up to full health", "[Game1]")
+{
+	GameScope scope;
+	scope.GetRegistry().Get<HealthComponent>(scope.GetLevel().FindEntity("Player")).health = 97.f;
+	for (int i = 0; i < 5; ++i)
+	{
+		const ECS::Entity bit = scope.GetLevel().CreateEntity("Bit", scope.layer);
+		scope.GetRegistry().Add<SpriteComponent>(bit);
+		scope.GetRegistry().Add<BitComponent>(bit);
+	}
+	scope.Play();
+	scope.Run(0.1f);
+	CHECK(scope.GetScore().bits == 5);
+	CHECK(scope.GetHealth() == 100.f);
+}
+
+TEST_CASE("Game1: the player shows when it attacks", "[Game1]")
+{
+	GameScope scope;
+	scope.Play();
+	const auto getAlpha = [&]() { return scope.GetRegistry().Get<SpriteComponent>(scope.player).color.a; };
+	const float start = getAlpha();
+	CHECK(start < 0.4f);
+	scope.Run(0.75f);
+	const float middle = getAlpha();
+	CHECK(middle > start + 0.2f);
+	scope.Run(0.7f);
+	CHECK(getAlpha() > middle + 0.2f);
 }
 
 TEST_CASE("Game1: the spawner", "[Game1]")
@@ -199,6 +236,31 @@ TEST_CASE("Game1: the spawner", "[Game1]")
 	scope.Run(20.f);
 	CHECK(scope.Count<EnemyComponent>() <= 9);
 	CHECK(scope.Count<EnemyComponent>() >= 6);
+}
+
+TEST_CASE("Game1: a spawner that starts later and gets faster", "[Game1]")
+{
+	GameScope scope;
+	const ECS::Entity entity = scope.GetLevel().CreateEntity("Spawner", scope.layer);
+	EnemySpawnerComponent& spawner = scope.GetRegistry().Add<EnemySpawnerComponent>(entity);
+	spawner.speed = 10.f; // They stay.
+	spawner.enemies = { "Square.prefab.json" };
+	spawner.startAfter = 5.f;
+	spawner.interval = 2.f;
+	spawner.finalInterval = 0.5f;
+	spawner.rampTime = 10.f;
+	scope.GetRegistry().Remove<PlayerComponent>(scope.GetLevel().FindEntity("Player"));
+	scope.Play();
+	scope.Run(6.f);
+	CHECK(scope.Count<EnemyComponent>() == 0);
+	scope.Run(1.f);
+	CHECK(scope.Count<EnemyComponent>() == 1);
+	scope.Run(13.f);
+	const size_t before = scope.Count<EnemyComponent>();
+	scope.Run(10.f);
+	const size_t count = scope.Count<EnemyComponent>() - before;
+	CHECK(count >= 19);
+	CHECK(count <= 20);
 }
 
 TEST_CASE("Game1: keys and a gamepad", "[Game1]")
@@ -239,32 +301,145 @@ TEST_CASE("Game1: its level and prefabs", "[Game1]")
 {
 	GameScope scope;
 	const std::vector<std::string> prefabs = Prefabs::ListFiles();
-	CHECK(prefabs == std::vector<std::string>{ "Circle.prefab.json", "Square.prefab.json" });
+	CHECK(prefabs == std::vector<std::string>{ "Bit.prefab.json", "Circle.prefab.json", "Dart.prefab.json", "Giant.prefab.json", "Square.prefab.json" });
 	for (const std::string& name : prefabs)
 	{
 		LevelLoadResult prefab = Prefabs::LoadFile(name);
 		REQUIRE(prefab);
 		CHECK(prefab.warnings.empty());
-		CHECK(prefab.pLevel->GetRegistry().Count<EnemyComponent>() == 1);
-		CHECK(prefab.pLevel->GetRegistry().Count<HealthComponent>() == 1);
+		const size_t enemies = name == "Bit.prefab.json" ? 0 : 1;
+		CHECK(prefab.pLevel->GetRegistry().Count<EnemyComponent>() == enemies);
+		CHECK(prefab.pLevel->GetRegistry().Count<HealthComponent>() == enemies);
+		CHECK(prefab.pLevel->GetRegistry().Count<BitComponent>() == 1 - enemies);
 	}
 
 	std::vector<std::string> warnings;
 	REQUIRE(scope.pScenes->LoadLevel("Main", nullptr, &warnings));
 	CHECK(warnings.empty());
-	const ECS::Entity entity = scope.GetLevel().FindEntity("Enemy Spawner");
-	REQUIRE(entity);
-	const std::vector<std::string> enemies = scope.GetRegistry().Get<EnemySpawnerComponent>(entity).enemies;
-	CHECK(enemies.size() == 5);
-	for (const std::string& enemy : enemies)
-		CHECK_FALSE(Prefabs::Get(enemy)->isMissing);
+	CHECK(scope.Count<EnemySpawnerComponent>() == 4);
+	scope.GetRegistry().Each<EnemySpawnerComponent>([](ECS::Entity, EnemySpawnerComponent& spawner)
+		{
+			CHECK(spawner.enemies.size() == 1);
+			for (const std::string& enemy : spawner.enemies)
+				CHECK_FALSE(Prefabs::Get(enemy)->isMissing);
+		});
+
+	// What refers to an entity finds it, with the component it needs.
+	const Level& level = scope.GetLevel();
+	const ECS::Registry& registry = scope.GetRegistry();
+	const PlayerComponent& player = registry.Get<PlayerComponent>(level.FindEntity("Player"));
+	for (const EntityRef sound : { player.killSound, player.pickupSound, player.gameOverSound })
+	{
+		REQUIRE(level.Resolve(sound));
+		CHECK(registry.Has<SoundComponent>(level.Resolve(sound)));
+	}
+	const HudComponent& hud = registry.Get<HudComponent>(level.FindEntity("HUD"));
+	const MenuComponent& pause = registry.Get<MenuComponent>(level.FindEntity("Pause Menu"));
+	CHECK(pause.isPauseMenu);
+	for (const EntityRef text : { hud.kills, hud.health, hud.bits, hud.result, hud.best, pause.music, pause.sounds })
+	{
+		REQUIRE(level.Resolve(text));
+		CHECK(registry.Has<TextComponent>(level.Resolve(text)));
+	}
+}
+
+namespace
+{
+	struct PlayedGame
+	{
+		float seconds = 0.f;
+		uint32 kills = 0;
+		bool isOver = false;
+	};
+
+	// Two players of the real level. One stays in the middle. The other goes to what it can kill for free or for little,
+	// picks up bits, and is not faster than a hand.
+	PlayedGame PlayGame(bool isCareful, float longest)
+	{
+		GameScope scope;
+		REQUIRE(scope.pScenes->LoadLevel("Main"));
+		scope.Play();
+		glm::vec2 hand(0.f);
+		PlayedGame result;
+		while (result.seconds < longest && scope.GetHealth() > 0.f)
+		{
+			if (isCareful)
+			{
+				const float health = scope.GetHealth();
+				const PlayerComponent& player = scope.GetRegistry().Get<PlayerComponent>(scope.player);
+				const float untilAttack = player.isAttacking ? 1.5f : player.attackInterval - player.timer;
+				// The best of some places, for the attack or for bits until then.
+				glm::vec2 best = hand;
+				float bestValue = std::numeric_limits<float>::lowest();
+				for (int x = -4; x <= 4; ++x)
+					for (int y = -2; y <= 2; ++y)
+					{
+						const glm::vec2 place(x * 200.f, y * 200.f);
+						float value = glm::length(place - hand) * -0.002f;
+						scope.GetRegistry().Each<EnemyComponent, HealthComponent, TransformComponent, VelocityComponent, SpriteComponent>(
+							[&](ECS::Entity, EnemyComponent& enemy, HealthComponent& enemyHealth, TransformComponent& transform, VelocityComponent& velocity, SpriteComponent& sprite)
+							{
+								const glm::vec2 distance = glm::abs(glm::vec2(transform.position) + velocity.velocity * untilAttack - place);
+								const float reach = 81.f + sprite.size.x * 0.5f;
+								if (untilAttack < 0.5f && distance.x < reach && distance.y < reach)
+									value += enemyHealth.health <= 50.f ? 10.f + enemy.bits : health > enemy.attack * 2.f ? 5.f - enemy.attack * 0.3f : -100.f;
+							});
+						scope.GetRegistry().Each<BitComponent, TransformComponent>([&](ECS::Entity, BitComponent&, TransformComponent& transform)
+							{
+								const glm::vec2 distance = glm::abs(glm::vec2(transform.position) - place);
+								if (distance.x < 85.f && distance.y < 85.f)
+									value += health < 100.f ? 1.f : 0.1f;
+							});
+						if (value > bestValue)
+						{
+							bestValue = value;
+							best = place;
+						}
+					}
+				const glm::vec2 way = best - hand;
+				hand += way * std::min(1.f, 100.f / std::max(glm::length(way), 0.001f)); // 1000 units per second.
+				scope.MoveMouse(hand);
+			}
+			scope.Run(0.1f);
+			result.seconds += 0.1f;
+			result.kills = scope.GetScore().kills;
+		}
+		result.isOver = scope.GetHealth() <= 0.f;
+		return result;
+	}
+}
+
+TEST_CASE("Game1: a careful player does better", "[Game1]")
+{
+	const PlayedGame idle = PlayGame(false, 40.f);
+	const PlayedGame careful = PlayGame(true, 40.f);
+	INFO(std::format("idle: {:.0f} s, {} kills. careful: {:.0f} s, {} kills", idle.seconds, idle.kills, careful.seconds, careful.kills));
+	CHECK(idle.seconds > 10.f);
+	CHECK(careful.seconds > 20.f);
+	CHECK(careful.kills > idle.kills);
+}
+
+// Only when asked for, in Release: it takes minutes. Run it with -s after changing the numbers of the game.
+TEST_CASE("Game1: the balance", "[.][Game1Balance]")
+{
+	std::string games;
+	for (const bool isCareful : { false, true, true, true })
+	{
+		const PlayedGame game = PlayGame(isCareful, 600.f);
+		games += std::format("{}: {:.0f} s, {} kills\n", isCareful ? "careful" : "idle", game.seconds, game.kills);
+		CHECK(game.isOver); // It ends.
+	}
+	INFO(games);
+	CHECK_FALSE(games.empty());
 }
 
 TEST_CASE("Game1: game over and starting again", "[Game1]")
 {
 	GameScope scope;
 	scope.AddEnemy(glm::vec2(0.f), 60.f, 1000.f);
+	scope.AddEnemy(glm::vec2(10.f), 60.f, 1000.f);
 	scope.AddEnemy(glm::vec2(10.f), 60.f, 50.f);
+	Saved::SetBestKills(1);
 	scope.Play();
 	scope.Run(1.7f);
 	CHECK(scope.GetHealth() == -20.f);
@@ -285,6 +460,26 @@ TEST_CASE("Game1: its menu, HUD and game over screen", "[Game1][UI]")
 	scenes.GetGameState().Get<Score>() = { .kills = 7, .bits = 9 };
 	scope.Run(Step);
 	CHECK(scope.GetFocus() == "Play");
+	CHECK(scope.GetText("Best") == "");
+
+	// Turning the music off, by keys: it is below, and Quit is below that.
+	AudioSystem* pAudio = AudioSystem::Get();
+	const auto getLabel = [&](const std::string& button)
+		{
+			return scope.GetRegistry().Get<TextComponent>(scope.GetLevel().GetChildren(scope.GetLevel().FindEntity(button))[0]).text;
+		};
+	scope.PressKey(Key::DOWN);
+	if (scope.GetFocus() == "Sounds")
+		scope.PressKey(Key::LEFT);
+	CHECK(scope.GetFocus() == "Music");
+	CHECK(getLabel("Music") == "Music: On");
+	scope.PressKey(Key::ENTER);
+	CHECK(getLabel("Music") == "Music: Off");
+	CHECK(getLabel("Sounds") == "Sounds: On");
+	CHECK_FALSE(Saved::IsMusicOn());
+	CHECK(pAudio->GetGroupVolume(SoundGroup::Music) == 0.f);
+	CHECK(pAudio->GetGroupVolume(SoundGroup::Effects) == 1.f);
+
 	scope.PressKey(Key::DOWN);
 	CHECK(scope.GetFocus() == "Quit");
 	CHECK_FALSE(scenes.TakeQuitRequest());
@@ -292,6 +487,8 @@ TEST_CASE("Game1: its menu, HUD and game over screen", "[Game1][UI]")
 	CHECK(scenes.TakeQuitRequest());
 	CHECK_FALSE(scenes.TakeQuitRequest());
 	scope.PressKey(Key::UP);
+	scope.PressKey(Key::UP);
+	CHECK(scope.GetFocus() == "Play");
 
 	// With a new score.
 	scope.PressKey(Key::SPACE);
@@ -300,6 +497,7 @@ TEST_CASE("Game1: its menu, HUD and game over screen", "[Game1][UI]")
 	CHECK(scope.GetText("Kills") == "Kills: 0");
 	CHECK(scope.GetText("Health") == "100");
 	CHECK(scope.GetFocus() == "");
+	CHECK(pAudio->GetGroupVolume(SoundGroup::Music) == 0.f); // Still.
 	const auto isOver = [&]() { return scope.GetRegistry().Get<UIElementComponent>(scope.GetLevel().FindEntity("Game Over")).visible; };
 	const auto getBar = [&]() { return scope.GetRegistry().Get<UIProgressBarComponent>(scope.GetLevel().FindEntity("Health Bar")).value; };
 	CHECK_FALSE(isOver());
@@ -317,10 +515,12 @@ TEST_CASE("Game1: its menu, HUD and game over screen", "[Game1][UI]")
 			scope.Run(2.f * Step);
 			CHECK(isOver());
 			CHECK(scope.GetText("Result") == "3 kills, 0 bits");
+			CHECK(Saved::GetBestKills() == 3);
 			CHECK(scope.GetText("Health") == "0");
 			CHECK(scope.GetFocus() == "Play Again");
 		};
 	die();
+	CHECK(scope.GetText("Best") == "A new best!");
 	const uint64 generation = scenes.GetLevelGeneration();
 	GamepadState gamepad;
 	gamepad.buttons[(size_t)GamepadButton::A] = true;
@@ -335,7 +535,8 @@ TEST_CASE("Game1: its menu, HUD and game over screen", "[Game1][UI]")
 
 	// With the mouse: the button is a little below the middle of the picture.
 	die();
-	const glm::vec2 menuButton(0.f, -160.f);
+	CHECK(scope.GetText("Best") == "Best: 3 kills");
+	const glm::vec2 menuButton(0.f, -185.f);
 	scope.MoveMouse(menuButton);
 	Input::SimulateMouseButtonEvent(MB::LEFT, 1);
 	scope.Run(Step);
@@ -344,4 +545,69 @@ TEST_CASE("Game1: its menu, HUD and game over screen", "[Game1][UI]")
 	Input::SimulateMouseButtonEvent(MB::LEFT, 0);
 	scope.Run(2.f * Step);
 	CHECK(scope.GetLevel().GetName() == "Menu");
+	CHECK(scope.GetText("Best") == "Best: 3 kills");
+
+	// The volume from before the game.
+	scenes.StopPlaying();
+	CHECK(pAudio->GetGroupVolume(SoundGroup::Music) == 1.f);
+}
+
+TEST_CASE("Game1: pausing", "[Game1][UI]")
+{
+	GameScope scope;
+	SceneManager& scenes = *scope.pScenes;
+	REQUIRE(scenes.LoadLevel("Main"));
+	scope.Play();
+	scope.Run(3.f);
+	REQUIRE(scope.Count<EnemyComponent>() > 0);
+	const auto isShown = [&]() { return scope.GetRegistry().Get<UIElementComponent>(scope.GetLevel().FindEntity("Pause Menu")).visible; };
+	const auto getEnemies = [&]()
+		{
+			std::vector<glm::vec3> positions;
+			scope.GetRegistry().Each<EnemyComponent, TransformComponent>([&](ECS::Entity, EnemyComponent&, TransformComponent& transform) { positions.push_back(transform.position); });
+			return positions;
+		};
+	const auto getPlayer = [&]() { return scope.GetRegistry().Get<TransformComponent>(scope.GetLevel().FindEntity("Player")).position; };
+	CHECK_FALSE(isShown());
+
+	// Nothing moves, also not the player with the mouse.
+	scope.PressKey(Key::ESCAPE);
+	CHECK(isShown());
+	CHECK(scenes.IsTimeStopped());
+	CHECK(scope.GetFocus() == "Resume");
+	const std::vector<glm::vec3> enemies = getEnemies();
+	const glm::vec3 player = getPlayer();
+	scope.MoveMouse(glm::vec2(-700.f, 300.f));
+	scope.Run(3.f);
+	CHECK(getEnemies() == enemies);
+	CHECK(getPlayer() == player);
+
+	// With the button, and with the key again.
+	scope.PressKey(Key::ENTER);
+	CHECK_FALSE(isShown());
+	CHECK_FALSE(scenes.IsTimeStopped());
+	CHECK(getEnemies() != enemies);
+	scope.PressKey(Key::P);
+	CHECK(scenes.IsTimeStopped());
+	scope.PressKey(Key::P);
+	CHECK_FALSE(scenes.IsTimeStopped());
+	CHECK_FALSE(isShown());
+
+	// The menu it leads to is not paused.
+	scope.PressKey(Key::P);
+	scope.PressKey(Key::UP); // To the last one, or nowhere.
+	for (int i = 0; i < 3 && scope.GetFocus() != "Main Menu"; ++i)
+		scope.PressKey(Key::DOWN);
+	REQUIRE(scope.GetFocus() == "Main Menu");
+	scope.PressKey(Key::ENTER);
+	CHECK(scope.GetLevel().GetName() == "Menu");
+	CHECK_FALSE(scenes.IsTimeStopped());
+
+	// Not after the game is over.
+	REQUIRE(scenes.LoadLevel("Main"));
+	scope.Run(Step);
+	scope.GetRegistry().Get<HealthComponent>(scope.GetLevel().FindEntity("Player")).health = -5.f;
+	scope.Run(2.f * Step);
+	scope.PressKey(Key::P);
+	CHECK_FALSE(scenes.IsTimeStopped());
 }

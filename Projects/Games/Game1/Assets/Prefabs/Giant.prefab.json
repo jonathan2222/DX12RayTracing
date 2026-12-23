@@ -1,0 +1,56 @@
+{
+	"dimension": "2D",
+	"format": "RSPrefab",
+	"root": {
+		"components": {
+			"Enemy": {
+				"Attack": 15.0,
+				"Bits": 25
+			},
+			"Health": {
+				"Health": 150.0
+			},
+			"Sprite": {
+				"Color": [
+					0.45,
+					0.1,
+					0.6,
+					1.0
+				],
+				"Size": [
+					230.0,
+					230.0
+				],
+				"Texture": "Circle.png",
+				"Visible": true
+			},
+			"Transform": {
+				"Position": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"Rotation": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"Scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"Velocity": {
+				"Friction": 0.0,
+				"Velocity": [
+					0.0,
+					0.0
+				]
+			}
+		},
+		"id": 7730194826553021,
+		"name": "Giant"
+	},
+	"version": 1
+}

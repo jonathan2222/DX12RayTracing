@@ -4,6 +4,7 @@
 #include "RSEngine.h"
 #include "Core/Console.h"
 #include "Core/CorePlatform.h"
+#include "Core/InputActions.h"
 #include "Graphics/RHI/ShaderPack.h"
 #include "GUI/LogNotifier.h"
 #include "Profiler/Profiler.h"
@@ -305,11 +306,13 @@ int RS::RunGame(int argc, char* argv[], const GameAppDesc& desc)
 		app.Init(desc.pModule);
 		pEngineLoop->additionalFixedTickFunction = [&]() { app.FixedTick(); };
 		pEngineLoop->additionalTickFunction = [&](const FrameStats& frameStats) { app.Tick(frameStats); };
+		pEngineLoop->quitsOnEscape = [&]() { return app.HasError() || !InputActions::IsBound(Key::ESCAPE); };
 		Display::Get()->AddOnSizeChangeCallback("EngineLoop SizeChangeCallback", pEngineLoop.get());
 		pEngineLoop->Run();
 		Display::Get()->RemoveOnSizeChangeCallback("EngineLoop SizeChangeCallback");
 		pEngineLoop->additionalFixedTickFunction = nullptr;
 		pEngineLoop->additionalTickFunction = nullptr;
+		pEngineLoop->quitsOnEscape = nullptr;
 		hasError = app.HasError();
 		app.Release();
 	}

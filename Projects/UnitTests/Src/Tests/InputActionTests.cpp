@@ -179,6 +179,8 @@ TEST_CASE_METHOD(ActionFixture, "Gamepad", "[input]")
 TEST_CASE_METHOD(ActionFixture, "Input actions: buttons", "[input]")
 {
 	InputActions::SetActions({ MakeJump() });
+	CHECK(InputActions::IsBound(Key::SPACE));
+	CHECK_FALSE(InputActions::IsBound(Key::ESCAPE));
 	Frame();
 	CHECK_FALSE(InputActions::IsDown("Jump"));
 

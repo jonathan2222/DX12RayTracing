@@ -100,6 +100,10 @@ namespace RS
 		bool IsPaused() const { return m_IsPaused; }
 		// What the system said that failed and paused the game. Empty if the game was not paused by one.
 		const std::string& GetSystemError() const { return m_SystemError; }
+		// For the game's own pause menu, unlike SetPaused. While its time is stopped there are no fixed updates, and systems
+		// get a delta time of 0 in Update. The UI, the input actions and sounds go on. Another level starts it again.
+		void SetTimeStopped(bool stopped) { m_IsTimeStopped = stopped && m_IsPlaying; }
+		bool IsTimeStopped() const { return m_IsTimeStopped; }
 		// Runs one fixed update and one update of a paused game. False if a system failed or the game is not paused.
 		bool Step(float fixedDeltaTime);
 
@@ -154,6 +158,9 @@ namespace RS
 		} m_PlayedLevel;
 		bool m_IsPlaying = false;
 		bool m_IsPaused = false;
+		bool m_IsTimeStopped = false;
+		float m_FixedFraction = 1.f;	// Of the last update before time was stopped.
+		std::vector<float> m_VolumesBeforePlay;	// Of the sound groups.
 		std::string m_SystemError;
 		bool m_IsRunningSystems = false;	// The active level cannot be replaced now.
 		bool m_Initialized = false;

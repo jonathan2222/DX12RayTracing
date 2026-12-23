@@ -269,6 +269,14 @@ namespace RS
 		return it != s_Actions.end() ? &*it : nullptr;
 	}
 
+	bool InputActions::IsBound(const InputSource& source)
+	{
+		return std::any_of(s_Actions.begin(), s_Actions.end(), [&](const InputAction& action)
+			{
+				return std::any_of(action.bindings.begin(), action.bindings.end(), [&](const InputBinding& binding) { return binding.source == source; });
+			});
+	}
+
 	json InputActions::ToJson()
 	{
 		json actions = json::array();

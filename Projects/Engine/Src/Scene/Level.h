@@ -100,6 +100,8 @@ namespace RS
 		// Once per frame. While editing only the systems that run while editing are updated. 'fixedFraction': see
 		// ECS::SystemContext.
 		void Update(float deltaTime, float fixedFraction = 1.f);
+		// The same while the game's time is stopped: the systems get a delta time of 0.
+		void UpdateStopped(float frameTime, float fixedFraction);
 		// Instead of Update while the game is paused: updates the systems that run while editing.
 		void UpdatePaused();
 
@@ -172,7 +174,7 @@ namespace RS
 		ECS::Entity CreateHandle(EntityId id = InvalidEntityId);
 		void DestroyHandle(ECS::Entity entity);
 		EntityId MakeId();
-		void UpdateSystems(float deltaTime, bool isPlaying, float fixedFraction);
+		void UpdateSystems(float deltaTime, bool isPlaying, float fixedFraction, float frameTime);
 		std::vector<ECS::Entity>* GetSiblingList(ECS::Entity entity);
 		void Detach(ECS::Entity entity);
 		void SetLayerRecursive(ECS::Entity entity, LayerId layer);

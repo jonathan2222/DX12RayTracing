@@ -101,7 +101,7 @@
 									],
 									"Position": [
 										0.0,
-										-210.0
+										-310.0
 									],
 									"Size": [
 										1400.0,
@@ -236,7 +236,7 @@
 									],
 									"Position": [
 										0.0,
-										0.0
+										10.0
 									],
 									"Size": [
 										420.0,
@@ -256,6 +256,358 @@
 							},
 							"id": 4200000000000004,
 							"name": "Play"
+						},
+						{
+							"components": {
+								"Text": {
+									"Align": "Center",
+									"Color": [
+										0.75,
+										0.800000011920929,
+										0.8999999761581421,
+										1.0
+									],
+									"Font": "",
+									"Line Spacing": 1.0,
+									"Size": 34.0,
+									"Text": "Move with the mouse, WASD or a gamepad. You strike what you touch when your square is bright.\nAn enemy that survives a strike hurts you. A dead one leaves bits, and bits heal.\nEscape or Start: pause",
+									"Vertical Align": "Middle",
+									"Visible": true,
+									"Wrap": false,
+									"Wrap Width": 600.0
+								},
+								"Transform": {
+									"Position": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Rotation": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Scale": [
+										1.0,
+										1.0,
+										1.0
+									]
+								},
+								"UI Element": {
+									"Anchor Max": [
+										0.5,
+										0.5
+									],
+									"Anchor Min": [
+										0.5,
+										0.5
+									],
+									"Blocks Input": false,
+									"Pivot": [
+										0.5,
+										0.5
+									],
+									"Position": [
+										0.0,
+										-150.0
+									],
+									"Size": [
+										1400.0,
+										130.0
+									],
+									"Visible": true
+								}
+							},
+							"id": 4806249795843113,
+							"name": "Rules"
+						},
+						{
+							"children": [
+								{
+									"components": {
+										"Text": {
+											"Align": "Center",
+											"Color": [
+												1.0,
+												1.0,
+												1.0,
+												1.0
+											],
+											"Font": "",
+											"Line Spacing": 1.0,
+											"Size": 32.0,
+											"Text": "Music: On",
+											"Vertical Align": "Middle",
+											"Visible": true,
+											"Wrap": false,
+											"Wrap Width": 600.0
+										},
+										"Transform": {
+											"Position": [
+												0.0,
+												0.0,
+												0.0
+											],
+											"Rotation": [
+												0.0,
+												0.0,
+												0.0
+											],
+											"Scale": [
+												1.0,
+												1.0,
+												1.0
+											]
+										},
+										"UI Element": {
+											"Anchor Max": [
+												1.0,
+												1.0
+											],
+											"Anchor Min": [
+												0.0,
+												0.0
+											],
+											"Blocks Input": false,
+											"Pivot": [
+												0.5,
+												0.5
+											],
+											"Position": [
+												0.0,
+												0.0
+											],
+											"Size": [
+												0.0,
+												0.0
+											],
+											"Visible": true
+										}
+									},
+									"id": 6059580009576317,
+									"name": "Label"
+								}
+							],
+							"components": {
+								"Transform": {
+									"Position": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Rotation": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Scale": [
+										1.0,
+										1.0,
+										1.0
+									]
+								},
+								"UI Button": {
+									"Action": "Music",
+									"Disabled Color": [
+										0.15000000596046448,
+										0.15000000596046448,
+										0.15000000596046448,
+										0.6000000238418579
+									],
+									"Enabled": true,
+									"Focus Color": [
+										0.30000001192092896,
+										0.44999998807907104,
+										0.75,
+										1.0
+									],
+									"Pressed Color": [
+										0.20000000298023224,
+										0.30000001192092896,
+										0.550000011920929,
+										1.0
+									]
+								},
+								"UI Element": {
+									"Anchor Max": [
+										0.5,
+										0.5
+									],
+									"Anchor Min": [
+										0.5,
+										0.5
+									],
+									"Blocks Input": false,
+									"Pivot": [
+										0.5,
+										0.5
+									],
+									"Position": [
+										-107.5,
+										120.0
+									],
+									"Size": [
+										205.0,
+										90.0
+									],
+									"Visible": true
+								},
+								"UI Image": {
+									"Color": [
+										0.11999999731779099,
+										0.17000000178813934,
+										0.30000001192092896,
+										1.0
+									],
+									"Texture": ""
+								}
+							},
+							"id": 4714026092447406,
+							"name": "Music"
+						},
+						{
+							"children": [
+								{
+									"components": {
+										"Text": {
+											"Align": "Center",
+											"Color": [
+												1.0,
+												1.0,
+												1.0,
+												1.0
+											],
+											"Font": "",
+											"Line Spacing": 1.0,
+											"Size": 32.0,
+											"Text": "Sounds: On",
+											"Vertical Align": "Middle",
+											"Visible": true,
+											"Wrap": false,
+											"Wrap Width": 600.0
+										},
+										"Transform": {
+											"Position": [
+												0.0,
+												0.0,
+												0.0
+											],
+											"Rotation": [
+												0.0,
+												0.0,
+												0.0
+											],
+											"Scale": [
+												1.0,
+												1.0,
+												1.0
+											]
+										},
+										"UI Element": {
+											"Anchor Max": [
+												1.0,
+												1.0
+											],
+											"Anchor Min": [
+												0.0,
+												0.0
+											],
+											"Blocks Input": false,
+											"Pivot": [
+												0.5,
+												0.5
+											],
+											"Position": [
+												0.0,
+												0.0
+											],
+											"Size": [
+												0.0,
+												0.0
+											],
+											"Visible": true
+										}
+									},
+									"id": 8606677317997845,
+									"name": "Label"
+								}
+							],
+							"components": {
+								"Transform": {
+									"Position": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Rotation": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Scale": [
+										1.0,
+										1.0,
+										1.0
+									]
+								},
+								"UI Button": {
+									"Action": "Sounds",
+									"Disabled Color": [
+										0.15000000596046448,
+										0.15000000596046448,
+										0.15000000596046448,
+										0.6000000238418579
+									],
+									"Enabled": true,
+									"Focus Color": [
+										0.30000001192092896,
+										0.44999998807907104,
+										0.75,
+										1.0
+									],
+									"Pressed Color": [
+										0.20000000298023224,
+										0.30000001192092896,
+										0.550000011920929,
+										1.0
+									]
+								},
+								"UI Element": {
+									"Anchor Max": [
+										0.5,
+										0.5
+									],
+									"Anchor Min": [
+										0.5,
+										0.5
+									],
+									"Blocks Input": false,
+									"Pivot": [
+										0.5,
+										0.5
+									],
+									"Position": [
+										107.5,
+										120.0
+									],
+									"Size": [
+										205.0,
+										90.0
+									],
+									"Visible": true
+								},
+								"UI Image": {
+									"Color": [
+										0.11999999731779099,
+										0.17000000178813934,
+										0.30000001192092896,
+										1.0
+									],
+									"Texture": ""
+								}
+							},
+							"id": 2650578466315942,
+							"name": "Sounds"
 						},
 						{
 							"children": [
@@ -380,7 +732,7 @@
 									],
 									"Position": [
 										0.0,
-										110.0
+										230.0
 									],
 									"Size": [
 										420.0,
@@ -400,12 +752,80 @@
 							},
 							"id": 4200000000000006,
 							"name": "Quit"
+						},
+						{
+							"components": {
+								"Text": {
+									"Align": "Center",
+									"Color": [
+										0.3499999940395355,
+										0.550000011920929,
+										1.0,
+										1.0
+									],
+									"Font": "",
+									"Line Spacing": 1.0,
+									"Size": 40.0,
+									"Text": "",
+									"Vertical Align": "Middle",
+									"Visible": true,
+									"Wrap": false,
+									"Wrap Width": 600.0
+								},
+								"Transform": {
+									"Position": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Rotation": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Scale": [
+										1.0,
+										1.0,
+										1.0
+									]
+								},
+								"UI Element": {
+									"Anchor Max": [
+										0.5,
+										0.5
+									],
+									"Anchor Min": [
+										0.5,
+										0.5
+									],
+									"Blocks Input": false,
+									"Pivot": [
+										0.5,
+										0.5
+									],
+									"Position": [
+										0.0,
+										340.0
+									],
+									"Size": [
+										1400.0,
+										60.0
+									],
+									"Visible": true
+								}
+							},
+							"id": 5313612142021634,
+							"name": "Best"
 						}
 					],
 					"components": {
 						"Menu": {
+							"Best": 5313612142021634,
 							"Menu Level": "",
-							"Play Level": "Main.level.json"
+							"Music": 6059580009576317,
+							"Pause Menu": false,
+							"Play Level": "Main.level.json",
+							"Sounds": 8606677317997845
 						},
 						"Transform": {
 							"Position": [

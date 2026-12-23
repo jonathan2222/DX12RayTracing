@@ -588,6 +588,48 @@ TEST_CASE("Pause and step", "[Scene][Runtime][Play]")
 	CHECK_FALSE(scenes.IsPaused());
 }
 
+TEST_CASE("A game stops its time", "[Scene][Runtime][Play]")
+{
+	LogModule module;
+	SceneScope scope(&module);
+	SceneManager& scenes = *scope.pScenes;
+	Level& level = scenes.NewLevel("Stopped");
+	scenes.SetTimeStopped(true); // Nothing plays.
+	CHECK_FALSE(scenes.IsTimeStopped());
+
+	std::vector<ECS::SystemContext> contexts;
+	const auto store = [&](const ECS::SystemContext& context) { contexts.push_back(context); };
+	level.GetSystems().Add<FunctionSystem>(ECS::SystemPhase::Default, nullptr, store);
+	scenes.StartPlaying();
+	scenes.FixedUpdate(0.1f);
+	scenes.Update(0.2f, 0.25f);
+	scenes.SetTimeStopped(true);
+	s_Calls.clear();
+	scenes.FixedUpdate(0.1f);
+	scenes.Update(0.3f, 0.75f);
+	CHECK(s_Calls == std::vector<std::string>{ "update0", "update1", "update2", "update3" }); // They are playing.
+	REQUIRE(contexts.size() == 2);
+	CHECK(contexts[0].deltaTime == 0.2f);
+	CHECK(contexts[0].frameTime == 0.2f);
+	CHECK(contexts[1].deltaTime == 0.f);
+	CHECK(contexts[1].frameTime == 0.3f);
+	CHECK(contexts[1].fixedFraction == 0.25f); // What physics moves stays where it is.
+
+	scenes.SetTimeStopped(false);
+	s_Calls.clear();
+	scenes.FixedUpdate(0.1f);
+	CHECK(s_Calls.size() == 4);
+
+	// Another level starts it.
+	scenes.SetTimeStopped(true);
+	scenes.RequestLevel("");
+	scenes.Update(0.1f);
+	CHECK_FALSE(scenes.IsTimeStopped());
+	scenes.SetTimeStopped(true);
+	scenes.StopPlaying();
+	CHECK_FALSE(scenes.IsTimeStopped());
+}
+
 TEST_CASE("Starting the played level over", "[Scene][Runtime][Play]")
 {
 	BusyModule module;

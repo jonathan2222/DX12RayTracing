@@ -23,6 +23,21 @@
 			],
 			"name": "Move",
 			"type": "Axis2D"
+		},
+		{
+			"bindings": [
+				{
+					"input": "Key/Escape"
+				},
+				{
+					"input": "Key/P"
+				},
+				{
+					"input": "Gamepad/Start"
+				}
+			],
+			"name": "Pause",
+			"type": "Button"
 		}
 	],
 	"format": "RSInput",

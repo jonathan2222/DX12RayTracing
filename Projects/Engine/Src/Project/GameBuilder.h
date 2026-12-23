@@ -12,7 +12,7 @@ namespace RS
 		Makes a packaged game (PackagedGame.h) of the active project, and new games. Both compile, so they need Visual Studio
 		(BuildTools) and the source of the engine.
 
-		The game's code is in "<Module>Player.vcxproj", next to the project file (GameExecutable in premake5-helper.lua).
+		The game's code is in "<Module>.vcxproj", next to the project file (GameExecutable in premake5-helper.lua).
 	*/
 	namespace GameBuilder
 	{

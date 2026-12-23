@@ -54,7 +54,7 @@ namespace RS
 			return engineRoot + "Build/bin/" + configuration + "-windows-x86_64-x64/" + name + "/" + name + ".exe";
 		}
 
-		std::string GetPlayerProject(const Project& project) { return project.rootFolder + project.module + "Player.vcxproj"; }
+		std::string GetPlayerProject(const Project& project) { return project.rootFolder + project.module + ".vcxproj"; }
 
 		// The folder is only replaced if it is what an earlier build made.
 		bool CheckOutputFolder(const std::string& folder, std::string* pError)
@@ -154,7 +154,7 @@ namespace RS
 			return fail("The project has no \"module\", so there is no program to build. File > New Game makes a game that has one.");
 		if (!std::filesystem::exists(GetPlayerProject(project), ec))
 			return fail("There is no '" + GetPlayerProject(project) + "', which compiles the game. Run premake5 in the root of the repository "
-				"(\"Premake vs2026.bat\"), and check that the game's premake5.lua calls GameExecutable(\"" + project.module + "Player\", ...).");
+				"(\"Premake vs2026.bat\"), and check that the game's premake5.lua calls GameExecutable(\"" + project.module + "\", ...).");
 		if (project.startLevel.empty())
 			return fail("The project has no start level. Choose one in Project Settings.");
 		if (!std::filesystem::exists(LevelSerializer::ResolvePath(project.startLevel), ec))
@@ -183,7 +183,7 @@ namespace RS
 
 		return job.Start("Build " + project.name, [=](BuildJob& job)
 			{
-				const std::string player = GetBinary(engineRoot, "Production", project.module + "Player");
+				const std::string player = GetBinary(engineRoot, "Production", project.module);
 				const std::string fileName = PackagedGame::MakeFileName(project.name) + ".exe";
 				std::string error;
 

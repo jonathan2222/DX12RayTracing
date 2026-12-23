@@ -50,6 +50,7 @@ namespace RS
 
         std::function<void(void)> additionalFixedTickFunction;
         std::function<void(const FrameStats&)> additionalTickFunction;
+        std::function<bool(void)> quitsOnEscape; // Whether Escape closes the program now. Without it, it does.
 	private:
 		void CreateDeviceDependentResources();
 		void CreateWindowSizeDependentResources();

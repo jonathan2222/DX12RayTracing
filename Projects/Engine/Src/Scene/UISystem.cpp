@@ -50,7 +50,7 @@ namespace RS
 
 	void UISystem::Update(const ECS::SystemContext& context)
 	{
-		m_Time += context.deltaTime;
+		m_Time += context.frameTime;
 	}
 
 	bool UISystem::WasClicked(const ECS::SystemContext& context, const std::string& action)
@@ -211,8 +211,8 @@ namespace RS
 		if (!pFrom)
 			return;
 
-		// The nearest one in that direction, where being off to the side counts more. If there is none: the one that is farthest
-		// the other way, so a list starts over.
+		// The nearest one in that direction, where being off to the side counts more: a row of small buttons below a wide one is
+		// not off to its side. If there is none: the one that is farthest the other way, so a list starts over.
 		const glm::vec2 forward(direction);
 		const glm::vec2 side(forward.y, forward.x);
 		const UILayout::Item* pBest = nullptr;
@@ -229,16 +229,17 @@ namespace RS
 			// Of buttons that are side by side, neither is above the other.
 			if (std::abs(along) < 1.f || across > std::abs(along) * 4.f)
 				continue;
+			const float reach = glm::dot(pItem->rect.GetSize() + pFrom->rect.GetSize(), glm::abs(side)) * 0.5f;
+			const float score = std::abs(along) + std::max(across - reach, 0.f) * 2.f + across * 0.01f;
 			if (along > 0.f)
 			{
-				const float score = along + across * 2.f;
 				if (!pBest || score < bestScore)
 				{
 					pBest = pItem;
 					bestScore = score;
 				}
 			}
-			else if (const float score = along + across * 2.f; !pOther || score < otherScore)
+			else if (!pOther || score > otherScore)
 			{
 				pOther = pItem;
 				otherScore = score;

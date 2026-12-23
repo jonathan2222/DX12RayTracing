@@ -78,17 +78,22 @@ namespace RS
 
 	void Level::Update(float deltaTime, float fixedFraction)
 	{
-		UpdateSystems(deltaTime, m_IsPlaying, fixedFraction);
+		UpdateSystems(deltaTime, m_IsPlaying, fixedFraction, deltaTime);
+	}
+
+	void Level::UpdateStopped(float frameTime, float fixedFraction)
+	{
+		UpdateSystems(0.f, m_IsPlaying, fixedFraction, frameTime);
 	}
 
 	void Level::UpdatePaused()
 	{
-		UpdateSystems(0.f, false, 1.f);
+		UpdateSystems(0.f, false, 1.f, 0.f);
 	}
 
-	void Level::UpdateSystems(float deltaTime, bool isPlaying, float fixedFraction)
+	void Level::UpdateSystems(float deltaTime, bool isPlaying, float fixedFraction, float frameTime)
 	{
-		const ECS::SystemContext context{ m_Registry, deltaTime, isPlaying, this, fixedFraction };
+		const ECS::SystemContext context{ m_Registry, deltaTime, isPlaying, this, fixedFraction, frameTime };
 		for (uint8 phase = 0; phase < (uint8)ECS::SystemPhase::Count; ++phase)
 		{
 			m_Systems.Update(context, (ECS::SystemPhase)phase);

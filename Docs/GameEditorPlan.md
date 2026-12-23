@@ -66,7 +66,7 @@ These are the defaults this roadmap uses. Change them here if needed.
 | 14 | [Asset browser](#14-asset-browser) | 1 | L | [Done](Plans/14-asset-browser.md) |
 | 15 | [Multi-select, copy and paste](#15-multi-select-copy-and-paste) | 7 | M | [Done](Plans/15-multi-select.md) |
 | 16 | [Project settings and Build Game](#16-project-settings-and-build-game) | 5 | M | [Done](Plans/16-project-settings-and-build-game.md) |
-| 17 | [Milestone: Game1 finished and packaged](#17-milestone-game1-finished-and-packaged) | 7–9, 12, 13, 16 | M | Not started |
+| 17 | [Milestone: Game1 finished and packaged](#17-milestone-game1-finished-and-packaged) | 7–9, 12, 13, 16 | M | [Done](Plans/17-game1-finished.md) |
 
 S, M and L compare the steps with each other; they are not time estimates.
 
@@ -400,7 +400,7 @@ Do Part A in order. In Part B, step 7 comes first and the rest follow what the g
 
 ### 17. Milestone: Game1 finished and packaged
 
-> Plan this step more thoroughly before implementing it.
+> Detailed plan: [Plans/17-game1-finished.md](Plans/17-game1-finished.md).
 
 **Goal:** a complete small game, made with the editor and shipped with it.
 
@@ -415,6 +415,23 @@ Do Part A in order. In Part B, step 7 comes first and the rest follow what the g
 **Done when:** someone who did not work on it can play the packaged build, and can follow the guide to make an empty game of their own.
 
 ---
+
+### Step 17: Game1 finished and packaged (December 2026)
+
+**Built:** as [planned](Plans/17-game1-finished.md). Game1 explains itself in the main menu, gets harder, has four enemies, gives health back for bits, can be paused, and keeps the best score and whether music and sounds are on. All of it but the rules is in its levels and prefabs. The old Game1 is gone, and the game's program is called `Game1`. [MakingAGame.md](MakingAGame.md) goes from an empty project to a folder to give away.
+
+The engine got `SceneManager::SetTimeStopped` for a game's own pause menu, and Escape no longer closes a game that uses the key.
+
+**Changed along the way**
+- An enemy costs health only if it survives the hit. With the old rule every kill cost more than its bits could give back.
+- The balance is measured: a hidden test, `[Game1Balance]`, plays the real level with two simple players. One that does nothing lasts 30 to 60 seconds, with hardly a kill. One that aims and collects bits lasts 1 to 2 minutes, with 10 to 30 kills.
+- Up and down in a menu also reach small buttons that are side by side below a wide one.
+- The volumes that a game sets are put back when it stops playing.
+- The programs of all games are called `<Module>` instead of `<Module>Player`, also those made with New Game.
+
+**Left out**
+- Game1 looks as simple as before: no new art, music or effects.
+- The [release checklist](ReleaseChecklist.md) is not done for Game1. Its font is still Arial, the licenses are not in its folder, and it was only tried on the PC that built it.
 
 ## Later
 

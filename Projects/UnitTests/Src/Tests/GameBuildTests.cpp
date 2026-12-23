@@ -471,8 +471,8 @@ TEST_CASE("What can be built", "[Build]")
 	const Project project = scope.OpenProject(R"(,"name":"My: Game","module":"Mine","startLevel":"Main.level.json")");
 	CHECK(GameBuilder::GetDefaultOutputFolder(project) == project.rootFolder + "Build/My Game");
 	CHECK_FALSE(GameBuilder::CanBuild(project, &error));
-	CHECK(error.find("MinePlayer.vcxproj") != std::string::npos);
-	scope.Write("Game/MinePlayer.vcxproj");
+	CHECK(error.find("Mine.vcxproj") != std::string::npos);
+	scope.Write("Game/Mine.vcxproj");
 	CHECK_FALSE(GameBuilder::CanBuild(project, &error));
 	CHECK(error.find("Main.level.json") != std::string::npos);
 	scope.Write("Game/Assets/Levels/Main.level.json", "{}");
@@ -511,7 +511,7 @@ TEST_CASE("New games", "[Build]")
 		INFO(entry.path().string());
 		CHECK(entry.path().filename().string().find("GAME_NAME") == std::string::npos);
 	}
-	CHECK(scope.Read(folder + "premake5.lua").find("GameExecutable(\"Rockets2Player\"") != std::string::npos);
+	CHECK(scope.Read(folder + "premake5.lua").find("GameExecutable(\"Rockets2\"") != std::string::npos);
 	CHECK(scope.Read(folder + "Module/Rockets2Module.cpp").find("GAME_NAME") == std::string::npos);
 	CHECK(scope.Read(folder + "Assets/Textures/Raw.png").size() == 10);
 

@@ -84,6 +84,8 @@ namespace RS
 		// What the player has to use, such as "Space", for the device they used last. UTF-8. Empty if the action has no
 		// binding.
 		std::string GetBindingText(const std::string& action);
+		// Whether an action uses it.
+		bool IsBound(const InputSource& source);
 
 		// ------------------------------------------------ The actions ------------------------------------------------
 		inline constexpr const char* FormatName = "RSInput";

@@ -6,7 +6,7 @@ EditorExecutable("GAME_NAMEEditor", { GetFiles("EditorMain/") }, { "GAME_NAMEMod
 	includedirs { "Module" }
 
 -- The game without the editor. File > Build Game packages it.
-GameExecutable("GAME_NAMEPlayer", { GetFiles("PlayerMain/") }, { "GAME_NAMEModule" }, "Projects/Games/GAME_NAME/GAME_NAME.rsproject")
+GameExecutable("GAME_NAME", { GetFiles("PlayerMain/") }, { "GAME_NAMEModule" }, "Projects/Games/GAME_NAME/GAME_NAME.rsproject")
 	includedirs { "Module" }
 
 project "*"

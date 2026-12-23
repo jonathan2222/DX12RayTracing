@@ -162,7 +162,7 @@ void EngineLoop::Run()
 
         // Quit by pressing ESCAPE
         {
-            if (RS::Input::Get()->IsKeyPressed(RS::Key::ESCAPE))
+            if (RS::Input::Get()->IsKeyPressed(RS::Key::ESCAPE) && (!quitsOnEscape || quitsOnEscape()))
                 pDisplay->Close();
         }
 

@@ -3,6 +3,7 @@
 
 #include "Audio/SoundSystem.h"
 #include "Components.h"
+#include "Core/Config.h"
 #include "Core/Input.h"
 #include "Core/InputActions.h"
 #include "Scene/Camera.h"
@@ -22,6 +23,8 @@ namespace Game1
 		constexpr float BitSpread = 108.f;		// The speed of bits away from the enemy that left them.
 		constexpr float BitFriction = 1.25f;
 		constexpr float StopSpeed = 4.f;		// Slower than this, friction stops it.
+		constexpr float ChargeAlpha = 0.3f;		// The player's after an attack. It is 1 at the next one.
+		constexpr float WoundedScale = 0.8f;	// An enemy shrinks by it with every hit it survives.
 
 		// The nearest point that the player of the game can see.
 		glm::vec2 KeepInPicture(const Level& level, const glm::vec2& position)
@@ -79,19 +82,55 @@ namespace Game1
 			commands.Add<VelocityComponent>(entity, { .velocity = path / std::max(glm::length(path), 0.001f) * spawner.speed });
 		}
 
-		void SpawnBit(Level& level, LayerId layer, const glm::vec2& position, const glm::vec2& velocity)
+		void SpawnBit(Level& level, LayerId layer, const std::string& prefab, const glm::vec2& position, const glm::vec2& velocity)
 		{
 			LevelCommands& commands = level.GetCommands();
-			const ECS::Entity entity = commands.CreateEntity("Bit", layer);
-			commands.Add<TransformComponent>(entity, { .position = glm::vec3(position, 0.f) });
-			commands.Add<SpriteComponent>(entity, { .size = glm::vec2(13.5f), .color = glm::vec4(0.5f, 0.1f, 0.1f, 1.f) });
+			const ECS::Entity entity = commands.SpawnPrefab(prefab, layer, glm::vec3(position, 0.f));
 			commands.Add<VelocityComponent>(entity, { .velocity = velocity + RandomDirection() * BitSpread, .friction = BitFriction });
-			commands.Add<BitComponent>(entity);
 		}
+
+		void SetText(const ECS::SystemContext& context, EntityRef ref, const std::string& text)
+		{
+			if (TextComponent* pText = context.registry.TryGet<TextComponent>(context.pLevel->Resolve(ref)))
+				pText->text = text;
+		}
+
+		// Empty for a player without a kill.
+		std::string GetBestText()
+		{
+			const uint32 kills = Saved::GetBestKills();
+			return kills == 0 ? "" : std::format("Best: {} {}", kills, kills == 1 ? "kill" : "kills");
+		}
+
+		void ApplyVolumes()
+		{
+			AudioSystem::Get()->SetGroupVolume(SoundGroup::Music, Saved::IsMusicOn() ? 1.f : 0.f);
+			AudioSystem::Get()->SetGroupVolume(SoundGroup::Effects, Saved::AreSoundsOn() ? 1.f : 0.f);
+			AudioSystem::Get()->SetGroupVolume(SoundGroup::Interface, Saved::AreSoundsOn() ? 1.f : 0.f);
+		}
+
+		template<typename T>
+		void Save(const char* pKey, T value)
+		{
+			Config::Map[pKey] = value;
+			Config::Get()->Save(); // Now: a program that is stopped by force does not save it at the end.
+		}
+		constexpr const char* BestKillsKey = "Game1/BestKills";
+		constexpr const char* MusicKey = "Game1/Music";
+		constexpr const char* SoundsKey = "Game1/Sounds";
 	}
+
+	uint32 Saved::GetBestKills() { return Config::Map.Fetch(BestKillsKey, 0u); }
+	void Saved::SetBestKills(uint32 kills) { Save(BestKillsKey, kills); }
+	bool Saved::IsMusicOn() { return Config::Map.Fetch(MusicKey, true); }
+	void Saved::SetMusicOn(bool on) { Save(MusicKey, on); }
+	bool Saved::AreSoundsOn() { return Config::Map.Fetch(SoundsKey, true); }
+	void Saved::SetSoundsOn(bool on) { Save(SoundsKey, on); }
 
 	void PlayerSystem::Update(const ECS::SystemContext& context)
 	{
+		if (SceneManager::Get()->IsTimeStopped())
+			return; // The mouse is used for the menu.
 		const std::optional<glm::vec3> mouse = GetMousePosInLevel(*context.pLevel);
 		const glm::vec2 mouseInPicture = Input::Get()->GetMousePosInView();
 		const glm::vec2 move = InputActions::GetAxis2D("Move");
@@ -102,6 +141,8 @@ namespace Game1
 				sprite.visible = isActive;
 				if (!isActive)
 					return;
+				// It gets brighter until the attack.
+				sprite.color.a = glm::mix(ChargeAlpha, 1.f, glm::clamp(player.timer / std::max(player.attackInterval, 0.001f), 0.f, 1.f));
 				if (mouse && Input::Get()->IsPointerInUse() && player.mouse != mouseInPicture)
 				{
 					player.mouse = mouseInPicture;
@@ -151,10 +192,12 @@ namespace Game1
 							level.GetCommands().DestroyEntity(entity);
 					});
 
-				if (spawner.interval <= 0.f)
+				spawner.age += context.deltaTime;
+				if (spawner.interval <= 0.f || spawner.age < spawner.startAfter)
 					return;
 				spawner.timer += context.deltaTime;
-				if (spawner.timer >= spawner.interval)
+				const float ramp = glm::clamp((spawner.age - spawner.startAfter) / std::max(spawner.rampTime, 0.001f), 0.f, 1.f);
+				if (spawner.timer >= (spawner.finalInterval > 0.f ? glm::mix(spawner.interval, spawner.finalInterval, ramp) : spawner.interval))
 				{
 					spawner.timer = 0.f;
 					const WorldTransformComponent* pTarget = context.registry.TryGet<WorldTransformComponent>(level.Resolve(spawner.flyPast));
@@ -215,22 +258,30 @@ namespace Game1
 			};
 
 		float damage = 0.f;
+		bool isKill = false;
 		registry.Each<EnemyComponent, HealthComponent, SpriteComponent, WorldTransformComponent>(
 			[&](ECS::Entity entity, EnemyComponent& enemy, HealthComponent& health, SpriteComponent& sprite, WorldTransformComponent& world)
 			{
 				if (!touch(entity, sprite, world) || !hits)
 					return;
-				damage += enemy.attack;
 				health.health -= player.attackDamage;
 				if (health.health > 0.f)
+				{
+					damage += enemy.attack;
+					if (TransformComponent* pTransform = registry.TryGet<TransformComponent>(entity))
+						pTransform->scale *= WoundedScale;
 					return;
+				}
 				++GetScore().kills;
+				isKill = true;
 				const VelocityComponent* pVelocity = registry.TryGet<VelocityComponent>(entity);
 				for (int32 i = 0; i < enemy.bits; ++i)
-					SpawnBit(level, level.GetLayerOf(entity), glm::vec2(world.matrix[3]), pVelocity ? pVelocity->velocity : glm::vec2(0.f));
+					SpawnBit(level, level.GetLayerOf(entity), enemy.bit, glm::vec2(world.matrix[3]), pVelocity ? pVelocity->velocity : glm::vec2(0.f));
 				commands.DestroyEntity(entity);
 			});
 
+		float heal = 0.f;
+		bool isPickup = false;
 		registry.Each<BitComponent, SpriteComponent, WorldTransformComponent>(
 			[&](ECS::Entity entity, BitComponent& bit, SpriteComponent& sprite, WorldTransformComponent& world)
 			{
@@ -238,47 +289,94 @@ namespace Game1
 				if (!touch(entity, sprite, world) || (pVelocity && glm::length(pVelocity->velocity) > bit.pickupSpeed))
 					return;
 				++GetScore().bits;
+				heal += bit.heal;
+				isPickup = true;
 				commands.DestroyEntity(entity);
 			});
 
-		if (HealthComponent* pHealth = registry.TryGet<HealthComponent>(playerEntity))
-			pHealth->health -= damage;
+		if (HealthComponent* pHealth = registry.TryGet<HealthComponent>(playerEntity); pHealth && isAlive)
+			pHealth->health = std::min(pHealth->health + heal, std::max(pHealth->fullHealth, pHealth->health)) - damage;
+
+		const auto play = [&](EntityRef sound)
+			{
+				if (const ECS::Entity entity = level.Resolve(sound); entity && registry.Has<SoundComponent>(entity))
+					SoundSystem::Play(context, entity);
+			};
+		if (isKill)
+			play(player.killSound);
+		if (isPickup)
+			play(player.pickupSound);
+		if (isAlive && IsDead(registry, playerEntity))
+			play(player.gameOverSound);
 	}
 
 	void HudSystem::Update(const ECS::SystemContext& context)
 	{
-		const Score score = GetScore();
+		Score& score = GetScore();
 		bool isGameOver = false;
 		float health = 0.f;
+		float fullHealth = 1.f;
 		context.registry.Each<PlayerComponent, HealthComponent>([&](ECS::Entity, PlayerComponent&, HealthComponent& component)
 			{
 				health = std::max(component.health, 0.f);
+				fullHealth = std::max(component.fullHealth, 1.f);
 				isGameOver = component.health <= 0.f;
 			});
 
-		const auto setText = [&](EntityRef ref, const std::string& text)
-			{
-				if (TextComponent* pText = context.registry.TryGet<TextComponent>(context.pLevel->Resolve(ref)))
-					pText->text = text;
-			};
+		if (isGameOver && !score.isOver)
+		{
+			score.isOver = true;
+			score.isBest = score.kills > Saved::GetBestKills();
+			if (score.isBest)
+				Saved::SetBestKills(score.kills);
+		}
+
 		context.registry.Each<HudComponent>([&](ECS::Entity, HudComponent& hud)
 			{
-				setText(hud.kills, std::format("Kills: {}", score.kills));
-				setText(hud.health, std::format("{:.0f}", health));
-				setText(hud.bits, std::format("Bits: {}", score.bits));
-				setText(hud.result, std::format("{} kills, {} bits", score.kills, score.bits));
+				SetText(context, hud.kills, std::format("Kills: {}", score.kills));
+				SetText(context, hud.health, std::format("{:.0f}", std::ceil(health))); // 0 only when dead.
+				SetText(context, hud.bits, std::format("Bits: {}", score.bits));
+				SetText(context, hud.result, std::format("{} {}, {} {}", score.kills, score.kills == 1 ? "kill" : "kills", score.bits, score.bits == 1 ? "bit" : "bits"));
+				SetText(context, hud.best, score.isBest ? "A new best!" : GetBestText());
 				if (UIProgressBarComponent* pBar = context.registry.TryGet<UIProgressBarComponent>(context.pLevel->Resolve(hud.healthBar)))
-					pBar->value = health / std::max(hud.fullHealth, 1.f);
+					pBar->value = health / fullHealth;
 				if (UIElementComponent* pGameOver = context.registry.TryGet<UIElementComponent>(context.pLevel->Resolve(hud.gameOver)))
 					pGameOver->visible = isGameOver;
 			});
 	}
 
+	void MenuSystem::OnStart(const ECS::SystemContext&)
+	{
+		ApplyVolumes();
+	}
+
 	void MenuSystem::Update(const ECS::SystemContext& context)
 	{
 		SceneManager* pScenes = SceneManager::Get();
-		context.registry.Each<MenuComponent>([&](ECS::Entity, MenuComponent& menu)
+		if (UISystem::WasClicked(context, "Music"))
+		{
+			Saved::SetMusicOn(!Saved::IsMusicOn());
+			ApplyVolumes();
+		}
+		if (UISystem::WasClicked(context, "Sounds"))
+		{
+			Saved::SetSoundsOn(!Saved::AreSoundsOn());
+			ApplyVolumes();
+		}
+		const bool isPausePressed = InputActions::WasPressed("Pause");
+		context.registry.Each<MenuComponent>([&](ECS::Entity entity, MenuComponent& menu)
 			{
+				if (menu.isPauseMenu)
+				{
+					if (pScenes->IsTimeStopped() ? isPausePressed || UISystem::WasClicked(context, "Resume") : isPausePressed && !GetScore().isOver)
+						pScenes->SetTimeStopped(!pScenes->IsTimeStopped());
+					if (UIElementComponent* pElement = context.registry.TryGet<UIElementComponent>(entity))
+						pElement->visible = pScenes->IsTimeStopped();
+				}
+				SetText(context, menu.music, Saved::IsMusicOn() ? "Music: On" : "Music: Off");
+				SetText(context, menu.sounds, Saved::AreSoundsOn() ? "Sounds: On" : "Sounds: Off");
+				SetText(context, menu.best, GetBestText());
+
 				if (UISystem::WasClicked(context, "Play"))
 				{
 					GetScore() = {}; // The game state is kept when a level is loaded.
