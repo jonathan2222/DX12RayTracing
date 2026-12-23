@@ -6,6 +6,10 @@
 #include "Core/Remote/RemoteControl.h"
 #include "Profiler/Profiler.h"
 
+#include <stb_image_write.h>
+
+#include <fstream>
+
 namespace RS
 {
 	Renderer* Renderer::Get()
@@ -254,7 +258,88 @@ namespace RS
 						return false;
 					});
 			});
+
+		RemoteControl::RegisterCommand({ "renderer.screenshot",
+			"Writes the next frame to a PNG file, as the window shows it. Answers with the path and the size.",
+			R"({"type":"object","properties":{"path":{"type":"string","description":"Full path of the PNG file. Its folder must exist."}},"required":["path"]})" },
+			[](const nlohmann::json& params, RemoteControl::Reply reply)
+			{
+				Renderer* pRenderer = Renderer::Get();
+				if (!pRenderer->IsInitialized())
+				{
+					reply.Error("The renderer is not initialized.");
+					return;
+				}
+				struct Result
+				{
+					std::atomic<bool> isDone = false;
+					std::string error;
+					uint32 width = 0;
+					uint32 height = 0;
+				};
+				auto pResult = std::make_shared<Result>();
+				const std::string path = params.at("path").get<std::string>();
+				pRenderer->RequestScreenshot(std::filesystem::path((const char8_t*)path.c_str()), [pResult](const std::string& error, uint32 width, uint32 height)
+					{
+						pResult->error = error;
+						pResult->width = width;
+						pResult->height = height;
+						pResult->isDone = true;
+					});
+				uint32 framesLeft = 600;
+				RemoteControl::AddFrameTask([=]() mutable -> bool
+					{
+						if (!pResult->isDone)
+						{
+							if (--framesLeft > 0)
+								return false;
+							reply.Error("No frame was presented.");
+						}
+						else if (!pResult->error.empty())
+							reply.Error(pResult->error);
+						else
+							reply.Ok({ {"path", path}, {"width", pResult->width}, {"height", pResult->height} });
+						return true;
+					});
+			});
 #endif
+	}
+
+	void Renderer::RequestScreenshot(const std::filesystem::path& path, ScreenshotDone done)
+	{
+		std::optional<Screenshot> replaced = Screenshot{ path, std::move(done) };
+		{
+			std::lock_guard<std::mutex> lock(m_ScreenshotMutex);
+			replaced.swap(m_ScreenshotRequest);
+		}
+		if (replaced && replaced->done)
+			replaced->done("Another screenshot was requested before the next frame.", 0, 0);
+	}
+
+	void Renderer::WriteScreenshot(const Screenshot& screenshot)
+	{
+		// Rows in the buffer are aligned, and the alpha of the window means nothing.
+		const uint8* pData = (const uint8*)screenshot.pBuffer->Map();
+		if (!pData)
+		{
+			screenshot.done("The picture could not be read back.", 0, 0);
+			return;
+		}
+		const size_t rowPitch = ((size_t)screenshot.width * 4 + 255) & ~(size_t)255;
+		std::vector<uint8> pixels((size_t)screenshot.width * screenshot.height * 3);
+		uint8* pOut = pixels.data();
+		for (uint32 y = 0; y < screenshot.height; ++y)
+		{
+			const uint8* pRow = pData + y * rowPitch;
+			for (uint32 x = 0; x < screenshot.width; ++x, pRow += 4, pOut += 3)
+				std::copy_n(pRow, 3, pOut);
+		}
+		screenshot.pBuffer->Unmap();
+
+		std::ofstream file(screenshot.path, std::ios::binary);
+		const auto write = [](void* pContext, void* pBytes, int size) { ((std::ofstream*)pContext)->write((const char*)pBytes, size); };
+		const bool isWritten = file && stbi_write_png_to_func(write, &file, (int)screenshot.width, (int)screenshot.height, 3, pixels.data(), 0) && file.good();
+		screenshot.done(isWritten ? "" : "The file could not be written.", screenshot.width, screenshot.height);
 	}
 
 	void Renderer::ThreadMain()
@@ -326,6 +411,7 @@ namespace RS
 		m_ResourcePool.BeginFrame();
 		RenderGraph& graph = *frame.pGraph;
 		RHI::SwapChain* pSwapChain = pDevice->GetSwapChain();
+		std::optional<Screenshot> screenshot;
 		if (frame.pPresentTarget)
 		{
 			// ImGui on top of the presented texture, reading the textures its windows show.
@@ -347,6 +433,30 @@ namespace RS
 						}
 					},
 					[pImGui, target](RGContext& ctx) { ImGuiRenderer::Get()->RenderFrame(*pImGui, ctx.Get(target), ctx.GetCommandContext()); });
+			}
+			{
+				std::lock_guard<std::mutex> lock(m_ScreenshotMutex);
+				screenshot.swap(m_ScreenshotRequest);
+			}
+			if (screenshot && frame.pPresentTarget->GetDesc().format != Format::RGBA8_UNORM)
+			{
+				screenshot->done("The presented texture is not RGBA8.", 0, 0);
+				screenshot.reset();
+			}
+			if (screenshot)
+			{
+				screenshot->width = frame.pPresentTarget->GetDesc().width;
+				screenshot->height = frame.pPresentTarget->GetDesc().height;
+				const uint64 rowPitch = ((uint64)screenshot->width * 4 + 255) & ~(uint64)255;
+				screenshot->pBuffer = pDevice->CreateBuffer(RHI::BufferDesc::ReadbackBuffer("Screenshot", rowPitch * screenshot->height));
+				graph.AddPass("Screenshot", RGQueue::Graphics,
+					[&](RGBuilder& builder)
+					{
+						builder.Read(target, RHI::ResourceState::CopySource);
+						builder.Write(screenshot->pBuffer, RHI::ResourceState::CopyDest);
+						builder.SideEffect();
+					},
+					[target, pBuffer = screenshot->pBuffer](RGContext& ctx) { ctx->ReadbackTexture(*pBuffer, ctx.Get(target)); });
 			}
 			graph.AddPass("Present", RGQueue::Graphics,
 				[&](RGBuilder& builder)
@@ -383,5 +493,10 @@ namespace RS
 		// Present submits its own work, so the frame's fence comes from an empty context submitted after it.
 		std::unique_ptr<RHI::CommandContext> pEnd = pDevice->BeginCommandContext("Frame End");
 		m_FrameFences.push_back(pEnd->Finish());
+		if (screenshot)
+		{
+			pDevice->WaitForFence(m_FrameFences.back());
+			WriteScreenshot(*screenshot);
+		}
 	}
 }

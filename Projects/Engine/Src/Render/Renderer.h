@@ -11,8 +11,10 @@
 
 #include <condition_variable>
 #include <deque>
+#include <filesystem>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <thread>
 
 namespace RS
@@ -114,6 +116,11 @@ namespace RS
 		void RequestGraphDump() { m_GraphDumpRequested = true; }
 		uint64 GetLastGraph(nlohmann::json& out) const;
 
+		// Writes the next presented frame to a PNG file, with the ImGui on it. 'done' gets an error, or an empty text and
+		// the size. It is called on the render thread. Used by the renderer.screenshot remote command.
+		using ScreenshotDone = std::function<void(const std::string& error, uint32 width, uint32 height)>;
+		void RequestScreenshot(const std::filesystem::path& path, ScreenshotDone done);
+
 		// How the frame graphs run (game thread; used from the next submitted frame). Also the console variables
 		// r.asyncCompute and r.copyQueue: with one off, those passes run on the graphics queue.
 		const RGSettings& GetGraphSettings() const { return m_GraphSettings; }
@@ -170,5 +177,17 @@ namespace RS
 		mutable std::mutex m_GraphDumpMutex;
 		nlohmann::json m_LastGraph;
 		uint64 m_LastGraphFrame = 0;
+
+		struct Screenshot
+		{
+			std::filesystem::path path;
+			ScreenshotDone done;
+			RHI::Ref<RHI::Buffer> pBuffer;
+			uint32 width = 0;
+			uint32 height = 0;
+		};
+		void WriteScreenshot(const Screenshot& screenshot);
+		std::mutex m_ScreenshotMutex;
+		std::optional<Screenshot> m_ScreenshotRequest;
 	};
 }
