@@ -11,7 +11,7 @@ namespace RS
 {
 	uint64 MeshAsset::GetGpuSize() const
 	{
-		return positions.size() * sizeof(glm::vec3) + attributes.size() * sizeof(MeshAttribute) + indices.size() * sizeof(uint32);
+		return positions.size() * sizeof(glm::vec3) + attributes.size() * sizeof(MeshAttribute) + indices.size() * sizeof(uint32) + skin.size() * sizeof(SkinVertex);
 	}
 
 	bool MeshAsset::Finalize()

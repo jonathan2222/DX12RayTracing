@@ -3,12 +3,14 @@
 
 #include "Render/AnimationClip.h"
 #include "Render/MeshAsset.h"
+#include "Render/Renderer.h"
 #include "Render/Skeleton.h"
 #include "Scene/AnimationSystem.h"
 #include "Scene/ComponentReflection.h"
 #include "Scene/Components.h"
 #include "Scene/Level.h"
 #include "Scene/LevelSerializer.h"
+#include "Scene/MeshRenderer.h"
 
 #include <nlohmann/json.hpp>
 
@@ -608,5 +610,266 @@ TEST_CASE("The soldier walks", "[animation]")
 		CHECK(foot.max.y - foot.min.y > 0.03f);
 		CHECK(foot.min.y > -0.05f);
 	}
+	CHECK(errors.GetCount() == 0);
+}
+
+namespace
+{
+	// How many normals and texture coordinates from the GPU, from 'offset' on, are not those calculated here. The soldier has a
+	// few vertices without a normal: theirs stays zero.
+	uint32 CountWrongAttributes(const MeshAsset& mesh, const std::vector<JointPose>& pose, const std::vector<MeshAttribute>& attributes, size_t offset)
+	{
+		std::vector<glm::mat4> matrices = mesh.pSkeleton->GetModelMatrices(pose);
+		for (size_t i = 0; i < matrices.size(); ++i)
+			matrices[i] = matrices[i] * mesh.pSkeleton->joints[i].inverseBind;
+		uint32 wrong = 0;
+		for (size_t i = 0; i < mesh.attributes.size(); ++i)
+		{
+			glm::mat3 matrix(0.f);
+			for (uint32 k = 0; k < SkinVertex::MaxInfluences; ++k)
+				matrix += glm::mat3(matrices[mesh.skin[i].joints[k]]) * ((float)mesh.skin[i].weights[k] / 255.f);
+			const glm::vec3 normal = glm::transpose(glm::inverse(matrix)) * mesh.attributes[i].normal;
+			const float length = glm::length(normal);
+			const glm::vec3 expected = length > 0.f ? normal / length : glm::vec3(0.f);
+			const MeshAttribute& attribute = attributes[offset + i];
+			// Written so that a NaN is wrong.
+			if (!(glm::distance(attribute.normal, expected) < 1e-2f) || attribute.uv != mesh.attributes[i].uv)
+				++wrong;
+		}
+		return wrong;
+	}
+
+	// Draws a level with animated soldiers, and reads back what the GPU made of them.
+	class SkinningScene
+	{
+	public:
+		SkinningScene()
+			: m_Level("Skinning")
+		{
+			REQUIRE(m_Renderer.Init(Format::RGBA8_UNORM));
+			m_Layer = m_Level.CreateLayer("Layer");
+		}
+		~SkinningScene() { m_Renderer.Release(); }
+
+		ECS::Entity AddSoldier(const glm::vec3& position, const std::string& animation = "")
+		{
+			const ECS::Entity entity = m_Level.CreateEntity("Soldier", m_Layer);
+			m_Level.GetRegistry().Get<TransformComponent>(entity).position = position;
+			m_Level.GetRegistry().Add<MeshComponent>(entity).mesh = SoldierFile;
+			if (!animation.empty())
+				m_Level.GetRegistry().Add<AnimatorComponent>(entity).animation = animation;
+			return entity;
+		}
+		Level& GetLevel() { return m_Level; }
+		const MeshRenderer& GetRenderer() const { return m_Renderer; }
+
+		struct Frame
+		{
+			std::shared_ptr<const MeshDrawList> pList;
+			std::vector<uint32> visible;		// Instances per batch, after culling.
+			std::vector<glm::vec3> positions;	// Of all skinned meshes.
+			std::vector<MeshAttribute> attributes;
+			uint32 pixels = 0;					// That a mesh covers.
+		};
+		// A picture from the front, of what is within 2 units of (0, 1, 0).
+		Frame Draw()
+		{
+			constexpr uint32 Size = 64;
+			RHI::Device* pDevice = RHI::GetDevice();
+			RenderGraph& graph = Renderer::Get()->GetGraph();
+			const glm::mat4 viewProjection = glm::orthoRH_ZO(-2.f, 2.f, -1.f, 3.f, 100.f, 0.1f) * glm::translate(glm::vec3(0.f, 0.f, -50.f));
+			Frame frame;
+			frame.pList = m_Renderer.Extract(graph, m_Level, viewProjection);
+			const MeshDrawList& list = *frame.pList;
+			REQUIRE_FALSE(list.batches.empty());
+
+			RHI::Ref<RHI::Texture> pTarget = pDevice->CreateTexture(RHI::TextureDesc::RenderTarget("Skinning Target", Size, Size, Format::RGBA8_UNORM));
+			const uint64 positionsOffset = 256 * Size;
+			uint64 vertexCount = 0;
+			for (const MeshDrawList::Batch& batch : list.batches)
+			{
+				if (batch.skinnedOffset != MeshDrawList::Batch::NotSkinned)
+					vertexCount = std::max<uint64>(vertexCount, batch.skinnedOffset + batch.pMesh->vertexCount);
+			}
+			const uint64 attributesOffset = positionsOffset + vertexCount * sizeof(glm::vec3);
+			const uint64 argsOffset = attributesOffset + vertexCount * sizeof(MeshAttribute);
+			RHI::Ref<RHI::Buffer> pReadback = pDevice->CreateBuffer(RHI::BufferDesc::ReadbackBuffer("Skinning Readback", argsOffset + list.batches.size() * 16));
+			REQUIRE(pTarget);
+			REQUIRE(pReadback);
+
+			const RGTexture target = graph.Import(pTarget);
+			graph.AddPass("Meshes", RGQueue::Graphics,
+				[&](RGBuilder& builder)
+				{
+					builder.WriteRenderTarget(target);
+					MeshRenderer::DeclareReads(builder, list);
+				},
+				[target, pList = frame.pList](RGContext& ctx)
+				{
+					ctx->ClearColor(ctx.Get(target));
+					ctx->SetRenderTarget(&ctx.Get(target), nullptr);
+					ctx->SetViewportAndScissor(0, 0, Size, Size);
+					MeshRenderer::Draw(ctx, *pList);
+				});
+			graph.AddPass("Readback", RGQueue::Graphics,
+				[&](RGBuilder& builder)
+				{
+					builder.Read(target, RHI::ResourceState::CopySource);
+					builder.Read(list.args, RHI::ResourceState::CopySource);
+					if (vertexCount > 0)
+					{
+						builder.Read(list.skinnedPositions, RHI::ResourceState::CopySource);
+						builder.Read(list.skinnedAttributes, RHI::ResourceState::CopySource);
+					}
+					builder.Write(pReadback, RHI::ResourceState::CopyDest);
+					builder.SideEffect();
+				},
+				[=, pList = frame.pList](RGContext& ctx)
+				{
+					ctx->ReadbackTexture(*pReadback, ctx.Get(target));
+					ctx->CopyBufferRegion(*pReadback, argsOffset, ctx.Get(pList->args), 0, pList->batches.size() * 16);
+					if (vertexCount > 0)
+					{
+						ctx->CopyBufferRegion(*pReadback, positionsOffset, ctx.Get(pList->skinnedPositions), 0, vertexCount * sizeof(glm::vec3));
+						ctx->CopyBufferRegion(*pReadback, attributesOffset, ctx.Get(pList->skinnedAttributes), 0, vertexCount * sizeof(MeshAttribute));
+					}
+				});
+			Renderer::Get()->SubmitFrame();
+			Renderer::Get()->Flush();
+
+			const uint8* pData = (const uint8*)pReadback->Map();
+			REQUIRE(pData);
+			for (uint32 y = 0; y < Size; ++y)
+			{
+				for (uint32 x = 0; x < Size; ++x)
+					frame.pixels += pData[y * 256 + x * 4 + 3] == 255 ? 1 : 0; // The alpha.
+			}
+			const glm::vec3* pPositions = (const glm::vec3*)(pData + positionsOffset);
+			frame.positions.assign(pPositions, pPositions + vertexCount);
+			const MeshAttribute* pAttributes = (const MeshAttribute*)(pData + attributesOffset);
+			frame.attributes.assign(pAttributes, pAttributes + vertexCount);
+			for (size_t i = 0; i < list.batches.size(); ++i)
+				frame.visible.push_back(((const uint32*)(pData + argsOffset))[i * 4 + 1]);
+			pReadback->Unmap();
+			return frame;
+		}
+
+	private:
+		Level m_Level;
+		LayerId m_Layer = InvalidLayerId;
+		MeshRenderer m_Renderer;
+	};
+}
+
+TEST_CASE("Animated meshes are skinned on the GPU", "[gpu][animation][mesh][renderer]")
+{
+	REQUIRE_TEST_DEVICE(pDevice);
+	Test::ErrorLogCounter errors;
+	Renderer::Get()->Init(RendererDesc{});
+	{
+		const std::shared_ptr<MeshAsset> pMesh = MeshAsset::Load(SoldierFile);
+		REQUIRE(pMesh);
+		const uint32 vertexCount = pMesh->GetVertexCount();
+		const size_t submeshCount = pMesh->submeshes.size();
+		SkinningScene scene;
+		Level& level = scene.GetLevel();
+		ECS::Registry& registry = level.GetRegistry();
+
+		SECTION("Two poses of one mesh, as on the CPU")
+		{
+			const ECS::Entity walking = scene.AddSoldier(glm::vec3(-0.8f, 0.f, 0.f), "Walk_PortArms");
+			const ECS::Entity idle = scene.AddSoldier(glm::vec3(0.8f, 0.f, 0.f), "Idle_PortArms");
+			level.Start();
+			level.Update(0.f);
+			level.Update(0.3f);
+			scene.Draw();	// Loads the mesh.
+			const SkinningScene::Frame frame = scene.Draw();
+			CHECK(scene.GetRenderer().GetLastSkinnedMeshCount() == 2);
+			REQUIRE(frame.pList->batches.size() == submeshCount * 2);
+			REQUIRE(frame.positions.size() == vertexCount * 2);
+			CHECK(frame.pixels > 100);
+
+			// Either entity can come first.
+			const auto getExpected = [&](ECS::Entity entity) { return SkinPositions(*pMesh, registry.Get<SkeletalPoseComponent>(entity).joints); };
+			const std::vector<glm::vec3> first(frame.positions.begin(), frame.positions.begin() + vertexCount);
+			const std::vector<glm::vec3> second(frame.positions.begin() + vertexCount, frame.positions.end());
+			const std::vector<glm::vec3> expectedWalk = getExpected(walking), expectedIdle = getExpected(idle);
+			CHECK(GetLargestDistance(expectedWalk, expectedIdle) > 0.1f);
+			const bool isWalkFirst = GetLargestDistance(first, expectedWalk) < GetLargestDistance(first, expectedIdle);
+			CHECK(GetLargestDistance(isWalkFirst ? first : second, expectedWalk) < 1e-3f);
+			CHECK(GetLargestDistance(isWalkFirst ? second : first, expectedIdle) < 1e-3f);
+
+			REQUIRE(frame.attributes.size() == vertexCount * 2);
+			CHECK(CountWrongAttributes(*pMesh, registry.Get<SkeletalPoseComponent>(walking).joints, frame.attributes, isWalkFirst ? 0 : vertexCount) == 0);
+			CHECK(CountWrongAttributes(*pMesh, registry.Get<SkeletalPoseComponent>(idle).joints, frame.attributes, isWalkFirst ? vertexCount : 0) == 0);
+		}
+
+		SECTION("The bind pose gives back the mesh")
+		{
+			scene.AddSoldier(glm::vec3(0.f), "Rest_APose");
+			level.Update(0.f);
+			scene.Draw();
+			const SkinningScene::Frame frame = scene.Draw();
+			CHECK(GetLargestDistance(frame.positions, pMesh->positions) < 1e-3f);
+			CHECK(CountWrongAttributes(*pMesh, pMesh->pSkeleton->GetBindPose(), frame.attributes, 0) == 0);
+		}
+
+		SECTION("Only with an Animator")
+		{
+			const ECS::Entity plain = scene.AddSoldier(glm::vec3(0.f));
+			level.Update(0.f);
+			scene.Draw();
+			Renderer::Get()->RequestGraphDump();
+			SkinningScene::Frame frame = scene.Draw();
+			CHECK(scene.GetRenderer().GetLastSkinnedMeshCount() == 0);
+			CHECK(frame.pList->batches.size() == submeshCount);
+			CHECK(frame.pixels > 100);
+			nlohmann::json graph;
+			REQUIRE(Renderer::Get()->GetLastGraph(graph) > 0);
+			CHECK(graph.dump().find("Mesh Skinning") == std::string::npos);
+
+			// Next to one that is not animated.
+			scene.AddSoldier(glm::vec3(0.8f, 0.f, 0.f), "Walk_PortArms");
+			level.Update(0.f);
+			Renderer::Get()->RequestGraphDump();
+			frame = scene.Draw();
+			CHECK(scene.GetRenderer().GetLastSkinnedMeshCount() == 1);
+			CHECK(frame.pList->batches.size() == submeshCount * 2);
+			REQUIRE(Renderer::Get()->GetLastGraph(graph) > 0);
+			CHECK(graph.dump().find("Mesh Skinning") != std::string::npos);
+			registry.Get<MeshComponent>(plain).visible = false;
+			CHECK(scene.Draw().pList->batches.size() == submeshCount);
+		}
+
+		SECTION("Culled by the pose")
+		{
+			// An animation that puts the soldier 20 units further along X.
+			AnimationClip clip;
+			clip.name = "Away";
+			clip.length = 1.f;
+			clip.poseCount = 1;
+			clip.joints = { pMesh->pSkeleton->joints[0].name };
+			clip.poses = { pMesh->pSkeleton->joints[0].bindPose };
+			clip.poses[0].pose.position.x += 20.f;
+			auto pSet = std::make_shared<AnimationSet>();
+			pSet->clips.push_back(clip);
+			Animations::Set("@TestAway", pSet);
+
+			const ECS::Entity soldier = scene.AddSoldier(glm::vec3(-20.f, 0.f, 0.f), "Away");
+			registry.Get<AnimatorComponent>(soldier).animationFiles = { "@TestAway" };
+			level.Update(0.f);
+			scene.Draw();
+			SkinningScene::Frame frame = scene.Draw();
+			CHECK(frame.visible == std::vector<uint32>(submeshCount, 1));	// Its bind pose is out of view.
+			CHECK(frame.pixels > 100);
+			registry.Get<TransformComponent>(soldier).position.x = 0.f;
+			level.Update(0.f);
+			frame = scene.Draw();
+			CHECK(frame.visible == std::vector<uint32>(submeshCount, 0));	// Its bind pose is in view.
+			CHECK(frame.pixels == 0);
+			Animations::Set("@TestAway", nullptr);
+		}
+	}
+	Renderer::Get()->Release();
 	CHECK(errors.GetCount() == 0);
 }

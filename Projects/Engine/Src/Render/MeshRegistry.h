@@ -37,6 +37,9 @@ namespace RS
 		std::vector<Submesh> submeshes;	// Index ranges relative to indexOffset.
 		glm::vec3 boundsMin = glm::vec3(0.f);
 		glm::vec3 boundsMax = glm::vec3(0.f);
+		// Only of a skinned mesh, as in MeshAsset.
+		std::shared_ptr<const Skeleton> pSkeleton;
+		std::vector<Bounds> jointBounds;
 		// Set on the render thread by the upload pass. Draws skip meshes that are not uploaded yet: they never wait.
 		std::atomic<bool> uploaded = false;
 	};
@@ -52,6 +55,7 @@ namespace RS
 		The meshes of the renderer (Renderer::GetMeshes()), all in three shared GPU buffers: positions (float3),
 		attributes (MeshAttribute: normal, uv) and indices (uint32). Shaders read them through bindless (Mesh.rshader),
 		so there are no per-mesh vertex buffers or input layouts. Ranges are suballocated with a RangeAllocator.
+		Skinned meshes also have a SkinVertex per vertex, in a fourth buffer that is made with the first of them.
 
 		Game thread:
 			MeshHandle handle = Renderer::Get()->GetMeshes().Load("Suzanne.fbx");	// Cached by path.
@@ -99,6 +103,8 @@ namespace RS
 		const RHI::Ref<RHI::Buffer>& GetPositionBuffer() const { return m_pPositions; }
 		const RHI::Ref<RHI::Buffer>& GetAttributeBuffer() const { return m_pAttributes; }
 		const RHI::Ref<RHI::Buffer>& GetIndexBuffer() const { return m_pIndices; }
+		// SkinVertex, at the same offsets as the positions. Null until the first skinned mesh is created.
+		const RHI::Ref<RHI::Buffer>& GetSkinBuffer() const { return m_pSkin; }
 		uint64 GetUsedVertices() const { return m_Vertices.GetUsed(); }
 		uint64 GetUsedIndices() const { return m_Indices.GetUsed(); }
 		uint64 GetQueuedUploadCount() const { return m_Queued.size(); }
@@ -130,6 +136,7 @@ namespace RS
 		RHI::Ref<RHI::Buffer> m_pPositions;
 		RHI::Ref<RHI::Buffer> m_pAttributes;
 		RHI::Ref<RHI::Buffer> m_pIndices;
+		RHI::Ref<RHI::Buffer> m_pSkin;
 		RangeAllocator m_Vertices;
 		RangeAllocator m_Indices;
 

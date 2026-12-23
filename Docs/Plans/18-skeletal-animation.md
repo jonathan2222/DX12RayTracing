@@ -120,18 +120,24 @@ Each part is tested in Debug, Release and Production before the next one starts.
 
 **Tests:** a hand-made skeleton with two joints: sampling between poses, loop, end, speed 0 and negative speed, rotation the short way around. Pause and stopped time hold the pose. Levels save and load. Unknown names are logged once.
 
-**Built:** `Scene/AnimationSystem.*`, `AnimatorComponent`, and `Blend` and `AnimationClip::Sample` in `Render/`. One walking soldier costs about 0.02 ms per frame on the CPU in Release. Nothing moves on the screen before part 3.
+**Built:** `Scene/AnimationSystem.*`, `AnimatorComponent`, and `Blend` and `AnimationClip::Sample` in `Render/`. One walking soldier costs about 0.02 ms per frame on the CPU in Release.
 - `Animations::Get(file)` has the skeleton too, so poses need no GPU and no loaded mesh. `Animations::Set` gives the tests animations made in code.
 - What plays is in `AnimatorStateComponent`, the pose in `SkeletalPoseComponent`. Neither is saved.
 - An animation shows its first pose for one frame before its time moves on.
 - `Play` also has `speed` and `restart`. `Stop` comes with the fades and layers, which it is for.
 - When a file changes while its animation plays, it goes on from the same time.
 
-### 3. Skinning on the GPU
+### 3. Skinning on the GPU (done, December 2026)
 - The skin stream in `MeshRegistry`, `MeshSkinning.rshader`, and the changes in `Extract` and `Draw`.
 - Skinned bounds for culling.
 
 **Tests (`[gpu]`):** the skinned positions, read back, equal those calculated on the CPU. Two entities with one mesh have different poses. One whose bind pose is out of view, but whose pose is not, is drawn. A skinned mesh without an Animator makes no skinning pass.
+
+**Built:** `MeshSkinning.rshader` and the "Mesh Skinning" pass of `MeshRenderer`, and `MeshRegistry::GetSkinBuffer`. Three soldiers take 0.4 ms on the GPU in Release (a laptop), once for all views.
+- The skin has the same vertex offsets as the positions, in a buffer of its own that is made with the first skinned mesh.
+- An animated mesh casts no shadow until part 4. That of the shared structure is in the bind pose, and would fall on the mesh itself.
+- Clicking, framing and outlines in the editor still use the bind pose (part 7).
+- The soldier's file has 24 vertices without a normal. They stay so.
 
 ### 4. Shadows
 - A BLAS per animated entity, rebuilt with `PreferFastBuild`. All submeshes in one structure, if it fits the batches; else one per submesh, as today.

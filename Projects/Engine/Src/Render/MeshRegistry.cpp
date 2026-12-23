@@ -28,6 +28,7 @@ namespace RS
 		m_pPositions.reset();
 		m_pAttributes.reset();
 		m_pIndices.reset();
+		m_pSkin.reset();
 		m_IsInitialized = false;
 	}
 
@@ -104,6 +105,20 @@ namespace RS
 			pInfo->submeshes.push_back({ 0, pInfo->indexCount, 0 });
 		pInfo->boundsMin = pAsset->boundsMin;
 		pInfo->boundsMax = pAsset->boundsMax;
+		if (pAsset->IsSkinned())
+		{
+			if (!m_pSkin)
+				m_pSkin = RHI::GetDevice()->CreateBuffer(RHI::BufferDesc::StructuredBuffer("Mesh Skin", m_Desc.vertexCapacity, sizeof(SkinVertex)));
+			if (m_pSkin)
+			{
+				pInfo->pSkeleton = pAsset->pSkeleton;
+				pInfo->jointBounds = pAsset->jointBounds;
+			}
+			else
+			{
+				RS_LOG_ERROR("MeshRegistry: failed to create the skin buffer. '{}' will not be animated.", pAsset->name);
+			}
+		}
 
 		uint32 index;
 		if (!m_FreeSlots.empty())
@@ -208,15 +223,19 @@ namespace RS
 			m_Queued.pop_front();
 		}
 
-		RHI::Ref<RHI::Buffer> pPositions = m_pPositions, pAttributes = m_pAttributes, pIndices = m_pIndices;
+		RHI::Ref<RHI::Buffer> pPositions = m_pPositions, pAttributes = m_pAttributes, pIndices = m_pIndices, pSkin;
+		if (std::any_of(pUploads->begin(), pUploads->end(), [](const Upload& upload) { return upload.pInfo->pSkeleton != nullptr; }))
+			pSkin = m_pSkin;
 		graph.AddPass("Mesh Uploads", RGQueue::Copy,
 			[&](RGBuilder& builder)
 			{
 				builder.Write(pPositions, RHI::ResourceState::CopyDest);
 				builder.Write(pAttributes, RHI::ResourceState::CopyDest);
 				builder.Write(pIndices, RHI::ResourceState::CopyDest);
+				if (pSkin)
+					builder.Write(pSkin, RHI::ResourceState::CopyDest);
 			},
-			[pUploads, pPositions, pAttributes, pIndices](RGContext& ctx)
+			[pUploads, pPositions, pAttributes, pIndices, pSkin](RGContext& ctx)
 			{
 				RS_PROFILE_SCOPE_G("Renderer", "Mesh Uploads", 0);
 				for (const Upload& upload : *pUploads)
@@ -226,6 +245,8 @@ namespace RS
 					ctx->UpdateBuffer(*pPositions, (uint64)info.vertexOffset * sizeof(glm::vec3), asset.positions.data(), asset.positions.size() * sizeof(glm::vec3));
 					ctx->UpdateBuffer(*pAttributes, (uint64)info.vertexOffset * sizeof(MeshAttribute), asset.attributes.data(), asset.attributes.size() * sizeof(MeshAttribute));
 					ctx->UpdateBuffer(*pIndices, (uint64)info.indexOffset * sizeof(uint32), asset.indices.data(), asset.indices.size() * sizeof(uint32));
+					if (info.pSkeleton)
+						ctx->UpdateBuffer(*pSkin, (uint64)info.vertexOffset * sizeof(SkinVertex), asset.skin.data(), asset.skin.size() * sizeof(SkinVertex));
 					// Passes after this one in the graph read the buffers after the copy (the graph adds the fence).
 					upload.pInfo->uploaded.store(true, std::memory_order_release);
 				}

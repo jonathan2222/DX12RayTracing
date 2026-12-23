@@ -8,6 +8,7 @@
 #include "Profiler/Profiler.h"
 #include "Render/Material.h"
 #include "Render/Renderer.h"
+#include "Scene/AnimationSystem.h"
 #include "Scene/Components.h"
 #include "Scene/Lighting.h"
 
@@ -71,6 +72,13 @@ namespace RS
 			}
 			return gpuLights;
 		}
+
+		// The layout of JointMatrix in MeshSkinning.rshader: the top three rows, from the bind pose to the pose.
+		struct GpuJointMatrix
+		{
+			glm::vec4 rows[3];
+		};
+		static_assert(sizeof(GpuJointMatrix) == 48);
 
 		constexpr uint32 ArgsStride = 16; // { vertexCountPerInstance, instanceCount, startVertex, startInstance }
 
@@ -143,6 +151,45 @@ namespace RS
 			RSE_SCALAR_BINDING(glm::vec4, plane5);
 		};
 
+		struct MeshSkinningBindings : public RHI::ShaderBindings
+		{
+			RSE_BUFFER_BINDING(positions);
+			RSE_BUFFER_BINDING(attributes);
+			RSE_BUFFER_BINDING(skin);
+			RSE_BUFFER_BINDING(joints);
+			RSE_BUFFER_RW_BINDING(skinnedPositions);
+			RSE_BUFFER_RW_BINDING(skinnedAttributes);
+			RSE_SCALAR_BINDING(uint32, vertexOffset);
+			RSE_SCALAR_BINDING(uint32, vertexCount);
+			RSE_SCALAR_BINDING(uint32, firstJoint);
+			RSE_SCALAR_BINDING(uint32, skinnedOffset);
+		};
+
+		// Whether the pose fits the mesh. They are loaded apart, so for a moment one can be of an older file.
+		bool CanSkin(const MeshGpuInfo& mesh, const SkeletalPoseComponent& pose)
+		{
+			return mesh.pSkeleton && pose.matrices.size() == mesh.pSkeleton->joints.size();
+		}
+
+		// Around the posed mesh: the boxes of the joints together always contain it.
+		Bounds GetPosedBounds(const MeshGpuInfo& mesh, const SkeletalPoseComponent& pose)
+		{
+			Bounds bounds;
+			for (size_t joint = 0; joint < mesh.jointBounds.size(); ++joint)
+			{
+				const Bounds& box = mesh.jointBounds[joint];
+				if (box.IsEmpty())
+					continue; // It moves no vertices.
+				const glm::mat4& m = pose.matrices[joint];
+				const glm::vec3 center = glm::vec3(m * glm::vec4((box.min + box.max) * 0.5f, 1.f));
+				const glm::vec3 half = (box.max - box.min) * 0.5f;
+				const glm::vec3 extents = glm::abs(glm::vec3(m[0])) * half.x + glm::abs(glm::vec3(m[1])) * half.y + glm::abs(glm::vec3(m[2])) * half.z;
+				bounds.Add(center - extents);
+				bounds.Add(center + extents);
+			}
+			return bounds;
+		}
+
 		std::shared_ptr<const MeshMaterial> MakeMeshMaterial(const Material& material, TextureCache& textures)
 		{
 			const auto getTexture = [&](const std::string& name) { return name.empty() ? textures.GetWhite() : textures.GetWithMips(name); };
@@ -172,6 +219,18 @@ namespace RS
 		std::vector<uint32> args;			// 4 per batch.
 		std::vector<std::vector<GpuLight>> lights;	// Per view.
 		bool cull = true;
+
+		// Animated meshes.
+		struct Skinning
+		{
+			std::shared_ptr<const MeshGpuInfo> pMesh;
+			uint32 firstJoint = 0;		// In 'joints'.
+			uint32 skinnedOffset = 0;	// In the skinned buffers, in vertices.
+		};
+		std::vector<Skinning> skinnings;
+		std::vector<GpuJointMatrix> joints;
+		uint32 skinnedVertexCount = 0;
+		RHI::Ref<RHI::Buffer> pSkin;
 
 		// Ray traced shadows.
 		bool raytracing = false;
@@ -213,6 +272,19 @@ namespace RS
 			RS_LOG_ERROR("MeshRenderer: failed to create the culling pipeline from '{}'. Meshes will not render.", cullDesc.path);
 			return false;
 		}
+
+		RHI::ShaderDesc skinningDesc;
+		skinningDesc.path = "MeshSkinning.rshader";
+		skinningDesc.bindings = &RHI::ShaderBindingLayout::Get<MeshSkinningBindings>();
+		skinningDesc.isInternalPath = true;
+		skinningDesc.typeFlags = ShaderTypeFlag::Compute;
+		RHI::ComputePipelineDesc skinningPipelineDesc;
+		skinningPipelineDesc.name = "Mesh Skinning Pipeline";
+		skinningPipelineDesc.shader = pDevice->CreateShader(skinningDesc);
+		if (skinningPipelineDesc.shader)
+			m_pSkinningPipeline = pDevice->CreateComputePipeline(skinningPipelineDesc);
+		if (!m_pSkinningPipeline)
+			RS_LOG_ERROR("MeshRenderer: failed to create the skinning pipeline from '{}'. Animated meshes stay in their bind pose.", skinningDesc.path);
 
 		RHI::ShaderDesc shaderDesc;
 		shaderDesc.path = "Mesh.rshader";
@@ -303,6 +375,7 @@ namespace RS
 		m_pPipeline.reset();
 		m_pDepthPipeline.reset();
 		m_pCullPipeline.reset();
+		m_pSkinningPipeline.reset();
 		m_pRaytracedPipeline.reset();
 		m_pRaytracedDepthPipeline.reset();
 		m_pRaytracingPipeline.reset();
@@ -324,6 +397,7 @@ namespace RS
 		const auto emptyLists = [&]() { return std::vector<std::shared_ptr<const MeshDrawList>>(views.size(), pList); };
 		m_LastMeshCount = 0;
 		m_LastBatchCount = 0;
+		m_LastSkinnedMeshCount = 0;
 		m_LastLightCount = 0;
 		m_LastRaytracingInstanceCount = 0;
 		++m_ExtractCount;
@@ -343,6 +417,7 @@ namespace RS
 			std::vector<std::shared_ptr<const MeshMaterial>> materials;	// One per submesh.
 			uint32 count = 0;
 			uint32 firstBatch = 0;
+			const SkeletalPoseComponent* pPose = nullptr;	// Of one animated entity. Its vertices are not shared.
 		};
 		struct Entry
 		{
@@ -350,6 +425,7 @@ namespace RS
 			glm::vec4 color;
 			uint32 group;
 			bool castShadows;
+			const SkeletalPoseComponent* pPose;	// Null: not animated.
 		};
 		constexpr uint32 NoGroup = ~0u;
 		static const glm::mat4 s_Identity(1.f);
@@ -464,17 +540,30 @@ namespace RS
 							continue;
 						const WorldTransformComponent* pWorld = registry.TryGet<WorldTransformComponent>(entity);
 						const RenderTransformComponent* pRender = registry.TryGet<RenderTransformComponent>(entity);
-						entries.push_back(Entry{ pRender ? &pRender->matrix : pWorld ? &pWorld->matrix : &s_Identity, mesh.color, group, mesh.castShadows });
+						entries.push_back(Entry{ pRender ? &pRender->matrix : pWorld ? &pWorld->matrix : &s_Identity, mesh.color, group, mesh.castShadows,
+							registry.TryGet<SkeletalPoseComponent>(entity) });
 					}
 				}
 			});
 
 		uint32 meshCount = 0;
-		for (const std::vector<Entry>& entries : rangeEntries)
+		std::vector<uint32> skinnedGroups;
+		for (std::vector<Entry>& entries : rangeEntries)
 		{
 			meshCount += (uint32)entries.size();
-			for (const Entry& entry : entries)
+			for (Entry& entry : entries)
+			{
+				if (entry.pPose && m_pSkinningPipeline && CanSkin(*groups[entry.group].pMesh, *entry.pPose))
+				{
+					Group skinned = groups[entry.group];
+					skinned.count = 0;
+					skinned.pPose = entry.pPose;
+					entry.group = (uint32)groups.size();
+					skinnedGroups.push_back(entry.group);
+					groups.push_back(std::move(skinned));
+				}
 				++groups[entry.group].count;
+			}
 		}
 		if (meshCount == 0)
 			return emptyLists();
@@ -489,10 +578,23 @@ namespace RS
 		uint32 instanceCount = 0;
 		for (Group& group : groups)
 		{
+			if (group.count == 0)
+				continue; // Every entity with it is animated.
 			group.firstBatch = (uint32)list.batches.size();
 			const MeshGpuInfo& mesh = *group.pMesh;
-			const glm::vec3 center = (mesh.boundsMin + mesh.boundsMax) * 0.5f;
-			const glm::vec3 extents = (mesh.boundsMax - mesh.boundsMin) * 0.5f;
+			Bounds bounds{ mesh.boundsMin, mesh.boundsMax };
+			uint32 skinnedOffset = MeshDrawList::Batch::NotSkinned;
+			if (group.pPose)
+			{
+				skinnedOffset = pData->skinnedVertexCount;
+				pData->skinnings.push_back({ group.pMesh, (uint32)pData->joints.size(), skinnedOffset });
+				pData->skinnedVertexCount += mesh.vertexCount;
+				pData->joints.resize(pData->joints.size() + mesh.pSkeleton->joints.size());
+				if (const Bounds posed = GetPosedBounds(mesh, *group.pPose); !posed.IsEmpty())
+					bounds = posed;
+			}
+			const glm::vec3 center = (bounds.min + bounds.max) * 0.5f;
+			const glm::vec3 extents = (bounds.max - bounds.min) * 0.5f;
 			for (uint32 submesh = 0; submesh < (uint32)mesh.submeshes.size(); ++submesh)
 			{
 				MeshDrawList::Batch batch;
@@ -501,12 +603,29 @@ namespace RS
 				batch.submesh = submesh;
 				batch.firstInstance = instanceCount;
 				batch.instanceCount = group.count;
+				batch.skinnedOffset = skinnedOffset;
 				list.batches.push_back(batch);
 				pData->batches.push_back(GpuMeshBatch{ center, instanceCount, extents, mesh.submeshes[submesh].indexCount });
 				pData->args.insert(pData->args.end(), { mesh.submeshes[submesh].indexCount, 0u, 0u, 0u });
 				instanceCount += group.count;
 			}
 		}
+
+		// 'skinnings' has the animated groups in the same order.
+		JobSystem::Get()->ParallelFor((uint32)skinnedGroups.size(), 8, [&](uint32 begin, uint32 end)
+			{
+				RS_PROFILE_SCOPE_G("Renderer", "Extract Meshes: Joint Ranges", 0);
+				for (uint32 i = begin; i < end; ++i)
+				{
+					const Group& group = groups[skinnedGroups[i]];
+					const std::vector<Skeleton::Joint>& joints = group.pMesh->pSkeleton->joints;
+					for (size_t joint = 0; joint < joints.size(); ++joint)
+					{
+						const glm::mat4 rows = glm::transpose(group.pPose->matrices[joint] * joints[joint].inverseBind);
+						pData->joints[pData->skinnings[i].firstJoint + joint] = GpuJointMatrix{ { rows[0], rows[1], rows[2] } };
+					}
+				}
+			});
 
 		// Each range writes its instances after those of the ranges before it, so the order is the same every frame.
 		std::vector<uint32> rangeStarts(rangeEntries.size() * groups.size(), 0);
@@ -553,6 +672,7 @@ namespace RS
 		list.pPositions = meshes.GetPositionBuffer();
 		list.pAttributes = meshes.GetAttributeBuffer();
 		list.pIndices = meshes.GetIndexBuffer();
+		pData->pSkin = meshes.GetSkinBuffer();
 		const SceneLighting lighting = CollectLighting(level);
 		list.ambientSky = lighting.ambientSky;
 		list.ambientGround = lighting.ambientGround;
@@ -560,6 +680,7 @@ namespace RS
 		list.instanceCount = instanceCount;
 		m_LastMeshCount = list.meshCount;
 		m_LastBatchCount = (uint32)list.batches.size();
+		m_LastSkinnedMeshCount = (uint32)pData->skinnings.size();
 		if (pData->raytracing)
 		{
 			PrepareBottomLevel(list, *pData);
@@ -600,6 +721,8 @@ namespace RS
 			const MeshDrawList::Batch& batch = list.batches[i];
 			GpuRaytracingBatch& gpuBatch = data.raytracingBatches[i];
 			gpuBatch = GpuRaytracingBatch{ { 0, 0 }, NoRaytracingInstance, 0 };
+			if (batch.skinnedOffset != MeshDrawList::Batch::NotSkinned)
+				continue; // The shadow of the shared, bind pose would fall on the mesh itself.
 			const MeshGpuInfo& mesh = *batch.pMesh;
 			if (!mesh.uploaded.load(std::memory_order_acquire))
 				continue; // Built once its geometry is in the buffers.
@@ -661,7 +784,7 @@ namespace RS
 		const uint64 batchCapacity = RoundUpCount(list.batches.size());
 
 		// The instances, batches and draw arguments (instance counts of 0, a buffer per view) for this frame.
-		struct UploadPassData { RGBuffer instances, batches, raytracingBatches; std::vector<RGBuffer> args, lights; };
+		struct UploadPassData { RGBuffer instances, batches, raytracingBatches, joints; std::vector<RGBuffer> args, lights; };
 		const UploadPassData& upload = graph.AddPass<UploadPassData>("Mesh Instances", RGQueue::Copy,
 			[&](RGBuilder& builder, UploadPassData& data)
 			{
@@ -680,6 +803,9 @@ namespace RS
 				if (pData->raytracingInstanceCount > 0)
 					data.raytracingBatches = builder.Write(builder.Create(RHI::BufferDesc::StructuredBuffer("Mesh Ray Tracing Batches", batchCapacity, sizeof(GpuRaytracingBatch))),
 						RHI::ResourceState::CopyDest);
+				if (!pData->joints.empty())
+					data.joints = builder.Write(builder.Create(RHI::BufferDesc::StructuredBuffer("Mesh Joints", RoundUpCount(pData->joints.size()), sizeof(GpuJointMatrix))),
+						RHI::ResourceState::CopyDest);
 			},
 			[pData](const UploadPassData& data, RGContext& ctx)
 			{
@@ -694,7 +820,54 @@ namespace RS
 				}
 				if (data.raytracingBatches.IsValid())
 					ctx->UpdateBuffer(ctx.Get(data.raytracingBatches), 0, pData->raytracingBatches.data(), pData->raytracingBatches.size() * sizeof(GpuRaytracingBatch));
+				if (data.joints.IsValid())
+					ctx->UpdateBuffer(ctx.Get(data.joints), 0, pData->joints.data(), pData->joints.size() * sizeof(GpuJointMatrix));
 			});
+
+		// The vertices of the animated meshes in their pose, one after the other.
+		if (!pData->skinnings.empty())
+		{
+			struct SkinningPassData { RGBuffer positions, attributes; };
+			const SkinningPassData& skinning = graph.AddPass<SkinningPassData>("Mesh Skinning", RGQueue::AsyncCompute,
+				[&](RGBuilder& builder, SkinningPassData& data)
+				{
+					builder.Read(list.pPositions, RHI::ResourceState::NonPixelShaderResource);
+					builder.Read(list.pAttributes, RHI::ResourceState::NonPixelShaderResource);
+					builder.Read(pData->pSkin, RHI::ResourceState::NonPixelShaderResource);
+					builder.Read(upload.joints, RHI::ResourceState::NonPixelShaderResource);
+					const uint64 capacity = RoundUpCount(pData->skinnedVertexCount);
+					data.positions = builder.Write(builder.Create(RHI::BufferDesc::StructuredBuffer("Mesh Skinned Positions", capacity, sizeof(glm::vec3), true)));
+					data.attributes = builder.Write(builder.Create(RHI::BufferDesc::StructuredBuffer("Mesh Skinned Attributes", capacity, sizeof(MeshAttribute), true)));
+				},
+				[pPipeline = m_pSkinningPipeline, pData, pPositions = list.pPositions, pAttributes = list.pAttributes, joints = upload.joints](
+					const SkinningPassData& data, RGContext& ctx)
+				{
+					MeshSkinningBindings bindings;
+					bindings.positions = pPositions;
+					bindings.attributes = pAttributes;
+					bindings.skin = pData->pSkin;
+					bindings.joints = ctx.GetRef(joints);
+					bindings.skinnedPositions = ctx.GetRef(data.positions);
+					bindings.skinnedAttributes = ctx.GetRef(data.attributes);
+					ctx->SetPipeline(*pPipeline);
+					for (const MeshUploadData::Skinning& skinning : pData->skinnings)
+					{
+						if (!skinning.pMesh->uploaded.load(std::memory_order_acquire))
+							continue; // Draw skips it too.
+						bindings.vertexOffset = skinning.pMesh->vertexOffset;
+						bindings.vertexCount = skinning.pMesh->vertexCount;
+						bindings.firstJoint = skinning.firstJoint;
+						bindings.skinnedOffset = skinning.skinnedOffset;
+						ctx->SetBindings(bindings);
+						ctx->Dispatch1D(skinning.pMesh->vertexCount, 64);
+					}
+				});
+			for (const std::shared_ptr<MeshDrawList>& pView : lists)
+			{
+				pView->skinnedPositions = skinning.positions;
+				pView->skinnedAttributes = skinning.attributes;
+			}
+		}
 
 		// Each visible instance is appended to its batch and counted in the batch's draw arguments.
 		struct CullPassData { RGBuffer instances, batches, visible, args; };
@@ -827,8 +1000,6 @@ namespace RS
 		ctx.SetPipeline(*list.pPipeline);
 		ctx.SetPrimitiveTopology(RHI::PrimitiveTopology::TriangleList);
 		MeshBindings bindings;
-		bindings.positions = list.pPositions;
-		bindings.attributes = list.pAttributes;
 		bindings.indices = list.pIndices;
 		bindings.instances = context.GetRef(list.instances);
 		bindings.visible = context.GetRef(list.visible);
@@ -859,7 +1030,10 @@ namespace RS
 			bindings.metallic = material.metallic;
 			bindings.roughness = material.roughness;
 			bindings.normalStrength = material.normalStrength;
-			bindings.vertexOffset = mesh.vertexOffset;
+			const bool isSkinned = batch.skinnedOffset != MeshDrawList::Batch::NotSkinned;
+			bindings.positions = isSkinned ? context.GetRef(list.skinnedPositions) : list.pPositions;
+			bindings.attributes = isSkinned ? context.GetRef(list.skinnedAttributes) : list.pAttributes;
+			bindings.vertexOffset = isSkinned ? batch.skinnedOffset : mesh.vertexOffset;
 			bindings.indexOffset = mesh.indexOffset + mesh.submeshes[batch.submesh].indexOffset;
 			bindings.firstInstance = batch.firstInstance;
 			ctx.SetBindings(bindings);
@@ -878,6 +1052,11 @@ namespace RS
 		builder.Read(list.visible);
 		builder.Read(list.lights);
 		builder.Read(list.args, RHI::ResourceState::IndirectArgument);
+		if (list.skinnedPositions.IsValid())
+		{
+			builder.Read(list.skinnedPositions);
+			builder.Read(list.skinnedAttributes);
+		}
 		if (list.scene.IsValid())
 			builder.ReadAccelerationStructure(list.scene);
 		std::vector<const RHI::Texture*> seen;

@@ -1,0 +1,57 @@
+// Skeletal animation (Scene/MeshRenderer.cpp): writes the vertices of a mesh in a pose, in the space of the mesh. One
+// dispatch per animated mesh, one thread per vertex. Mesh.rshader then reads them like those of any other mesh.
+// The values (vertexOffset, vertexCount, firstJoint, skinnedOffset) come from MeshSkinningBindings in MeshRenderer.cpp.
+
+struct MeshAttribute
+{
+    float3 normal;
+    float2 uv;
+    float4 tangent;
+};
+
+// GpuJointMatrix in Scene/MeshRenderer.cpp: from the bind pose to the pose. The three top rows.
+struct JointMatrix
+{
+    float4 row0;
+    float4 row1;
+    float4 row2;
+};
+
+bindings MeshSkinningBindings
+{
+    StructuredBuffer<float3> positions;
+    StructuredBuffer<MeshAttribute> attributes;
+    StructuredBuffer<uint2> skin;           // SkinVertex: four joints of 8 bits, then their weights.
+    StructuredBuffer<JointMatrix> joints;
+    RWStructuredBuffer<float3> skinnedPositions;
+    RWStructuredBuffer<MeshAttribute> skinnedAttributes;
+}
+
+[numthreads(64, 1, 1)]
+void ComputeMain(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= vertexCount)
+        return;
+
+    const uint2 influences = skin[vertexOffset + id.x];
+    float3x4 pose = (float3x4)0;
+    [unroll]
+    for (uint i = 0; i < 4; ++i)
+    {
+        const float weight = ((influences.y >> (i * 8)) & 0xFF) / 255.0;
+        const JointMatrix joint = joints[firstJoint + ((influences.x >> (i * 8)) & 0xFF)];
+        pose += float3x4(joint.row0, joint.row1, joint.row2) * weight;
+    }
+
+    // The normal with the cofactors of the matrix, as in Mesh.rshader: joints can be scaled.
+    const float3x3 cofactors = float3x3(cross(pose[1].xyz, pose[2].xyz), cross(pose[2].xyz, pose[0].xyz), cross(pose[0].xyz, pose[1].xyz));
+    const float side = dot(pose[0].xyz, cofactors[0]) < 0.0 ? -1.0 : 1.0; // Mirrored?
+
+    MeshAttribute attribute = attributes[vertexOffset + id.x];
+    const float3 normal = mul(cofactors, attribute.normal) * side;
+    attribute.normal = normal * rsqrt(max(dot(normal, normal), 1e-30));
+    attribute.tangent = float4(mul((float3x3)pose, attribute.tangent.xyz), attribute.tangent.w * side);
+
+    skinnedPositions[skinnedOffset + id.x] = mul(pose, float4(positions[vertexOffset + id.x], 1.0));
+    skinnedAttributes[skinnedOffset + id.x] = attribute;
+}

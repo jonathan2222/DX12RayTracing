@@ -25,6 +25,10 @@ namespace RS
 		- Draw (render thread, in the caller's pass) makes one DrawIndirect per batch. Vertices come from the
 		  MeshRegistry's shared buffers through bindless (no vertex buffers).
 
+		Skinned meshes of entities with an Animator (Scene/AnimationSystem.h) have batches and bounds of their own, made from
+		their pose. "Mesh Skinning" (async compute, MeshSkinning.rshader) writes their vertices in this frame's pose, once for
+		all views, and Draw reads those instead. Other skinned meshes are drawn as they are stored, in the bind pose.
+
 		Hidden layers and invisible meshes are skipped. A mesh not uploaded yet is drawn from the frame after it was
 		loaded. r.meshCulling 0 turns the frustum test off (everything is drawn, still through the same passes).
 
@@ -36,6 +40,7 @@ namespace RS
 		  mesh is in it, culled or not, so meshes outside the view still cast shadows.
 		- Mesh.rshader traces a ray per pixel towards each light that reaches it and casts shadows. A mesh whose BLAS is not
 		  built yet casts no shadow for a frame or two.
+		- Meshes that are skinned cast no shadow yet: that needs a BLAS per entity (Docs/Plans/18-skeletal-animation.md).
 
 			std::shared_ptr<const MeshDrawList> pMeshes = meshRenderer.Extract(graph, level, viewProjection);
 			graph.AddPass("Meshes", RGQueue::Graphics,
@@ -86,11 +91,13 @@ namespace RS
 		// One indirect draw: the visible instances of one submesh of one mesh with one material.
 		struct Batch
 		{
+			static constexpr uint32 NotSkinned = ~0u;
 			std::shared_ptr<const MeshGpuInfo> pMesh;
 			std::shared_ptr<const MeshMaterial> pMaterial;
 			uint32 submesh = 0;
 			uint32 firstInstance = 0;	// In the instance and visible buffers.
 			uint32 instanceCount = 0;	// Before culling.
+			uint32 skinnedOffset = NotSkinned;	// Where the mesh's vertices start in the skinned buffers.
 		};
 
 		RHI::Ref<RHI::GraphicsPipeline> pPipeline;
@@ -111,6 +118,8 @@ namespace RS
 		RGBuffer visible;		// Indices of the visible instances, per batch from Batch::firstInstance.
 		RGBuffer args;			// Indirect draw arguments, 16 bytes per batch.
 		RGBuffer lights;		// Those that reach what the view shows.
+		RGBuffer skinnedPositions;	// float3 per vertex of the animated meshes, in their space. Invalid without any.
+		RGBuffer skinnedAttributes;	// MeshAttribute.
 		RGBuffer scene;			// Top level acceleration structure for ray traced shadows. Invalid without them.
 		float shadowBias = 0.005f;
 		uint32 raytracingInstanceCount = 0;	// Instances in 'scene'.
@@ -147,6 +156,7 @@ namespace RS
 
 		uint32 GetLastMeshCount() const { return m_LastMeshCount; }		// Meshes in the last Extract.
 		uint32 GetLastBatchCount() const { return m_LastBatchCount; }	// Indirect draws in the last Extract.
+		uint32 GetLastSkinnedMeshCount() const { return m_LastSkinnedMeshCount; }	// Skinned by the last Extract.
 		uint32 GetLastLightCount() const { return m_LastLightCount; }	// Of the view with the most in the last Extract.
 		// Ray traced shadows: whether the GPU and the pipelines support them, the instances in the last TLAS, and the
 		// bottom level structures in the cache (built or queued).
@@ -181,6 +191,7 @@ namespace RS
 		RHI::Ref<RHI::GraphicsPipeline> m_pPipeline;		// No depth test.
 		RHI::Ref<RHI::GraphicsPipeline> m_pDepthPipeline;	// Null without a depth format.
 		RHI::Ref<RHI::ComputePipeline> m_pCullPipeline;
+		RHI::Ref<RHI::ComputePipeline> m_pSkinningPipeline;	// Null if it failed: everything is in its bind pose.
 		// Ray traced shadows. Null when the GPU has no inline ray tracing.
 		RHI::Ref<RHI::GraphicsPipeline> m_pRaytracedPipeline;
 		RHI::Ref<RHI::GraphicsPipeline> m_pRaytracedDepthPipeline;
@@ -189,6 +200,7 @@ namespace RS
 		uint64 m_ExtractCount = 0;
 		uint32 m_LastMeshCount = 0;
 		uint32 m_LastBatchCount = 0;
+		uint32 m_LastSkinnedMeshCount = 0;
 		uint32 m_LastLightCount = 0;
 		uint32 m_LastRaytracingInstanceCount = 0;
 	};
