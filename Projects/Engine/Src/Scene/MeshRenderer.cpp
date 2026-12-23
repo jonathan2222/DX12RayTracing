@@ -193,25 +193,6 @@ namespace RS
 			return inputs;
 		}
 
-		// Around the posed mesh: the boxes of the joints together always contain it.
-		Bounds GetPosedBounds(const MeshGpuInfo& mesh, const SkeletalPoseComponent& pose)
-		{
-			Bounds bounds;
-			for (size_t joint = 0; joint < mesh.jointBounds.size(); ++joint)
-			{
-				const Bounds& box = mesh.jointBounds[joint];
-				if (box.IsEmpty())
-					continue; // It moves no vertices.
-				const glm::mat4& m = pose.matrices[joint];
-				const glm::vec3 center = glm::vec3(m * glm::vec4((box.min + box.max) * 0.5f, 1.f));
-				const glm::vec3 half = (box.max - box.min) * 0.5f;
-				const glm::vec3 extents = glm::abs(glm::vec3(m[0])) * half.x + glm::abs(glm::vec3(m[1])) * half.y + glm::abs(glm::vec3(m[2])) * half.z;
-				bounds.Add(center - extents);
-				bounds.Add(center + extents);
-			}
-			return bounds;
-		}
-
 		std::shared_ptr<const MeshMaterial> MakeMeshMaterial(const Material& material, TextureCache& textures)
 		{
 			const auto getTexture = [&](const std::string& name) { return name.empty() ? textures.GetWhite() : textures.GetWithMips(name); };
@@ -625,7 +606,7 @@ namespace RS
 				pData->skinnings.push_back({ group.pMesh, (uint32)pData->joints.size(), skinnedOffset, group.entity, group.firstBatch, group.castShadows });
 				pData->skinnedVertexCount += mesh.vertexCount;
 				pData->joints.resize(pData->joints.size() + mesh.pSkeleton->joints.size());
-				if (const Bounds posed = GetPosedBounds(mesh, *group.pPose); !posed.IsEmpty())
+				if (const Bounds posed = GetPosedBounds(mesh.jointBounds, group.pPose->matrices); !posed.IsEmpty())
 					bounds = posed;
 			}
 			const glm::vec3 center = (bounds.min + bounds.max) * 0.5f;

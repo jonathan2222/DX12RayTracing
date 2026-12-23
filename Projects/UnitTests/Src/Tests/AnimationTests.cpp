@@ -1,6 +1,7 @@
 #include "TestEnvironment.h"
 #include "Catch2/catch_amalgamated.hpp"
 
+#include "Core/Remote/RemoteControl.h"
 #include "Render/AnimationClip.h"
 #include "Render/MeshAsset.h"
 #include "Render/Renderer.h"
@@ -11,6 +12,7 @@
 #include "Scene/Level.h"
 #include "Scene/LevelSerializer.h"
 #include "Scene/MeshRenderer.h"
+#include "Scene/SceneManager.h"
 #include "Scene/Systems.h"
 
 #include <nlohmann/json.hpp>
@@ -1088,6 +1090,165 @@ TEST_CASE("Layers play over the rest of the body", "[animation]")
 	}
 	CHECK(errors.GetCount() == 0);
 	Animations::Set("@TestBody", nullptr);
+}
+
+TEST_CASE("Animations are previewed while a level is edited", "[animation]")
+{
+	const TestRig rig;
+	Test::ErrorLogCounter errors;
+	AnimatedLevel scene({ .animation = "Move", .playOnStart = false, .layers = { "tip" } });
+	Level& level = scene.level;
+	const ECS::SystemContext context{ level.GetRegistry(), 0.f, false, &level };
+	const std::string before = LevelSerializer::ToJson(level).dump();
+	level.Update(1.f);
+	level.Update(1.f);
+	CHECK(scene.GetX() == 0.f);
+	CHECK_FALSE(AnimationSystem::IsPreviewing(level.GetRegistry(), scene.entity));
+
+	// Also one that does not play on start.
+	AnimationSystem::SetPreview(level, scene.entity, true);
+	CHECK(AnimationSystem::IsPreviewing(level.GetRegistry(), scene.entity));
+	level.Update(0.f);
+	level.Update(0.5f);
+	CHECK(scene.GetX() == Catch::Approx(1.f));
+	CHECK(AnimationSystem::Play(context, scene.entity, "Turn", { .layer = 1 }));
+	CHECK(AnimationSystem::GetAnimation(context, scene.entity, 1) == "Turn");
+	level.Update(0.5f);
+	CHECK(scene.GetX() == Catch::Approx(2.f));	// The layer did not start it over.
+
+	// Another animation is chosen in Properties.
+	scene.GetAnimator().animation = "Turn";
+	level.Update(0.f);
+	level.Update(0.5f);
+	CHECK(AnimationSystem::GetAnimation(context, scene.entity) == "Turn");
+	CHECK(scene.GetPose().joints[0].pose.position.x == 0.f);
+	CHECK(scene.GetPose().matrices[1][3].x == Catch::Approx(-std::sqrt(0.5f)));
+	scene.GetAnimator().animation = "Move";
+	level.Update(0.f);
+	level.Update(0.5f);
+	CHECK(scene.GetX() == Catch::Approx(1.f));
+	CHECK(LevelSerializer::ToJson(level).dump() == before);	// Nothing of it is saved.
+
+	AnimationSystem::SetPreview(level, scene.entity, false);
+	level.Update(0.5f);
+	level.Update(0.5f);
+	CHECK(scene.GetX() == 0.f);
+
+	// The game starts over, and has no preview.
+	AnimationSystem::SetPreview(level, scene.entity, true);
+	level.Update(0.f);
+	level.Update(0.5f);
+	level.Start();
+	level.Update(0.5f);
+	CHECK_FALSE(AnimationSystem::IsPreviewing(level.GetRegistry(), scene.entity));
+	CHECK(scene.GetX() == 0.f);
+	AnimationSystem::SetPreview(level, scene.entity, true);
+	CHECK_FALSE(AnimationSystem::IsPreviewing(level.GetRegistry(), scene.entity));
+
+	// Without an Animator.
+	const ECS::Entity other = level.CreateEntity("Other", scene.layer);
+	AnimationSystem::SetPreview(level, other, true);
+	CHECK_FALSE(AnimationSystem::IsPreviewing(level.GetRegistry(), other));
+	CHECK(AnimationSystem::GetAnimationNames(level.GetRegistry(), other).empty());
+	CHECK_FALSE(AnimationSystem::GetSkeleton(level.GetRegistry(), other));
+	CHECK(errors.GetCount() == 0);
+}
+
+TEST_CASE("The names of an entity's animations", "[animation]")
+{
+	const TestRig rig;
+	auto pMore = std::make_shared<AnimationSet>();
+	pMore->clips = { TestRig::MakeMove("Move", 8.f), TestRig::MakeMove("Run", 8.f) };
+	Animations::Set("@MoreAnimations", pMore);
+	AnimatedLevel scene({ .animation = "Move", .animationFiles = { "@MoreAnimations", "" } });
+	CHECK(AnimationSystem::GetAnimationNames(scene.level.GetRegistry(), scene.entity) == std::vector<std::string>{ "Move", "Turn", "Run" });
+	CHECK(AnimationSystem::GetSkeleton(scene.level.GetRegistry(), scene.entity) == rig.pSkeleton);
+	Animations::Set("@MoreAnimations", nullptr);
+}
+
+#if RS_REMOTE_CONTROL_ENABLED
+TEST_CASE("animation.* remote commands", "[animation][remote]")
+{
+	using json = nlohmann::json;
+	const TestRig rig;
+	SceneManager* pScenes = SceneManager::Get();
+	pScenes->Init();
+	Level* pLevel = &pScenes->NewLevel("Animated");
+	const LayerId layer = pLevel->GetLayers().empty() ? pLevel->CreateLayer("Default") : pLevel->GetLayers().front().id;
+	const ECS::Entity soldier = pLevel->CreateEntity("Soldier", layer);
+	pLevel->GetRegistry().Add<MeshComponent>(soldier).mesh = RigName;
+	AnimatorComponent& animator = pLevel->GetRegistry().Add<AnimatorComponent>(soldier);
+	animator.animation = "Move";
+	animator.layers = { "tip" };
+	const uint64 id = pLevel->GetId(soldier);
+	const uint64 other = pLevel->GetId(pLevel->CreateEntity("Other", layer));
+	const auto run = [](const char* pCommand, const json& params) { return RemoteControl::ExecuteForTest(pCommand, params, 100, []() {}); };
+
+	pScenes->Update(0.f);
+	json state = run("animation.state", json::object())["result"];
+	REQUIRE(state["entities"].size() == 1);
+	CHECK(state["entities"][0]["id"] == id);
+	CHECK(state["entities"][0]["animations"] == json{ "Move", "Turn" });
+	CHECK(state["entities"][0]["isPreviewing"] == false);
+	CHECK(state["entities"][0]["layers"][0]["isRunning"] == false);
+	state = run("animation.state", { {"entity", id}, {"joints", true} })["result"];
+	REQUIRE(state["joints"].size() == 2);
+	CHECK(state["joints"][1]["name"] == "tip");
+	CHECK(state["joints"][1]["parent"] == "root");
+	CHECK(state["joints"][1]["position"] == json{ 0.f, 1.f, 0.f });
+
+	// A preview.
+	state = run("animation.play", { {"entity", id}, {"animation", "Turn"}, {"layer", 1}, {"loop", false} })["result"];
+	CHECK(state["isPreviewing"] == true);
+	CHECK(state["layers"][0]["animation"] == "Move");
+	CHECK(state["layers"][1]["animation"] == "Turn");
+	CHECK(state["layers"][1]["joint"] == "tip");
+	pScenes->Update(0.f);
+	pScenes->Update(0.5f);
+	state = run("animation.state", { {"entity", id} })["result"];
+	CHECK(state["layers"][0]["time"] == 0.5f);
+	CHECK(state["layers"][1]["time"] == 0.5f);
+	state = run("animation.play", { {"entity", id}, {"layer", 1} })["result"];
+	CHECK(state["layers"][1]["animation"] == "");
+	CHECK(run("animation.play", { {"entity", id}, {"preview", false} })["result"]["isPreviewing"] == false);
+
+	// Mistakes.
+	CHECK(run("animation.play", { {"entity", id}, {"animation", "Fly"} }).contains("error"));
+	CHECK(run("animation.play", { {"entity", id}, {"animation", "Turn"}, {"layer", 2} }).contains("error"));
+	CHECK(run("animation.play", { {"entity", other}, {"animation", "Turn"} }).contains("error"));
+	CHECK(run("animation.state", { {"entity", other} }).contains("error"));
+
+	// The game.
+	pScenes->StartPlaying();
+	pScenes->Update(0.f);
+	state = run("animation.play", { {"entity", id}, {"animation", "Turn"}, {"loop", false} })["result"];
+	CHECK(state["isPreviewing"] == false);
+	pScenes->Update(0.f);
+	pScenes->Update(2.f);
+	state = run("animation.state", { {"entity", id} })["result"];
+	CHECK(state["layers"][0]["isFinished"] == true);
+	CHECK(state["layers"][0]["isRunning"] == false);
+	pScenes->Release();
+}
+#endif
+
+TEST_CASE("Posed bounds and positions", "[animation]")
+{
+	const std::shared_ptr<MeshAsset> pMesh = MeshAsset::Load(SoldierFile);
+	const std::shared_ptr<const AnimationSet> pSet = Animations::Get(SoldierFile);
+	REQUIRE(pMesh);
+	REQUIRE(pSet);
+	const AnimationClip* pAim = pSet->Find("Aim");
+	REQUIRE(pAim);
+	const std::vector<JointPose> pose = GetClipPose(*pMesh->pSkeleton, *pAim, 0);
+	const std::vector<glm::mat4> matrices = pMesh->pSkeleton->GetModelMatrices(pose);
+	const std::vector<glm::vec3> positions = pMesh->GetPosedPositions(matrices);
+	CHECK(GetLargestDistance(positions, SkinPositions(*pMesh, pose)) < 1e-4f);
+	const Bounds tight = GetBounds(positions), posed = GetPosedBounds(pMesh->jointBounds, matrices);
+	CHECK(glm::all(glm::lessThanEqual(posed.min, tight.min + 1e-4f)));
+	CHECK(glm::all(glm::greaterThanEqual(posed.max, tight.max - 1e-4f)));
+	CHECK(posed.max.z > pMesh->boundsMax.z + 0.2f);	// The rifle points forward, out of the box of the bind pose.
+	CHECK(GetPosedBounds({}, {}).IsEmpty());
 }
 
 TEST_CASE("The soldier aims and reloads while he walks", "[animation]")

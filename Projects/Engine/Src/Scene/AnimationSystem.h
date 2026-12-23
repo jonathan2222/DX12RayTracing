@@ -10,6 +10,7 @@
 
 namespace RS
 {
+	class Level;
 	struct AnimatorComponent;
 
 	struct AnimationParams
@@ -81,6 +82,7 @@ namespace RS
 		std::shared_ptr<const Skeleton>		pSkeleton;
 		std::vector<AnimationLayerState>	layers = std::vector<AnimationLayerState>(1);	// The first is the whole body.
 		bool								isPreview = true;	// Made while editing: play starts over.
+		bool								isPreviewPlaying = false;	// AnimationSystem::SetPreview.
 	};
 
 	/*
@@ -95,7 +97,7 @@ namespace RS
 
 		Call Play in the Default phase or earlier, and it is seen in the same frame. Poses are made once per frame, for the
 		picture: rules in fixed updates should not depend on where a joint is. While a level is edited, entities show the first
-		pose of their animation.
+		pose of their animation, unless SetPreview makes them play.
 
 		A layer of the Animator is a joint and everything below it: with "spine_01" in its Layers, layer 1 is the upper body. What
 		it plays replaces the poses of those joints, relative to their parents, over the layers before it. A layer that plays
@@ -127,6 +129,15 @@ namespace RS
 		static std::string GetAnimation(const ECS::SystemContext& context, ECS::Entity entity, uint32 layer = 0);
 		// The joint in the world, as of the last pose. That of the entity if there is no such joint.
 		static glm::mat4 GetJointMatrix(const ECS::SystemContext& context, ECS::Entity entity, const std::string& joint);
+
+		// For tools, while the level is edited: its animation plays, from its start, and Play and Stop work. Nothing of it is
+		// saved. False: back to the first pose. Does nothing while the level plays, or without an Animator.
+		static void SetPreview(Level& level, ECS::Entity entity, bool isPlaying);
+		static bool IsPreviewing(const ECS::Registry& registry, ECS::Entity entity);
+		// What the entity can play: the animations in the file of its mesh, then those in the Animator's files.
+		static std::vector<std::string> GetAnimationNames(const ECS::Registry& registry, ECS::Entity entity);
+		// Of its mesh. Null without one.
+		static std::shared_ptr<const Skeleton> GetSkeleton(const ECS::Registry& registry, ECS::Entity entity);
 
 	private:
 		void UpdatePoses(const ECS::SystemContext& context, bool advance);

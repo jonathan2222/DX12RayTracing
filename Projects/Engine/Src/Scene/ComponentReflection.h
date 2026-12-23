@@ -63,6 +63,9 @@ namespace RS
 		Angle,		// Float/Vec3: degrees.
 		CollisionLayer,	// String: a list of the project's collision layers.
 		Multiline,	// String: can have several lines.
+		Animation,	// String: a list of the animations that the entity's Animator can play.
+		Joint,		// String: a list of the joints of the entity's mesh.
+		ParentJoint,	// String: of the mesh of its parent.
 	};
 
 	// What an asset field names. Files are in the application's asset folder, else in the engine's.

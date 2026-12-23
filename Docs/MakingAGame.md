@@ -125,13 +125,48 @@ Rules to remember:
 | Sounds and music | The Sound component, and `SoundSystem::Play(context, entity)` | `CombatSystem` |
 | A pause menu | `SceneManager::Get()->SetTimeStopped(true)` | `MenuSystem` |
 | Something the player keeps | `Config::Map["Coins/Best"]`, then `Config::Get()->Save()` | `Saved` in `Systems.cpp` |
+| Characters that move | The Animator component, and `AnimationSystem::Play` (see below) | None: see `Sandbox.level.json` of the engine |
 | Bodies that fall and collide | Rigid Body and Collider components | None: see [the plan](Plans/10-physics.md) |
 
 Escape closes the game, unless one of its input actions uses the key.
 
 The comments at the top of the engine's headers say how each part is used. Start with `Scene/SceneManager.h`, `ECS/System.h`, `Core/InputActions.h` and `Scene/UISystem.h` in `Projects/Engine/Src`.
 
-## 6. Give it to others
+## 6. Characters that move
+
+A character is an FBX file with a skeleton and animations, such as the engine's `WW1Soldier_LowPoly.fbx`. Export it with the mesh, the armature and all actions; the engine makes meters and Y up of it.
+
+1. Put the file in `Models`, and drag it from Assets into the Canvas.
+2. **Add Component > Animator**, and choose an **Animation**. Animations can also be in other files, if their joints have the same names: add those to **Animation Files**.
+3. Press **Play** next to **Preview** to see it. That is not saved, and does not change the level.
+
+The cyan lines on a selected character are its joints. Without code it plays its animation when the game starts. A system can play others:
+
+```cpp
+#include "Scene/AnimationSystem.h"
+
+// In Update. Playing what plays already does nothing, so it can be called every time.
+AnimationSystem::Play(context, soldier, isMoving ? "Walk_PortArms" : "Idle_PortArms", { .fade = 0.2f });
+```
+
+**Only a part of the body.** Choose a joint under **Layers**, such as `spine_01`. That joint and all below it become layer 1, which plays over the rest of the body: the soldier aims or reloads while the legs walk on.
+
+```cpp
+AnimationSystem::Play(context, soldier, "Aim", { .layer = 1, .fade = 0.2f });
+AnimationSystem::Stop(context, soldier, { .layer = 1, .fade = 0.2f });
+
+// This one goes away by itself at its end.
+AnimationSystem::Play(context, soldier, "Reload", { .layer = 1, .fade = 0.2f, .loop = false });
+if (AnimationSystem::IsFinished(context, soldier, 1)) ...
+```
+
+**Things in its hand.** Make the lamp or the sword a child of the character, add a **Joint Attachment** and choose the joint. Its Transform is then relative to that joint.
+
+- A collider does not follow the animation. Give a character a capsule.
+- The picture shows the poses, but rules in `FixedUpdate` should not depend on where a hand is.
+- Each character that is animated costs time on the graphics card, for its shape and its shadow. The [plan](Plans/18-skeletal-animation.md) has numbers.
+
+## 7. Give it to others
 
 1. **File > Project Settings:** the name, your company, an icon, the start level and the window.
 2. **File > Build Game,** then **Build**. It takes some minutes the first time.

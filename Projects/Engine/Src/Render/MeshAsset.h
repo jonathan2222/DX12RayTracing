@@ -44,6 +44,10 @@ namespace RS
 		void Add(const glm::vec3& point) { min = glm::min(min, point); max = glm::max(max, point); }
 	};
 
+	// Around a skinned mesh in a pose: the boxes of its joints (MeshAsset::jointBounds) together always contain it.
+	// 'jointMatrices' is from each joint to the mesh, as Skeleton::GetModelMatrices returns.
+	Bounds GetPosedBounds(const std::vector<Bounds>& jointBounds, const std::vector<glm::mat4>& jointMatrices);
+
 	struct MeshAsset
 	{
 		std::string name;
@@ -69,6 +73,9 @@ namespace RS
 		// Checks the streams, adds a submesh covering every index if there is none, and computes the bounds (also of joints) and the tangents.
 		// Returns false (and logs why) if the mesh cannot be drawn.
 		bool Finalize();
+
+		// Where the vertices of a skinned mesh are in a pose, as the GPU draws them. Slow: for tools.
+		std::vector<glm::vec3> GetPosedPositions(const std::vector<glm::mat4>& jointMatrices) const;
 
 		// Unindexed triangles (three vertices each, as FBXLoader returns them) to indexed ones: equal vertices are
 		// shared. Call Finalize after. 'skin' is empty or has one per vertex.

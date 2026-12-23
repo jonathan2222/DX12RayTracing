@@ -76,6 +76,8 @@ Engine commands (tool name = command name with `_` for `.`):
 | `material.reload` | Reads all material files again, after changing them by hand. |
 | `physics.state` | How many bodies the playing level has, how many are awake and how many pairs touch. With `entity` also what that one touches and whether it is asleep. |
 | `physics.raycast` | What a ray from `origin` in `direction` hits, nearest first, with the point, the normal and the distance. |
+| `animation.state` | What entities with an Animator play: per layer the animation, its time, and whether it fades or has ended, and the names of the animations there are. With `joints` also where each joint is. |
+| `animation.play` | Plays an animation in a layer of an Animator, with a fade, or stops the layer. While a level is edited it is a preview, which does not change the level; `preview: false` ends it. |
 | `audio.state` | The sound output, the volumes, and the sounds that play now with how far they are. |
 | `ui.state` | The visible elements of the game's UI: where they are in the picture in pixels, their text, and which button has the focus. Also for a picture of another size. |
 | `audio.set_volumes` | Sets `volumes` (Master, Effects, Music, Interface) or `muted` until the application ends. |
@@ -91,6 +93,7 @@ Engine commands (tool name = command name with `_` for `.`):
 | `editor.canvas_view` | The editor canvas camera: 2D, 3D or UI mode, the 2D center and zoom, the 3D target, distance, yaw and pitch, and whether all collider outlines show (Editor only). |
 | `editor.frame` | Fits an entity (with its children), or the whole level, in the canvas view, like the F key (Editor only). |
 | `editor.game_view` | The Game window: show it, set its aspect ratio, show collider outlines over it, and give the keyboard and mouse to the game or back to the editor while playing. Answers with the picture's size, the active camera and who has the input (Editor only). |
+| `editor.pick` | The entity that a click at a pixel of the canvas would select, and the point that is hit (Editor only). |
 | `editor.align_camera` | Moves an entity with a Camera component to where the canvas view is, so it sees the same (Editor only). |
 | `editor.gizmo` | The gizmo on the selected entity: operation, world or local axes, snapping (Editor only). |
 | `project.get` / `project.set` | The open project: its file, module and settings, and why it cannot be built if so. `project.set` changes settings and saves them (Editor only). |

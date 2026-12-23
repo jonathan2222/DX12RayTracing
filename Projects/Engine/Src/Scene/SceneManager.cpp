@@ -9,6 +9,7 @@
 #include "Physics/PhysicsRemote.h"
 #include "Project/GameModule.h"
 #include "Render/Material.h"
+#include "Scene/AnimationRemote.h"
 #include "Scene/ComponentReflection.h"
 #include "Scene/Prefab.h"
 #include "Scene/SceneRemote.h"
@@ -44,6 +45,7 @@ void RS::SceneManager::Init(GameModule* pModule)
 	CollisionLayers::Load();
 	SceneRemote::RegisterCommands();
 	PhysicsRemote::RegisterCommands();
+	AnimationRemote::RegisterCommands();
 	AudioRemote::RegisterCommands();
 	UIRemote::RegisterCommands();
 	Materials::RegisterCommands();
@@ -56,6 +58,7 @@ void RS::SceneManager::Release()
 	EndPlay();
 	SceneRemote::UnregisterCommands();
 	PhysicsRemote::UnregisterCommands();
+	AnimationRemote::UnregisterCommands();
 	AudioRemote::UnregisterCommands();
 	UIRemote::UnregisterCommands();
 	Materials::UnregisterCommands();

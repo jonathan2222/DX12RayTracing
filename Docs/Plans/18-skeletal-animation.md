@@ -188,7 +188,7 @@ Each part is tested in Debug, Release and Production before the next one starts.
 **Exporting the soldier** from Blender: select the rig and its four meshes, and export an FBX with only Armature and Mesh, without leaf bones, only deform bones, smoothing `Face`, tangent space, all actions, no NLA strips, and simplify 1. Copy it to `Assets/Models` too.
 - The order of the material slots can differ from one start of Blender to the next, because the exporter makes random ids. Levels name the materials in the order Gear, Rifle, Head, Uniform. The test "Skeletons from FBX files" fails if it is another one: start Blender again and export once more.
 
-### 7. Editor and documentation
+### 7. Editor and documentation (done, December 2026)
 - While editing, an entity shows the first pose of its animation. A play button in Properties previews it without changing the level.
 - Lists of the animations and joints there are, instead of typing names, also for the layers.
 - The preview can play an animation in each layer, to see them together.
@@ -198,6 +198,13 @@ Each part is tested in Debug, Release and Production before the next one starts.
 - The soldier in `Sandbox.level.json`, chapters in `MakingAGame.md` and `EngineMCP.md`, and the result in the roadmap.
 
 **Try:** the level in the editor, in Sandbox and in a game made with Build Game.
+
+**Built:** `AnimationSystem::SetPreview`, `Scene/AnimationRemote.*`, and `BoneOverlay` and the preview in Properties. `FieldHint::Animation`, `Joint` and `ParentJoint` give a text field a list to choose from, also in a game's own components.
+- The preview goes on when something else is selected. It ends with its button, with Play, and with undo.
+- A name that the files do not have is red in Properties, and stays.
+- The Sandbox application makes its own level, so `Sandbox.level.json` is for the editor. It has a soldier who stands, and one who walks with a lamp on his rifle. What needs code, the fades and layers, can be tried with the preview or with `animation.play`.
+- `editor.pick` answers what a click would select.
+- Pictures in the Assets window show the bind pose.
 
 ## Risks
 

@@ -68,7 +68,7 @@ These are the defaults this roadmap uses. Change them here if needed.
 | 16 | [Project settings and Build Game](#16-project-settings-and-build-game) | 5 | M | [Done](Plans/16-project-settings-and-build-game.md) |
 | 17 | [Milestone: Game1 finished and packaged](#17-milestone-game1-finished-and-packaged) | 7–9, 12, 13, 16 | M | [Done](Plans/17-game1-finished.md) |
 | | **Part D: more kinds of games** | | | |
-| 18 | Skeletal animation | 4, 11, 14 | L | [Parts 1 to 6 of 7 done](Plans/18-skeletal-animation.md) |
+| 18 | Skeletal animation | 4, 11, 14 | L | [Done](Plans/18-skeletal-animation.md) |
 
 S, M and L compare the steps with each other; they are not time estimates.
 

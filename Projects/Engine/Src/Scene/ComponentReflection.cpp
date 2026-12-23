@@ -110,17 +110,17 @@ namespace RS
 			.Field("Visible", &MeshComponent::visible);
 
 		Register<AnimatorComponent>("Animator")
-			.Field("Animation", &AnimatorComponent::animation).Tooltip("The name of an animation in the file of the mesh, or in one of the Animation Files.")
+			.Field("Animation", &AnimatorComponent::animation, FieldHint::Animation).Tooltip("The name of an animation in the file of the mesh, or in one of the Animation Files.")
 			.Asset("Animation Files", &AnimatorComponent::animationFiles, AssetKind::Mesh)
 				.Tooltip("More FBX files with animations. Their joints need the same names as those of the mesh.")
 			.Field("Speed", &AnimatorComponent::speed, FieldHint::None, 0.01f).Tooltip("2: twice as fast. Below 0: backwards.")
 			.Field("Loop", &AnimatorComponent::loop)
 			.Field("Play On Start", &AnimatorComponent::playOnStart).Tooltip("Or else it waits in the first pose.")
-			.Field("Layers", &AnimatorComponent::layers)
+			.Field("Layers", &AnimatorComponent::layers, FieldHint::Joint)
 				.Tooltip("Names of joints, up to 3. Each is a layer in which the game can play an animation for that joint and all below it, such as spine_01 to aim while the legs walk.");
 
 		Register<JointAttachmentComponent>("Joint Attachment")
-			.Field("Joint", &JointAttachmentComponent::joint)
+			.Field("Joint", &JointAttachmentComponent::joint, FieldHint::ParentJoint)
 				.Tooltip("The name of a joint of the parent's mesh, such as hand.R. The entity follows it, and its Transform is relative to it.\nThe parent needs an Animator.");
 
 		Register<LightComponent>("Light")

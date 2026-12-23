@@ -7,6 +7,7 @@
 #include "UIEditing.h"
 #include "GUI/IconsFontAwesome6.h"
 #include "Physics/ColliderGeometry.h"
+#include "Scene/AnimationSystem.h"
 #include "Scene/Camera.h"
 #include "Scene/ComponentReflection.h"
 #include "Scene/EntityGroup.h"
@@ -178,6 +179,58 @@ void RSE::Properties::DrawAnchorsButton(Level& level, const std::vector<ECS::Ent
 	ImGui::EndPopup();
 }
 
+void RSE::Properties::DrawAnimationPreview(Level& level, const std::vector<ECS::Entity>& entities)
+{
+	const ECS::Entity entity = entities.front();
+	const ECS::Registry& registry = level.GetRegistry();
+	const std::vector<FieldWidgets::NameChoice> animations = FieldWidgets::GetAnimationChoices(registry, entity);
+	const bool isPreviewing = AnimationSystem::IsPreviewing(registry, entity);
+	ImGui::PushID("Preview");
+	FieldWidgets::Label("Preview", "Plays the animations here in the editor. It is not saved, and does not change the level.");
+	ImGui::BeginDisabled(animations.empty());
+	if (ImGui::Button(isPreviewing ? ICON_FA_STOP " Stop###Play" : ICON_FA_PLAY " Play###Play", ImVec2(ImGui::GetFontSize() * 5.f, 0)))
+	{
+		for (const ECS::Entity other : entities)
+			AnimationSystem::SetPreview(level, other, !isPreviewing);
+	}
+	ImGui::EndDisabled();
+	if (animations.empty())
+		ImGui::SetItemTooltip("The mesh has no animations, and there are none in the Animation Files.");
+	const AnimatorStateComponent* pState = registry.TryGet<AnimatorStateComponent>(entity);
+	if (isPreviewing && pState && pState->layers[0].current.pClip)
+	{
+		ImGui::SameLine();
+		ImGui::TextDisabled("%.2f of %.2f s", pState->layers[0].current.time, pState->layers[0].current.pClip->length);
+	}
+
+	// What each layer plays, to see them together.
+	const AnimatorComponent& animator = registry.Get<AnimatorComponent>(entity);
+	const uint32 layerCount = isPreviewing ? std::min((uint32)animator.layers.size() + 1, AnimationSystem::MaxLayers) : 0;
+	const ECS::SystemContext context{ level.GetRegistry(), 0.f, false, &level };
+	for (uint32 layer = 0; layer < layerCount; ++layer)
+	{
+		ImGui::PushID((int)layer);
+		const std::string label = layer == 0 ? "   Whole body" : "   " + (animator.layers[layer - 1].empty() ? std::string("(no joint)") : animator.layers[layer - 1]);
+		FieldWidgets::Label(label.c_str(), "What this layer plays in the preview.");
+		std::string animation = AnimationSystem::GetAnimation(context, entity, layer);
+		if (FieldWidgets::PickName(animation, animations, "(none)"))
+		{
+			const float fade = 0.2f;
+			for (const ECS::Entity other : entities)
+			{
+				if (!AnimationSystem::IsPreviewing(registry, other) || layer > registry.Get<AnimatorComponent>(other).layers.size())
+					continue;
+				if (animation.empty())
+					AnimationSystem::Stop(context, other, { .layer = layer, .fade = fade });
+				else
+					AnimationSystem::Play(context, other, animation, { .layer = layer, .fade = fade });
+			}
+		}
+		ImGui::PopID();
+	}
+	ImGui::PopID();
+}
+
 void RSE::Properties::DrawEntities(Level& level, const std::vector<ECS::Entity>& entities)
 {
 	const ECS::Entity entity = entities.front();
@@ -299,8 +352,10 @@ void RSE::Properties::DrawEntities(Level& level, const std::vector<ECS::Entity>&
 		{
 			if (info.typeId == ECS::GetComponentTypeId<UIElementComponent>())
 				DrawAnchorsButton(level, entities);
-			if (FieldWidgets::DrawFields(level, info, components, overrideMenu) && info.typeId == ECS::GetComponentTypeId<TransformComponent>())
+			if (FieldWidgets::DrawFields(level, info, components, overrideMenu, entity) && info.typeId == ECS::GetComponentTypeId<TransformComponent>())
 				changedTransform = true;
+			if (info.typeId == ECS::GetComponentTypeId<AnimatorComponent>() && !level.IsPlaying())
+				DrawAnimationPreview(level, entities);
 			ImGui::EndTable();
 		}
 		if (!keep)

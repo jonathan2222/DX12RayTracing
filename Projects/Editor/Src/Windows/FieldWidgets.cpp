@@ -9,6 +9,7 @@
 #include "Physics/CollisionLayers.h"
 #include "Render/Material.h"
 #include "Render/MeshAsset.h"
+#include "Scene/AnimationSystem.h"
 #include "Scene/ComponentReflection.h"
 #include "Scene/LevelSerializer.h"
 #include "Scene/Lighting.h"
@@ -25,6 +26,9 @@ namespace
 
 	// The parts of the field being drawn whose values differ between the entities (ComponentReflection::GetPartCount), as bits.
 	uint32 s_Different = 0;
+
+	// That has the component being drawn. Null if it is not known.
+	ECS::Entity s_Entity;
 
 	struct ListElement
 	{
@@ -245,6 +249,40 @@ namespace
 		return changed;
 	}
 
+	std::vector<RSE::FieldWidgets::NameChoice> GetJointChoices(const ECS::Registry& registry, ECS::Entity entity)
+	{
+		std::vector<RSE::FieldWidgets::NameChoice> choices;
+		const std::shared_ptr<const Skeleton> pSkeleton = AnimationSystem::GetSkeleton(registry, entity);
+		if (!pSkeleton)
+			return choices;
+		// Each one's children right below it.
+		const std::function<void(uint32, uint32)> addChildren = [&](uint32 parent, uint32 depth)
+			{
+				for (uint32 i = parent == Skeleton::NoJoint ? 0 : parent + 1; i < (uint32)pSkeleton->joints.size(); ++i)
+				{
+					if (pSkeleton->joints[i].parent != parent)
+						continue;
+					choices.push_back({ pSkeleton->joints[i].name, depth });
+					addChildren(i, depth + 1);
+				}
+			};
+		addChildren(Skeleton::NoJoint, 0);
+		return choices;
+	}
+
+	// The name of an animation or a joint: a list of those there are. Text, if the entity has none to choose from.
+	bool DrawAnimationName(const Level& level, FieldHint hint, std::string& value)
+	{
+		const ECS::Registry& registry = level.GetRegistry();
+		std::vector<RSE::FieldWidgets::NameChoice> choices;
+		if (level.IsValid(s_Entity))
+			choices = hint == FieldHint::Animation ? RSE::FieldWidgets::GetAnimationChoices(registry, s_Entity)
+				: GetJointChoices(registry, hint == FieldHint::ParentJoint ? level.GetParent(s_Entity) : s_Entity);
+		if (choices.empty())
+			return RSE::Widgets::InputString("##v", value, 0, s_Different ? RSE::FieldWidgets::DifferentText : nullptr);
+		return RSE::FieldWidgets::PickName(value, choices, "(none)");
+	}
+
 	// A list of the level's entities, a target for one dragged from the Hierarchy, and a button that selects it.
 	bool DrawEntityRef(Level& level, EntityRef& ref)
 	{
@@ -397,6 +435,8 @@ namespace
 		case FieldType::String:
 			if (field.hint == FieldHint::CollisionLayer)
 				return DrawCollisionLayer(*static_cast<std::string*>(pValue));
+			if (field.hint == FieldHint::Animation || field.hint == FieldHint::Joint || field.hint == FieldHint::ParentJoint)
+				return DrawAnimationName(level, field.hint, *static_cast<std::string*>(pValue));
 			if (field.hint == FieldHint::Multiline)
 				return RSE::Widgets::InputStringMultiline("##v", *static_cast<std::string*>(pValue));
 			return RSE::Widgets::InputString("##v", *static_cast<std::string*>(pValue), 0, s_Different ? RSE::FieldWidgets::DifferentText : nullptr);
@@ -526,6 +566,65 @@ namespace RSE::FieldWidgets
 		ImGui::SetNextItemWidth(-FLT_MIN);
 	}
 
+	std::vector<NameChoice> GetAnimationChoices(const ECS::Registry& registry, ECS::Entity entity)
+	{
+		std::vector<NameChoice> choices;
+		for (const std::string& name : AnimationSystem::GetAnimationNames(registry, entity))
+			choices.push_back({ name });
+		return choices;
+	}
+
+	bool PickName(std::string& value, const std::vector<NameChoice>& choices, const char* emptyText)
+	{
+		const bool isKnown = s_Different || value.empty() || std::any_of(choices.begin(), choices.end(), [&](const NameChoice& choice) { return choice.name == value; });
+		if (!isKnown)
+			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 0.45f, 0.4f, 1.f));
+		const bool isOpen = ImGui::BeginCombo("##v", s_Different ? DifferentText : value.empty() ? emptyText : value.c_str(), ImGuiComboFlags_HeightLarge);
+		if (!isKnown)
+			ImGui::PopStyleColor();
+		if (!isOpen)
+		{
+			if (!isKnown)
+				ImGui::SetItemTooltip("The file of the mesh does not have this one.");
+			return false;
+		}
+
+		static std::string s_Filter;	// Of the one list that is open.
+		if (ImGui::IsWindowAppearing())
+			s_Filter.clear();
+		if (choices.size() > 12)
+		{
+			if (ImGui::IsWindowAppearing())
+				ImGui::SetKeyboardFocusHere();
+			ImGui::SetNextItemWidth(-FLT_MIN);
+			Widgets::InputString("##Filter", s_Filter, 0, ICON_FA_MAGNIFYING_GLASS " Filter by name");
+		}
+		const std::string filter = Utils::ToLower(s_Filter);
+		bool changed = false;
+		const auto choose = [&](const std::string& name)
+			{
+				changed = name != value || s_Different;
+				value = name;
+			};
+		if (ImGui::Selectable(emptyText, value.empty() && !s_Different))
+			choose("");
+		for (size_t i = 0; i < choices.size(); ++i)
+		{
+			const NameChoice& choice = choices[i];
+			if (!filter.empty() && Utils::ToLower(choice.name).find(filter) == std::string::npos)
+				continue;
+			ImGui::PushID((int)i);
+			const bool isCurrent = choice.name == value && !s_Different;
+			if (ImGui::Selectable((std::string(filter.empty() ? choice.depth * 2 : 0, ' ') + choice.name).c_str(), isCurrent))
+				choose(choice.name);
+			if (isCurrent && ImGui::IsWindowAppearing())
+				ImGui::SetScrollHereY();
+			ImGui::PopID();
+		}
+		ImGui::EndCombo();
+		return changed;
+	}
+
 	ImVec4 OverrideColor() { return ImVec4(1.f, 0.8f, 0.35f, 1.f); }
 	ImVec4 PrefabColor() { return ImVec4(0.5f, 0.78f, 1.f, 1.f); }
 	ImVec4 DifferentColor() { return ImVec4(0.75f, 0.66f, 1.f, 1.f); }
@@ -546,8 +645,9 @@ namespace RSE::FieldWidgets
 		return DrawFields(level, info, std::vector<void*>{ pComponent }, overrides);
 	}
 
-	bool DrawFields(Level& level, const ComponentInfo& info, const std::vector<void*>& components, const OverrideMenu& overrides)
+	bool DrawFields(Level& level, const ComponentInfo& info, const std::vector<void*>& components, const OverrideMenu& overrides, ECS::Entity entity)
 	{
+		s_Entity = entity;
 		void* const pComponent = components.front();
 		bool changed = false;
 		std::string group;

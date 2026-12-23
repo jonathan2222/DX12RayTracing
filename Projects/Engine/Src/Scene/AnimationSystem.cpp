@@ -156,6 +156,15 @@ namespace RS
 		}
 	}
 
+	namespace
+	{
+		// Not while the game is paused.
+		bool IsEditing(const ECS::SystemContext& context)
+		{
+			return !context.isPlaying && !(context.pLevel && context.pLevel->IsPlaying());
+		}
+	}
+
 	void AnimationSystem::LogOnce(const std::string& message)
 	{
 		if (m_Logged.insert(message).second)
@@ -269,7 +278,7 @@ namespace RS
 			pState->start = pAnimator->animation;
 			layer = {};
 			pState->isStartMissing = !pState->start.empty() && !Start(registry, entity, *pState, pState->start, { .loop = pAnimator->loop });
-			layer.current.isRunning = layer.current.pClip && pAnimator->playOnStart && !isPreview;
+			layer.current.isRunning = layer.current.pClip && (isPreview ? pState->isPreviewPlaying : pAnimator->playOnStart);
 		}
 		for (uint32 i = isStart ? 1 : 0; i < (uint32)pState->layers.size(); ++i)
 		{
@@ -327,7 +336,7 @@ namespace RS
 	{
 		RS_PROFILE_SCOPE_G("Scene", "Animations", 0);
 		ECS::Registry& registry = context.registry;
-		const bool isPreview = !context.isPlaying && !(context.pLevel && context.pLevel->IsPlaying()); // Else it is paused.
+		const bool isPreview = IsEditing(context);
 		const std::vector<ECS::Entity> entities = registry.GetEntitiesWith<AnimatorComponent>();
 
 		// What is left of Animators that were removed.
@@ -362,7 +371,7 @@ namespace RS
 				{
 					AnimatorStateComponent& state = *registry.TryGet<AnimatorStateComponent>(skinned[i]);
 					SkeletalPoseComponent& pose = *registry.TryGet<SkeletalPoseComponent>(skinned[i]);
-					if (advance)
+					if (advance || state.isPreviewPlaying)
 					{
 						const float speed = registry.TryGet<AnimatorComponent>(skinned[i])->speed;
 						for (size_t layer = 0; layer < state.layers.size(); ++layer)
@@ -377,7 +386,7 @@ namespace RS
 	bool AnimationSystem::Play(const ECS::SystemContext& context, ECS::Entity entity, const std::string& animation, const AnimationParams& params)
 	{
 		AnimationSystem* pSystem = context.pLevel ? context.pLevel->GetSystems().Get<AnimationSystem>() : nullptr;
-		AnimatorStateComponent* pState = pSystem && context.registry.IsValid(entity) ? pSystem->Prepare(context.registry, entity, false) : nullptr;
+		AnimatorStateComponent* pState = pSystem && context.registry.IsValid(entity) ? pSystem->Prepare(context.registry, entity, IsEditing(context)) : nullptr;
 		if (!pState)
 			return false;
 		if (params.layer >= pState->layers.size())
@@ -436,6 +445,51 @@ namespace RS
 	{
 		const AnimationLayerState* pLayer = FindLayer(context, entity, layer);
 		return pLayer ? pLayer->animation : std::string();
+	}
+
+	void AnimationSystem::SetPreview(Level& level, ECS::Entity entity, bool isPlaying)
+	{
+		ECS::Registry& registry = level.GetRegistry();
+		AnimationSystem* pSystem = level.GetSystems().Get<AnimationSystem>();
+		if (!pSystem || level.IsPlaying() || !registry.IsValid(entity) || !registry.Has<AnimatorComponent>(entity))
+			return;
+		registry.Remove<AnimatorStateComponent>(entity);
+		AnimatorStateComponent& state = *pSystem->Prepare(registry, entity, true);
+		state.isPreviewPlaying = isPlaying;
+		state.layers[0].current.isRunning = isPlaying && state.layers[0].current.pClip;
+	}
+
+	bool AnimationSystem::IsPreviewing(const ECS::Registry& registry, ECS::Entity entity)
+	{
+		const AnimatorStateComponent* pState = registry.TryGet<AnimatorStateComponent>(entity);
+		return pState && pState->isPreviewPlaying;
+	}
+
+	std::vector<std::string> AnimationSystem::GetAnimationNames(const ECS::Registry& registry, ECS::Entity entity)
+	{
+		std::vector<std::string> names;
+		const auto add = [&](const std::string& file)
+			{
+				const std::shared_ptr<const AnimationSet> pSet = Animations::Get(file);
+				for (size_t i = 0; pSet && i < pSet->clips.size(); ++i)
+				{
+					if (std::find(names.begin(), names.end(), pSet->clips[i].name) == names.end())	// The first one plays.
+						names.push_back(pSet->clips[i].name);
+				}
+			};
+		add(GetMesh(registry, entity));
+		if (const AnimatorComponent* pAnimator = registry.TryGet<AnimatorComponent>(entity))
+		{
+			for (const std::string& file : pAnimator->animationFiles)
+				add(file);
+		}
+		return names;
+	}
+
+	std::shared_ptr<const Skeleton> AnimationSystem::GetSkeleton(const ECS::Registry& registry, ECS::Entity entity)
+	{
+		const std::shared_ptr<const AnimationSet> pSet = Animations::Get(GetMesh(registry, entity));
+		return pSet ? pSet->pSkeleton : nullptr;
 	}
 
 	glm::mat4 AnimationSystem::GetJointMatrix(const ECS::SystemContext& context, ECS::Entity entity, const std::string& joint)

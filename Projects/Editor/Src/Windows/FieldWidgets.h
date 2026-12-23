@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ECS/Entity.h"
 #include "Render/ImGuiRenderer.h"
 
 #include <functional>
@@ -12,6 +13,7 @@ namespace RS
 	struct ComponentInfo;
 	struct FieldInfo;
 	struct PrefabOverrides;
+	namespace ECS { class Registry; }
 }
 
 // The widgets that edit a component's fields, from their description (Scene/ComponentReflection.h).
@@ -39,8 +41,19 @@ namespace RSE::FieldWidgets
 	// whether a value changed.
 	bool DrawFields(RS::Level& level, const RS::ComponentInfo& info, void* pComponent, const OverrideMenu& overrides = {});
 	// The same for the components of several entities. It shows the first one's values, and where the others differ. A change
-	// goes to all of them; of a vector only the numbers that changed.
-	bool DrawFields(RS::Level& level, const RS::ComponentInfo& info, const std::vector<void*>& components, const OverrideMenu& overrides = {});
+	// goes to all of them; of a vector only the numbers that changed. 'entity' is that of the first component: its animations and
+	// joints can be chosen.
+	bool DrawFields(RS::Level& level, const RS::ComponentInfo& info, const std::vector<void*>& components, const OverrideMenu& overrides = {}, RS::ECS::Entity entity = {});
+
+	// A list to choose a name from, with a filter if it is long. What has a depth is shown as a tree. 'emptyText' is the
+	// first choice, for no name. Returns whether 'value' changed.
+	struct NameChoice
+	{
+		std::string	name;
+		uint32		depth = 0;
+	};
+	bool PickName(std::string& value, const std::vector<NameChoice>& choices, const char* emptyText);
+	std::vector<NameChoice> GetAnimationChoices(const RS::ECS::Registry& registry, RS::ECS::Entity entity);
 
 	// What a widget shows instead of values that differ.
 	inline constexpr const char* DifferentText = "(different)";

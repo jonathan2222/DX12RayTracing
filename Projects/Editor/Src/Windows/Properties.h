@@ -32,6 +32,8 @@ namespace RSE
 		void DrawEntities(RS::Level& level, const std::vector<RS::ECS::Entity>& entities);
 		// The prefab that the entity comes from, and what can be done with the instance.
 		void DrawPrefab(RS::Level& level, RS::ECS::Entity entity, const RS::PrefabOverrides& overrides);
+		// Plays the animations of entities with an Animator while the level is edited.
+		void DrawAnimationPreview(RS::Level& level, const std::vector<RS::ECS::Entity>& entities);
 		void DrawLayer(RS::Level& level, RS::LayerId layerId);
 		void DrawLevel(RS::Level& level);
 

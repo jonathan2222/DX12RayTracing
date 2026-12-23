@@ -9,6 +9,45 @@
 
 namespace RS
 {
+	Bounds GetPosedBounds(const std::vector<Bounds>& jointBounds, const std::vector<glm::mat4>& jointMatrices)
+	{
+		RS_ASSERT(jointBounds.size() == jointMatrices.size(), "GetPosedBounds: {} joints, but {} matrices.", jointBounds.size(), jointMatrices.size());
+		Bounds bounds;
+		for (size_t joint = 0; joint < jointBounds.size(); ++joint)
+		{
+			const Bounds& box = jointBounds[joint];
+			if (box.IsEmpty())
+				continue; // It moves no vertices.
+			const glm::mat4& m = jointMatrices[joint];
+			const glm::vec3 center = glm::vec3(m * glm::vec4((box.min + box.max) * 0.5f, 1.f));
+			const glm::vec3 half = (box.max - box.min) * 0.5f;
+			const glm::vec3 extents = glm::abs(glm::vec3(m[0])) * half.x + glm::abs(glm::vec3(m[1])) * half.y + glm::abs(glm::vec3(m[2])) * half.z;
+			bounds.Add(center - extents);
+			bounds.Add(center + extents);
+		}
+		return bounds;
+	}
+
+	std::vector<glm::vec3> MeshAsset::GetPosedPositions(const std::vector<glm::mat4>& jointMatrices) const
+	{
+		RS_ASSERT(IsSkinned() && jointMatrices.size() == pSkeleton->joints.size(), "GetPosedPositions: the pose is not one of '{}'.", name);
+		std::vector<glm::mat4> matrices(jointMatrices.size());
+		for (size_t joint = 0; joint < matrices.size(); ++joint)
+			matrices[joint] = jointMatrices[joint] * pSkeleton->joints[joint].inverseBind;
+		std::vector<glm::vec3> posed(positions.size());
+		for (size_t i = 0; i < positions.size(); ++i)
+		{
+			glm::vec3 position(0.f);
+			for (uint32 k = 0; k < SkinVertex::MaxInfluences; ++k)
+			{
+				if (skin[i].weights[k] > 0)
+					position += (float)skin[i].weights[k] / 255.f * glm::vec3(matrices[skin[i].joints[k]] * glm::vec4(positions[i], 1.f));
+			}
+			posed[i] = position;
+		}
+		return posed;
+	}
+
 	uint64 MeshAsset::GetGpuSize() const
 	{
 		return positions.size() * sizeof(glm::vec3) + attributes.size() * sizeof(MeshAttribute) + indices.size() * sizeof(uint32) + skin.size() * sizeof(SkinVertex);

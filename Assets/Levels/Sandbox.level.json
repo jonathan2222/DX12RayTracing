@@ -77,6 +77,16 @@
 				},
 				{
 					"components": {
+						"Animator": {
+							"Animation": "Idle_PortArms",
+							"Animation Files": [],
+							"Layers": [
+								"spine_01"
+							],
+							"Loop": true,
+							"Play On Start": true,
+							"Speed": 1.0
+						},
 						"Mesh": {
 							"Cast Shadows": true,
 							"Color": [
@@ -86,12 +96,12 @@
 								1.0
 							],
 							"Materials": [
-								"WW1Soldier_Rifle.material.json",
 								"WW1Soldier_Gear.material.json",
+								"WW1Soldier_Rifle.material.json",
 								"WW1Soldier_Head.material.json",
 								"WW1Soldier_Uniform.material.json"
 							],
-							"Mesh": "WW1Soldier_LowPoly_Static.fbx",
+							"Mesh": "WW1Soldier_LowPoly.fbx",
 							"Texture": "",
 							"Visible": true
 						},
@@ -152,6 +162,114 @@
 					},
 					"id": 8037078301859597,
 					"name": "Camera"
+				},
+				{
+					"children": [
+						{
+							"components": {
+								"Joint Attachment": {
+									"Joint": "weapon.R"
+								},
+								"Light": {
+									"Cast Shadows": true,
+									"Color": [
+										0.6000000238418579,
+										0.8999999761581421,
+										1.0
+									],
+									"Enabled": true,
+									"Inner Angle": 30.0,
+									"Intensity": 2.0,
+									"Outer Angle": 45.0,
+									"Range": 6.0,
+									"Type": "Point"
+								},
+								"Mesh": {
+									"Cast Shadows": false,
+									"Color": [
+										1.0,
+										1.0,
+										1.0,
+										1.0
+									],
+									"Materials": [
+										"Glow.material.json"
+									],
+									"Mesh": "@Sphere",
+									"Texture": "",
+									"Visible": true
+								},
+								"Transform": {
+									"Position": [
+										0.0,
+										0.550000011920929,
+										-0.07999999821186066
+									],
+									"Rotation": [
+										0.0,
+										0.0,
+										0.0
+									],
+									"Scale": [
+										0.05999999865889549,
+										0.05999999865889549,
+										0.05999999865889549
+									]
+								}
+							},
+							"id": 4581782565590043,
+							"name": "Lamp on the Rifle"
+						}
+					],
+					"components": {
+						"Animator": {
+							"Animation": "Walk_PortArms",
+							"Animation Files": [],
+							"Layers": [
+								"spine_01"
+							],
+							"Loop": true,
+							"Play On Start": true,
+							"Speed": 1.0
+						},
+						"Mesh": {
+							"Cast Shadows": true,
+							"Color": [
+								1.0,
+								1.0,
+								1.0,
+								1.0
+							],
+							"Materials": [
+								"WW1Soldier_Gear.material.json",
+								"WW1Soldier_Rifle.material.json",
+								"WW1Soldier_Head.material.json",
+								"WW1Soldier_Uniform.material.json"
+							],
+							"Mesh": "WW1Soldier_LowPoly.fbx",
+							"Texture": "",
+							"Visible": true
+						},
+						"Transform": {
+							"Position": [
+								0.20000000298023224,
+								0.0,
+								-0.800000011920929
+							],
+							"Rotation": [
+								0.0,
+								0.0,
+								0.0
+							],
+							"Scale": [
+								1.0,
+								1.0,
+								1.0
+							]
+						}
+					},
+					"id": 8164942775305188,
+					"name": "WW1 Soldier Walking"
 				}
 			],
 			"locked": false,

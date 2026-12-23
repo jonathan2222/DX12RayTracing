@@ -3,6 +3,7 @@
 
 #include "../Editor.h"
 #include "AssetWidgets.h"
+#include "BoneOverlay.h"
 #include "LightOverlay.h"
 #include "EditorWidgets.h"
 #include "Core/Display.h"
@@ -11,6 +12,7 @@
 #include "Physics/ColliderGeometry.h"
 #include "Profiler/Profiler.h"
 #include "Render/Renderer.h"
+#include "Scene/AnimationSystem.h"
 #include "Scene/Camera.h"
 #include "Scene/EntityGroup.h"
 #include "Scene/SceneManager.h"
@@ -94,18 +96,21 @@ namespace
 		return outT >= 0.f;
 	}
 
-	// The nearest hit of a ray (in the mesh's space) on a mesh. Bounds first, so most misses cost one box test.
-	bool IntersectMesh(const glm::vec3& origin, const glm::vec3& direction, const RS::MeshAsset& mesh, float& outT)
+	// The nearest hit of a ray (in the mesh's space) on a mesh, as it is seen: 'pPose' is null if it is not animated.
+	// 'bounds' are around it. They come first, so most misses cost one box test.
+	bool IntersectMesh(const glm::vec3& origin, const glm::vec3& direction, const RS::MeshAsset& mesh, const RS::SkeletalPoseComponent* pPose, const RS::Bounds& bounds, float& outT)
 	{
 		float t = 0.f;
-		if (!IntersectBox(origin, direction, mesh.boundsMin, mesh.boundsMax, t))
+		if (!IntersectBox(origin, direction, bounds.min, bounds.max, t))
 			return false;
+		const std::vector<glm::vec3> posed = pPose ? mesh.GetPosedPositions(pPose->matrices) : std::vector<glm::vec3>();
+		const std::vector<glm::vec3>& positions = pPose ? posed : mesh.positions;
 		bool hit = false;
 		outT = std::numeric_limits<float>::max();
 		for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3)
 		{
-			if (IntersectTriangle(origin, direction, mesh.positions[mesh.indices[i]], mesh.positions[mesh.indices[i + 1]],
-				mesh.positions[mesh.indices[i + 2]], t) && t < outT)
+			if (IntersectTriangle(origin, direction, positions[mesh.indices[i]], positions[mesh.indices[i + 1]],
+				positions[mesh.indices[i + 2]], t) && t < outT)
 			{
 				outT = t;
 				hit = true;
@@ -293,6 +298,7 @@ void RSE::Canvas::Render()
 			DrawCollider(overlay, *pLevel, entity, 2.f);
 			DrawLight(overlay, *pLevel, entity, 1.5f);
 			DrawSound(overlay, *pLevel, entity, 1.5f);
+			DrawBones(overlay, *pLevel, entity);
 		}
 	}
 	if (!m_IsUI)
@@ -970,24 +976,14 @@ void RSE::Canvas::DrawSelected(ImDrawList* pDrawList, ECS::Entity entity, ImU32 
 	// A mesh: its bounding box.
 	const ECS::Registry& registry = pLevel->GetRegistry();
 	const MeshComponent* pMesh = registry.TryGet<MeshComponent>(entity);
-	const WorldTransformComponent* pMeshWorld = registry.TryGet<WorldTransformComponent>(entity);
-	if (pMesh && pMesh->visible && pMeshWorld)
+	glm::vec3 boxCorners[8];
+	if (pMesh && pMesh->visible && GetMeshCorners(registry, entity, boxCorners))
 	{
-		if (const std::shared_ptr<const MeshAsset> pAsset = ColliderMeshes::Get(pMesh->mesh))
-		{
-			const glm::mat4 viewProjection = m_Camera.GetViewProjection();
-			glm::vec3 boxCorners[8];
-			for (int i = 0; i < 8; ++i)
-			{
-				const glm::vec3 local((i & 1) ? pAsset->boundsMax.x : pAsset->boundsMin.x, (i & 2) ? pAsset->boundsMax.y : pAsset->boundsMin.y,
-					(i & 4) ? pAsset->boundsMax.z : pAsset->boundsMin.z);
-				boxCorners[i] = glm::vec3(pMeshWorld->matrix * glm::vec4(local, 1.f));
-			}
-			for (int i = 0; i < 8; ++i)
-				for (int bit : { 1, 2, 4 })
-					if (!(i & bit))
-						DrawWorldLine(pDrawList, viewProjection, boxCorners[i], boxCorners[i | bit], color, 1.5f);
-		}
+		const glm::mat4 viewProjection = m_Camera.GetViewProjection();
+		for (int i = 0; i < 8; ++i)
+			for (int bit : { 1, 2, 4 })
+				if (!(i & bit))
+					DrawWorldLine(pDrawList, viewProjection, boxCorners[i], boxCorners[i | bit], color, 1.5f);
 	}
 
 	// The entity's origin, also for entities without a sprite.
@@ -1132,7 +1128,7 @@ std::vector<ECS::Entity> RSE::Canvas::FindInBox(const glm::vec2& min, const glm:
 			const SpriteComponent* pSprite = registry.TryGet<SpriteComponent>(entity);
 			const TextComponent* pText = registry.TryGet<TextComponent>(entity);
 			const MeshComponent* pMesh = registry.TryGet<MeshComponent>(entity);
-			const std::shared_ptr<const MeshAsset> pAsset = pMesh && pMesh->visible ? ColliderMeshes::Get(pMesh->mesh) : nullptr;
+			glm::vec3 meshCorners[8];
 			bool isFlat = false;
 			if (GetFlatCorners(registry, entity, corners.data()))
 			{
@@ -1140,16 +1136,8 @@ std::vector<ECS::Entity> RSE::Canvas::FindInBox(const glm::vec2& min, const glm:
 					return;
 				isFlat = true;
 			}
-			else if (pAsset)
-			{
-				corners.clear();
-				for (int i = 0; i < 8; ++i)
-				{
-					const glm::vec3 local((i & 1) ? pAsset->boundsMax.x : pAsset->boundsMin.x, (i & 2) ? pAsset->boundsMax.y : pAsset->boundsMin.y,
-						(i & 4) ? pAsset->boundsMax.z : pAsset->boundsMin.z);
-					corners.push_back(glm::vec3(pWorld->matrix * glm::vec4(local, 1.f)));
-				}
-			}
+			else if (pMesh && pMesh->visible && GetMeshCorners(registry, entity, meshCorners))
+				corners.assign(std::begin(meshCorners), std::end(meshCorners));
 			else
 				corners = { glm::vec3(pWorld->matrix[3]) };
 
@@ -1255,7 +1243,7 @@ RSE::Canvas::PickResult RSE::Canvas::PickEntity(const glm::vec2& viewportPixel) 
 					const glm::vec3 localOrigin = glm::vec3(toLocal * glm::vec4(ray.origin, 1.f));
 					const glm::vec3 localDirection = glm::vec3(toLocal * glm::vec4(ray.direction, 0.f));
 					float t = 0.f; // Same scale as the world ray: comparable with the sprites.
-					if (IntersectMesh(localOrigin, localDirection, *pAsset, t) && (is2D || t <= pickedT * 1.0001f))
+					if (IntersectMesh(localOrigin, localDirection, *pAsset, GetPose(registry, entity, *pAsset), GetMeshBounds(registry, entity), t) && (is2D || t <= pickedT * 1.0001f))
 					{
 						picked.entity = entity;
 						picked.point = ray.origin + ray.direction * t;
@@ -1607,6 +1595,22 @@ void RSE::Canvas::RegisterRemoteCommands()
 			else
 				FrameLevel();
 			reply.Ok(GetViewJson());
+		});
+
+	RemoteControl::RegisterCommand({ "editor.pick",
+		"What a click in the editor canvas would select, without selecting it: the entity at 'x' and 'y', in pixels from the top left "
+		"corner of the picture ('viewPixels' of editor.canvas_view is its size), and the point in the world that is hit. Null if there is nothing. Not in the UI view.",
+		R"({"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"}},"required":["x","y"]})" },
+		[this](const nlohmann::json& params, RemoteControl::Reply reply)
+		{
+			Level* pLevel = Editor::Get()->GetLevel();
+			if (!pLevel || m_IsUI)
+				throw std::runtime_error("The canvas shows no level.");
+			const PickResult picked = PickEntity({ params.at("x").get<float>(), params.at("y").get<float>() });
+			if (!picked.entity)
+				reply.Ok({ {"entity", nullptr} });
+			else
+				reply.Ok({ {"entity", pLevel->GetId(picked.entity)}, {"name", pLevel->GetEntityName(picked.entity)}, {"point", { picked.point.x, picked.point.y, picked.point.z }} });
 		});
 
 	RemoteControl::RegisterCommand({ "editor.align_camera",
