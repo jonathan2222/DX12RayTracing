@@ -15,6 +15,11 @@ namespace RS
 		return matrix;
 	}
 
+	JointPose Blend(const JointPose& a, const JointPose& b, float t)
+	{
+		return { Pose::Interpolate(a.pose, b.pose, t), glm::mix(a.scale, b.scale, t) };
+	}
+
 	uint32 Skeleton::Find(const std::string& name) const
 	{
 		for (uint32 i = 0; i < (uint32)joints.size(); ++i)
@@ -36,14 +41,20 @@ namespace RS
 
 	std::vector<glm::mat4> Skeleton::GetModelMatrices(const std::vector<JointPose>& pose) const
 	{
+		std::vector<glm::mat4> matrices;
+		GetModelMatrices(pose, matrices);
+		return matrices;
+	}
+
+	void Skeleton::GetModelMatrices(const std::vector<JointPose>& pose, std::vector<glm::mat4>& matrices) const
+	{
 		RS_ASSERT(pose.size() == joints.size(), "Skeleton: the pose has {} joints instead of {}.", pose.size(), joints.size());
-		std::vector<glm::mat4> matrices(joints.size());
+		matrices.resize(joints.size());
 		for (size_t i = 0; i < joints.size(); ++i)
 		{
 			const glm::mat4 local = GetMatrix(pose[i]);
 			matrices[i] = joints[i].parent == NoJoint ? local : matrices[joints[i].parent] * local;
 		}
-		return matrices;
 	}
 
 	SkinVertex SkinVertex::Make(std::vector<std::pair<uint32, float>> influences)

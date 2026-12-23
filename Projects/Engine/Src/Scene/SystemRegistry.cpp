@@ -3,6 +3,7 @@
 
 #include "Audio/SoundSystem.h"
 #include "Physics/PhysicsSystem.h"
+#include "Scene/AnimationSystem.h"
 #include "Scene/Systems.h"
 #include "Scene/UISystem.h"
 
@@ -22,6 +23,7 @@ namespace RS
 		{
 			std::vector<Entry> entries;
 			entries.push_back({ typeid(UISystem), []() -> std::unique_ptr<ECS::System> { return std::make_unique<UISystem>(); } });
+			entries.push_back({ typeid(AnimationSystem), []() -> std::unique_ptr<ECS::System> { return std::make_unique<AnimationSystem>(); } });
 			entries.push_back({ typeid(TransformSystem), []() -> std::unique_ptr<ECS::System> { return std::make_unique<TransformSystem>(); } });
 			entries.push_back({ typeid(PhysicsSystem), []() -> std::unique_ptr<ECS::System> { return std::make_unique<PhysicsSystem>(); } });
 			entries.push_back({ typeid(PhysicsInterpolationSystem), []() -> std::unique_ptr<ECS::System> { return std::make_unique<PhysicsInterpolationSystem>(); } });

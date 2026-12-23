@@ -26,8 +26,10 @@ namespace Test
 	public:
 		ErrorLogCounter();
 		uint32 GetCount() const;
+		uint32 GetWarningCount() const;	// Not in GetCount.
 	private:
 		uint32 m_Start;
+		uint32 m_WarningStart;
 	};
 }
 

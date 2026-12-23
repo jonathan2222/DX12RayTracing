@@ -11,6 +11,8 @@ namespace RS
 	// Where a joint is relative to its parent, or to the mesh for one without.
 	using JointPose = TransformParts;
 	glm::mat4 GetMatrix(const JointPose& pose);
+	// 't' 0 is 'a' and 1 is 'b'. It turns the short way.
+	JointPose Blend(const JointPose& a, const JointPose& b, float t);
 
 	/*
 		The joints that move the vertices of a skinned mesh (MeshAsset::skin). It is in the space of the mesh: meters, with
@@ -37,6 +39,8 @@ namespace RS
 		std::vector<JointPose> GetBindPose() const;
 		// From each joint to the mesh. 'pose' has an entry per joint.
 		std::vector<glm::mat4> GetModelMatrices(const std::vector<JointPose>& pose) const;
+		// The same, reusing the memory of 'outMatrices'.
+		void GetModelMatrices(const std::vector<JointPose>& pose, std::vector<glm::mat4>& outMatrices) const;
 	};
 
 	// The joints that move a vertex, the strongest first. The weights add up to 255.

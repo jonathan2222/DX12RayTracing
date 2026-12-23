@@ -4,6 +4,7 @@
 #include "Loaders/openfbx/FBXLoader.h"
 #include "Render/MeshAsset.h"
 
+#include <algorithm>
 #include <optional>
 #include <unordered_map>
 
@@ -12,6 +13,31 @@ namespace RS
 	namespace
 	{
 		std::unordered_map<std::string, std::shared_ptr<const AnimationSet>> s_Sets;
+	}
+
+	std::vector<uint32> AnimationClip::FindJoints(const Skeleton& skeleton) const
+	{
+		std::vector<uint32> skeletonJoints;
+		skeletonJoints.reserve(joints.size());
+		for (const std::string& joint : joints)
+			skeletonJoints.push_back(skeleton.Find(joint));
+		return skeletonJoints;
+	}
+
+	void AnimationClip::Sample(float seconds, const std::vector<uint32>& skeletonJoints, std::vector<JointPose>& pose) const
+	{
+		RS_ASSERT(skeletonJoints.size() == joints.size(), "AnimationClip: '{}' was given {} joints instead of {}.", name, skeletonJoints.size(), joints.size());
+		if (poseCount == 0)
+			return;
+		const float position = length > 0.f ? std::clamp(seconds / length, 0.f, 1.f) * (float)(poseCount - 1) : 0.f;
+		const uint32 first = std::min((uint32)position, poseCount - 1);
+		const uint32 second = std::min(first + 1, poseCount - 1);
+		const float t = position - (float)first;
+		for (uint32 i = 0; i < (uint32)joints.size(); ++i)
+		{
+			if (skeletonJoints[i] != Skeleton::NoJoint)
+				pose[skeletonJoints[i]] = t > 0.f ? Blend(GetPose(first, i), GetPose(second, i), t) : GetPose(first, i);
+		}
 	}
 
 	const AnimationClip* AnimationSet::Find(const std::string& name) const
@@ -36,6 +62,15 @@ namespace RS
 		else if (const std::optional<bool> isInternal = MeshAsset::FindFile(file))
 			pSet = FBXLoader::LoadAnimations(file, *isInternal);
 		return s_Sets[file] = pSet;
+	}
+
+	void Animations::Set(const std::string& name, std::shared_ptr<const AnimationSet> pSet)
+	{
+		RS_ASSERT(MeshAsset::IsBuiltIn(name), "Animations::Set: '{}' does not start with '@'.", name);
+		if (pSet)
+			s_Sets[name] = std::move(pSet);
+		else
+			s_Sets.erase(name);
 	}
 
 	void Animations::Reload(const std::string& file)

@@ -115,10 +115,17 @@ Each part is tested in Debug, Release and Production before the next one starts.
 - OpenFBX skips skins when it is told to skip blend shapes, so it reads those too.
 - The soldier's materials are in the order gear, rifle, head, uniform. In the static file the rifle is first. Mind this when the level changes to the skinned one.
 
-### 2. Poses and the Animator
+### 2. Poses and the Animator (done, December 2026)
 - Sampling, blending, `AnimatorComponent`, `AnimationSystem`, registration in `SystemRegistry` and `ComponentReflection`.
 
 **Tests:** a hand-made skeleton with two joints: sampling between poses, loop, end, speed 0 and negative speed, rotation the short way around. Pause and stopped time hold the pose. Levels save and load. Unknown names are logged once.
+
+**Built:** `Scene/AnimationSystem.*`, `AnimatorComponent`, and `Blend` and `AnimationClip::Sample` in `Render/`. One walking soldier costs about 0.02 ms per frame on the CPU in Release. Nothing moves on the screen before part 3.
+- `Animations::Get(file)` has the skeleton too, so poses need no GPU and no loaded mesh. `Animations::Set` gives the tests animations made in code.
+- What plays is in `AnimatorStateComponent`, the pose in `SkeletalPoseComponent`. Neither is saved.
+- An animation shows its first pose for one frame before its time moves on.
+- `Play` also has `speed` and `restart`. `Stop` comes with the fades and layers, which it is for.
+- When a file changes while its animation plays, it goes on from the same time.
 
 ### 3. Skinning on the GPU
 - The skin stream in `MeshRegistry`, `MeshSkinning.rshader`, and the changes in `Extract` and `Draw`.

@@ -7,6 +7,7 @@
 namespace
 {
 	std::atomic<uint32> s_ErrorLogCount = 0;
+	std::atomic<uint32> s_WarningLogCount = 0;
 	bool s_DeviceCreationFailed = false;
 	std::string s_CurrentTest;
 	std::string s_DeviceLostTest;
@@ -25,6 +26,8 @@ namespace
 				{
 					if (level == spdlog::level::err || level == spdlog::level::critical)
 						s_ErrorLogCount++;
+					else if (level == spdlog::level::warn)
+						s_WarningLogCount++;
 				});
 			RS::Engine::SetInternalDataFilePath(RS_TEST_ENGINE_ASSETS_PATH);
 		}
@@ -87,10 +90,16 @@ bool Test::TakeDeviceLostFailure()
 
 Test::ErrorLogCounter::ErrorLogCounter()
 	: m_Start(s_ErrorLogCount)
+	, m_WarningStart(s_WarningLogCount)
 {
 }
 
 uint32 Test::ErrorLogCounter::GetCount() const
 {
 	return s_ErrorLogCount - m_Start;
+}
+
+uint32 Test::ErrorLogCounter::GetWarningCount() const
+{
+	return s_WarningLogCount - m_WarningStart;
 }

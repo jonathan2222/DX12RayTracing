@@ -4,6 +4,13 @@
 #include "Render/AnimationClip.h"
 #include "Render/MeshAsset.h"
 #include "Render/Skeleton.h"
+#include "Scene/AnimationSystem.h"
+#include "Scene/ComponentReflection.h"
+#include "Scene/Components.h"
+#include "Scene/Level.h"
+#include "Scene/LevelSerializer.h"
+
+#include <nlohmann/json.hpp>
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -11,7 +18,7 @@
 #include <set>
 
 /*
-	Tests for skeletal animation: skin weights, skeletons, and what is loaded from FBX files. The WW1 soldier is the test file:
+	Tests for skeletal animation: skin weights, skeletons, playing animations, and what is loaded from FBX files. The WW1 soldier is the test file:
 	four meshes on one skeleton, made in Blender, with the animations Idle, Walk and Rest.
 	Run them with: UnitTests.exe [animation]
 */
@@ -237,4 +244,369 @@ TEST_CASE("Animations of files without any", "[animation]")
 	CHECK(Animations::Get("NoSuchFile.fbx") == nullptr);
 	CHECK(errors.GetCount() == 1);	// Logged once.
 	Animations::Reload("NoSuchFile.fbx");
+}
+
+namespace
+{
+	const char* const RigName = "@TestRig";
+
+	JointPose MakePose(const glm::vec3& position, float degreesAroundZ = 0.f)
+	{
+		JointPose pose;
+		pose.pose.position = position;
+		pose.pose.rotation = glm::angleAxis(glm::radians(degreesAroundZ), glm::vec3(0.f, 0.f, 1.f));
+		return pose;
+	}
+
+	// Two joints, the second 1 above the first. Lasts as long as the scope.
+	struct TestRig
+	{
+		std::shared_ptr<Skeleton> pSkeleton = std::make_shared<Skeleton>();
+
+		TestRig()
+		{
+			pSkeleton->joints.resize(2);
+			pSkeleton->joints[0].name = "root";
+			pSkeleton->joints[1].name = "tip";
+			pSkeleton->joints[1].parent = 0;
+			pSkeleton->joints[1].bindPose = MakePose({ 0.f, 1.f, 0.f });
+			Animations::Set(RigName, MakeSet({ MakeMove("Move", 4.f), MakeTurn() }));
+		}
+		~TestRig() { Animations::Set(RigName, nullptr); }
+
+		std::shared_ptr<AnimationSet> MakeSet(std::vector<AnimationClip> clips) const
+		{
+			auto pSet = std::make_shared<AnimationSet>();
+			pSet->clips = std::move(clips);
+			pSet->pSkeleton = pSkeleton;
+			return pSet;
+		}
+
+		// The root goes along X, to 'distance' in 2 seconds.
+		static AnimationClip MakeMove(const std::string& name, float distance)
+		{
+			AnimationClip clip;
+			clip.name = name;
+			clip.length = 2.f;
+			clip.poseCount = 3;
+			clip.joints = { "root" };
+			clip.poses = { MakePose({ 0.f, 0.f, 0.f }), MakePose({ distance * 0.5f, 0.f, 0.f }), MakePose({ distance, 0.f, 0.f }) };
+			return clip;
+		}
+
+		// The root turns by 90 degrees in 1 second. It also moves a joint that the skeleton does not have.
+		static AnimationClip MakeTurn()
+		{
+			AnimationClip clip;
+			clip.name = "Turn";
+			clip.length = 1.f;
+			clip.poseCount = 2;
+			clip.joints = { "tail", "root" };
+			clip.poses = { MakePose({ 9.f, 9.f, 9.f }), MakePose(glm::vec3(0.f), 0.f), MakePose({ 9.f, 9.f, 9.f }), MakePose(glm::vec3(0.f), 90.f) };
+			return clip;
+		}
+	};
+
+	struct AnimatedLevel
+	{
+		Level level{ "Animations" };
+		LayerId layer = level.CreateLayer("Default");
+		ECS::Entity entity;
+
+		explicit AnimatedLevel(const AnimatorComponent& animator, const std::string& mesh = RigName)
+		{
+			entity = level.CreateEntity("Soldier", layer);
+			level.GetRegistry().Add<MeshComponent>(entity).mesh = mesh;
+			level.GetRegistry().Add<AnimatorComponent>(entity) = animator;
+		}
+		ECS::SystemContext GetContext() { return ECS::SystemContext{ level.GetRegistry(), 0.f, true, &level }; }
+		AnimatorComponent& GetAnimator() { return level.GetRegistry().Get<AnimatorComponent>(entity); }
+		const SkeletalPoseComponent& GetPose() { return level.GetRegistry().Get<SkeletalPoseComponent>(entity); }
+		float GetX() { return GetPose().matrices[0][3].x; }
+		bool Play(const std::string& name, const AnimationParams& params = {}) { return AnimationSystem::Play(GetContext(), entity, name, params); }
+		bool IsFinished() { return AnimationSystem::IsFinished(GetContext(), entity); }
+	};
+}
+
+TEST_CASE("Sampling and blending poses", "[animation]")
+{
+	const TestRig rig;
+	const AnimationClip move = TestRig::MakeMove("Move", 4.f), turn = TestRig::MakeTurn();
+	const auto sample = [&](const AnimationClip& clip, float seconds)
+		{
+			std::vector<JointPose> pose = rig.pSkeleton->GetBindPose();
+			clip.Sample(seconds, clip.FindJoints(*rig.pSkeleton), pose);
+			return pose;
+		};
+	CHECK(sample(move, 0.f)[0].pose.position.x == Catch::Approx(0.f));
+	CHECK(sample(move, 0.5f)[0].pose.position.x == Catch::Approx(1.f));
+	CHECK(sample(move, 1.f)[0].pose.position.x == Catch::Approx(2.f));
+	CHECK(sample(move, 2.f)[0].pose.position.x == Catch::Approx(4.f));
+	CHECK(sample(move, -1.f)[0].pose.position.x == Catch::Approx(0.f));
+	CHECK(sample(move, 99.f)[0].pose.position.x == Catch::Approx(4.f));
+	CHECK(sample(move, 1.f)[1].pose.position.y == 1.f);	// Not in the clip: the bind pose.
+
+	// Half-way through the turn the tip is up and to the left.
+	const std::vector<glm::mat4> matrices = rig.pSkeleton->GetModelMatrices(sample(turn, 0.5f));
+	CHECK(matrices[1][3].x == Catch::Approx(-std::sqrt(0.5f)));
+	CHECK(matrices[1][3].y == Catch::Approx(std::sqrt(0.5f)));
+
+	// From 170 to -170 degrees is 20 degrees, through 180. The same when a quaternion has the other sign.
+	const JointPose a = MakePose({ 0.f, 0.f, 0.f }, 170.f);
+	JointPose b = MakePose({ 2.f, 0.f, 0.f }, -170.f);
+	b.scale = glm::vec3(3.f);
+	for (int i = 0; i < 2; ++i)
+	{
+		const JointPose middle = Blend(a, b, 0.5f);
+		CHECK((middle.pose.rotation * glm::vec3(1.f, 0.f, 0.f)).x == Catch::Approx(-1.f));
+		CHECK(middle.pose.position.x == Catch::Approx(1.f));
+		CHECK(middle.scale.x == Catch::Approx(2.f));
+		b.pose.rotation = -b.pose.rotation;
+	}
+}
+
+TEST_CASE("Animators play animations", "[animation]")
+{
+	const TestRig rig;
+	Test::ErrorLogCounter errors;
+
+	SECTION("While editing: the first pose")
+	{
+		AnimatedLevel scene({ .animation = "Turn" });
+		scene.level.Update(0.5f);
+		CHECK(scene.GetPose().matrices[1][3].y == Catch::Approx(1.f));
+		scene.GetAnimator().speed = -1.f;	// Backwards it is the last one.
+		scene.GetAnimator().animation = "Move";
+		scene.level.Update(0.5f);
+		CHECK(scene.GetX() == Catch::Approx(4.f));
+		scene.GetAnimator().animation.clear();
+		scene.level.Update(0.5f);
+		CHECK(scene.GetX() == 0.f);
+
+		// Play starts from the beginning, and is over when it stops.
+		scene.GetAnimator() = { .animation = "Move" };
+		scene.level.Start();
+		scene.level.Update(0.5f);
+		CHECK(scene.GetX() == Catch::Approx(0.f));
+		scene.level.Update(0.5f);
+		CHECK(scene.GetX() == Catch::Approx(1.f));
+		scene.level.Stop();
+		scene.level.Update(0.5f);
+		CHECK(scene.GetX() == Catch::Approx(0.f));
+
+		// Without an Animator there is no pose.
+		scene.level.GetRegistry().Remove<AnimatorComponent>(scene.entity);
+		scene.level.Update(0.5f);
+		CHECK_FALSE(scene.level.GetRegistry().Has<SkeletalPoseComponent>(scene.entity));
+	}
+
+	SECTION("Loop, speed and pause")
+	{
+		AnimatedLevel scene({ .animation = "Move" });
+		scene.level.Start();
+		scene.level.Update(0.1f);
+		CHECK(scene.GetX() == Catch::Approx(0.f));	// The first pose is seen.
+		scene.level.Update(1.5f);
+		CHECK(scene.GetX() == Catch::Approx(3.f));
+		scene.level.Update(1.f);
+		CHECK(scene.GetX() == Catch::Approx(1.f));	// Around the end.
+		CHECK_FALSE(scene.IsFinished());
+
+		scene.level.UpdatePaused();
+		scene.level.UpdateStopped(1.f, 0.f);
+		CHECK(scene.GetX() == Catch::Approx(1.f));
+		scene.GetAnimator().speed = 0.f;
+		scene.level.Update(1.f);
+		CHECK(scene.GetX() == Catch::Approx(1.f));
+		scene.GetAnimator().speed = -2.f;
+		scene.level.Update(0.5f);
+		CHECK(scene.GetX() == Catch::Approx(3.f));	// Around the start, backwards.
+	}
+
+	SECTION("To the end")
+	{
+		AnimatedLevel scene({ .animation = "Move", .loop = false });
+		scene.level.Start();
+		scene.level.Update(0.f);
+		scene.level.Update(1.9f);
+		CHECK_FALSE(scene.IsFinished());
+		scene.level.Update(0.2f);
+		CHECK(scene.IsFinished());
+		CHECK(scene.GetX() == Catch::Approx(4.f));
+		scene.level.Update(5.f);
+		CHECK(scene.GetX() == Catch::Approx(4.f));	// It stays there.
+
+		CHECK(scene.Play("Move", { .loop = false }));	// It has ended: again does nothing.
+		CHECK(scene.IsFinished());
+		CHECK(scene.Play("Move", { .loop = false, .speed = -1.f, .restart = true }));
+		CHECK_FALSE(scene.IsFinished());
+		scene.level.Update(0.f);
+		CHECK(scene.GetX() == Catch::Approx(4.f));
+		scene.level.Update(3.f);
+		CHECK(scene.GetX() == Catch::Approx(0.f));
+		CHECK(scene.IsFinished());
+	}
+
+	SECTION("Games choose what plays")
+	{
+		AnimatedLevel scene({ .animation = "Move", .playOnStart = false });
+		scene.level.Start();
+		scene.level.Update(0.f);
+		scene.level.Update(1.f);
+		CHECK(scene.GetX() == Catch::Approx(0.f));	// It waits.
+		CHECK(scene.Play("Move"));
+		scene.level.Update(0.f);
+		for (int i = 0; i < 4; ++i)
+		{
+			CHECK(scene.Play("Move"));	// Does not start over.
+			scene.level.Update(0.25f);
+		}
+		CHECK(scene.GetX() == Catch::Approx(2.f));
+		CHECK(scene.Play("Turn"));
+		CHECK(AnimationSystem::GetAnimation(scene.GetContext(), scene.entity) == "Turn");
+		scene.level.Update(0.f);
+		CHECK(scene.GetX() == Catch::Approx(0.f));
+		scene.level.Update(0.5f);
+		CHECK(scene.GetPose().matrices[1][3].x == Catch::Approx(-std::sqrt(0.5f)));
+
+		// A joint in the world.
+		scene.level.GetRegistry().Get<TransformComponent>(scene.entity).position = glm::vec3(10.f, 0.f, 0.f);
+		scene.level.Update(0.f);
+		CHECK(AnimationSystem::GetJointMatrix(scene.GetContext(), scene.entity, "tip")[3].x == Catch::Approx(10.f - std::sqrt(0.5f)));
+		CHECK(AnimationSystem::GetJointMatrix(scene.GetContext(), scene.entity, "NoSuchJoint")[3].x == Catch::Approx(10.f));
+
+		// Play before the first update of an entity.
+		const ECS::Entity made = scene.level.CreateEntity("Made", scene.layer);
+		CHECK_FALSE(AnimationSystem::Play(scene.GetContext(), made, "Move"));	// No Animator.
+		CHECK_FALSE(AnimationSystem::Play(scene.GetContext(), ECS::NullEntity, "Move"));
+		scene.level.GetRegistry().Add<MeshComponent>(made).mesh = RigName;
+		scene.level.GetRegistry().Add<AnimatorComponent>(made).animation = "Move";
+		CHECK(AnimationSystem::Play(scene.GetContext(), made, "Turn"));
+		scene.level.Update(0.f);
+		CHECK(AnimationSystem::GetAnimation(scene.GetContext(), made) == "Turn");
+	}
+
+	SECTION("Names that do not exist")
+	{
+		AnimatedLevel scene({ .animation = "Run" });
+		scene.level.Start();
+		scene.level.Update(0.f);
+		CHECK(scene.GetPose().matrices[1][3].y == 1.f);	// The bind pose.
+		CHECK(scene.Play("Move"));
+		scene.level.Update(0.f);
+		scene.level.Update(0.5f);
+		CHECK_FALSE(scene.Play("NoSuchAnimation"));	// Goes on with Move.
+		CHECK_FALSE(scene.Play("NoSuchAnimation"));
+		CHECK(errors.GetWarningCount() == 2);	// Once for each name.
+		scene.level.Update(0.5f);
+		CHECK(scene.GetX() == Catch::Approx(2.f));
+
+		// Another entity whose file is added later.
+		AnimatedLevel other({ .animation = "Run" });
+		other.level.Start();
+		other.level.Update(0.f);
+		other.level.Update(0.f);
+		CHECK(errors.GetWarningCount() == 3);	// Once for each level.
+		Animations::Set("@TestRun", rig.MakeSet({ TestRig::MakeMove("Run", 8.f), TestRig::MakeMove("Move", 100.f) }));
+		other.GetAnimator().animationFiles = { "@TestRun" };
+		other.level.Update(0.f);
+		other.level.Update(1.f);
+		CHECK(other.GetX() == Catch::Approx(4.f));
+		CHECK(other.Play("Move"));	// The file of the mesh comes first.
+		other.level.Update(0.f);
+		other.level.Update(1.f);
+		CHECK(other.GetX() == Catch::Approx(2.f));
+		Animations::Set("@TestRun", nullptr);
+
+		// A mesh without a skeleton.
+		AnimatedLevel cube({ .animation = "Move" }, "@Cube");
+		cube.level.Start();
+		cube.level.Update(0.f);
+		CHECK_FALSE(cube.Play("Move"));
+		CHECK_FALSE(cube.level.GetRegistry().Has<SkeletalPoseComponent>(cube.entity));
+	}
+
+	SECTION("The file changes while it plays")
+	{
+		AnimatedLevel scene({ .animation = "Move" });
+		scene.level.Start();
+		scene.level.Update(0.f);
+		scene.level.Update(0.5f);
+		Animations::Set(RigName, rig.MakeSet({ TestRig::MakeMove("Move", 40.f) }));
+		scene.level.Update(0.5f);
+		CHECK(scene.GetX() == Catch::Approx(20.f));	// Goes on from where it was.
+		Animations::Set(RigName, rig.MakeSet({}));
+		scene.level.Update(0.5f);
+		CHECK(scene.GetX() == 0.f);
+	}
+
+	SECTION("Many at once")
+	{
+		AnimatedLevel scene({ .animation = "Move" });
+		std::vector<ECS::Entity> entities;
+		for (int i = 0; i < 100; ++i)
+		{
+			const ECS::Entity entity = scene.level.CreateEntity("Soldier", scene.layer);
+			scene.level.GetRegistry().Add<MeshComponent>(entity).mesh = RigName;
+			scene.level.GetRegistry().Add<AnimatorComponent>(entity) = { .animation = "Move", .speed = (float)i / 100.f };
+			entities.push_back(entity);
+		}
+		scene.level.Start();
+		scene.level.Update(0.f);
+		scene.level.Update(1.f);
+		for (int i = 0; i < 100; ++i)
+			CHECK(scene.level.GetRegistry().Get<SkeletalPoseComponent>(entities[i]).matrices[0][3].x == Catch::Approx(2.f * (float)i / 100.f));
+	}
+
+	SECTION("In level files")
+	{
+		ComponentReflection::RegisterBuiltIns();
+		AnimatedLevel scene({ .animation = "Move", .animationFiles = { "Extra.fbx" }, .speed = 1.5f, .loop = false, .playOnStart = false });
+		scene.level.Update(0.f);
+		const nlohmann::json document = LevelSerializer::ToJson(scene.level);
+		CHECK(document.dump().find("Skeletal") == std::string::npos);	// Only what the user sets.
+		const LevelLoadResult loaded = LevelSerializer::FromJson(document);
+		REQUIRE(loaded.pLevel);
+		const AnimatorComponent& animator = loaded.pLevel->GetRegistry().Get<AnimatorComponent>(loaded.pLevel->FindEntity("Soldier"));
+		CHECK(animator.animation == "Move");
+		CHECK(animator.animationFiles == std::vector<std::string>{ "Extra.fbx" });
+		CHECK(animator.speed == 1.5f);
+		CHECK_FALSE(animator.loop);
+		CHECK_FALSE(animator.playOnStart);
+	}
+	CHECK(errors.GetCount() == 0);
+}
+
+TEST_CASE("The soldier walks", "[animation]")
+{
+	Test::ErrorLogCounter errors;
+	const std::shared_ptr<MeshAsset> pMesh = MeshAsset::Load(SoldierFile);
+	REQUIRE(pMesh);
+	// The mesh and its animations are read apart, but have the same skeleton.
+	const std::shared_ptr<const Skeleton> pSkeleton = Animations::Get(SoldierFile)->pSkeleton;
+	REQUIRE(pSkeleton);
+	REQUIRE(pSkeleton->joints.size() == pMesh->pSkeleton->joints.size());
+	for (size_t i = 0; i < pSkeleton->joints.size(); ++i)
+	{
+		CHECK(pSkeleton->joints[i].name == pMesh->pSkeleton->joints[i].name);
+		CHECK(pSkeleton->joints[i].inverseBind == pMesh->pSkeleton->joints[i].inverseBind);
+	}
+
+	AnimatedLevel scene({ .animation = "Walk_PortArms" }, SoldierFile);
+	scene.level.Start();
+	Bounds left, right;	// Of the feet.
+	for (int i = 0; i < 70; ++i)
+	{
+		scene.level.Update(1.f / 60.f);
+		left.Add(glm::vec3(AnimationSystem::GetJointMatrix(scene.GetContext(), scene.entity, "foot.L")[3]));
+		right.Add(glm::vec3(AnimationSystem::GetJointMatrix(scene.GetContext(), scene.entity, "foot.R")[3]));
+	}
+	for (const Bounds& foot : { left, right })
+	{
+		CHECK(foot.max.z - foot.min.z > 0.2f);
+		CHECK(foot.max.z - foot.min.z < 2.f);
+		CHECK(foot.max.y - foot.min.y > 0.03f);
+		CHECK(foot.min.y > -0.05f);
+	}
+	CHECK(errors.GetCount() == 0);
 }

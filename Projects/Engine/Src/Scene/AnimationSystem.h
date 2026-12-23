@@ -1,0 +1,88 @@
+#pragma once
+
+#include "ECS/System.h"
+#include "Render/AnimationClip.h"
+#include "Render/Skeleton.h"
+
+#include <set>
+#include <string>
+#include <vector>
+
+namespace RS
+{
+	struct AnimatorComponent;
+
+	struct AnimationParams
+	{
+		bool	loop = true;
+		float	speed = 1.f;		// Multiplied with that of the Animator. Below 0: from the end to the start.
+		bool	restart = false;	// Also if it is the one that plays.
+	};
+
+	// Where the joints of an entity with an Animator are in this frame. Not of a mesh without a skeleton. Written by the
+	// AnimationSystem; do not edit it.
+	struct SkeletalPoseComponent
+	{
+		std::shared_ptr<const Skeleton>	pSkeleton;
+		std::vector<JointPose>			joints;		// Relative to their parents.
+		std::vector<glm::mat4>			matrices;	// From each joint to the entity.
+	};
+
+	// What an Animator plays. Only the AnimationSystem uses it.
+	struct AnimatorStateComponent
+	{
+		std::string							start;				// AnimatorComponent::animation that was used.
+		std::string							animation;			// That was asked for.
+		std::shared_ptr<const AnimationSet>	pSet;				// Keeps 'pClip' alive.
+		const AnimationClip*				pClip = nullptr;	// Null: the bind pose.
+		std::shared_ptr<const Skeleton>		pSkeleton;
+		std::vector<uint32>					skeletonJoints;		// AnimationClip::FindJoints.
+		float								time = 0.f;			// Seconds, in the clip.
+		float								speed = 1.f;
+		bool								loop = true;
+		bool								isRunning = false;
+		bool								isFinished = false;
+		bool								isNew = true;		// Its first pose was not shown yet.
+		bool								isPreview = true;	// Made while editing: play starts over.
+	};
+
+	/*
+		Plays the animations of entities with an Animator and a skinned Mesh (Scene/Components.h). For systems:
+
+			AnimationSystem::Play(context, soldier, "Walk");							// Again in every update is fine.
+			AnimationSystem::Play(context, soldier, "Die", { .loop = false });			// Stays in its last pose.
+			if (AnimationSystem::IsFinished(context, soldier)) ...
+			glm::mat4 hand = AnimationSystem::GetJointMatrix(context, soldier, "hand.R");
+
+		Call Play in the Default phase or earlier, and it is seen in the same frame. Poses are made once per frame, for the
+		picture: rules in fixed updates should not depend on where a joint is. While a level is edited, entities show the first
+		pose of their animation.
+	*/
+	class AnimationSystem : public ECS::System
+	{
+	public:
+		const char* GetName() const override { return "Animation"; }
+		// Registered before the TransformSystem: what hangs on a joint needs the pose.
+		ECS::SystemPhase GetPhase() const override { return ECS::SystemPhase::Transform; }
+		bool RunsWhileEditing() const override { return true; }
+		void Update(const ECS::SystemContext& context) override;
+
+		// Does nothing but change the parameters if the animation plays already, or has ended. Returns false (and logs why, once)
+		// if there is no such animation, and goes on with what it plays. Also false without an Animator.
+		static bool Play(const ECS::SystemContext& context, ECS::Entity entity, const std::string& animation, const AnimationParams& params = {});
+		// Whether an animation that does not loop has come to its end.
+		static bool IsFinished(const ECS::SystemContext& context, ECS::Entity entity);
+		// The name of what it plays, or played last. Empty: nothing.
+		static std::string GetAnimation(const ECS::SystemContext& context, ECS::Entity entity);
+		// The joint in the world, as of the last pose. That of the entity if there is no such joint.
+		static glm::mat4 GetJointMatrix(const ECS::SystemContext& context, ECS::Entity entity, const std::string& joint);
+
+	private:
+		// The entity's state, up to date with its components. Null without an Animator.
+		AnimatorStateComponent* Prepare(ECS::Registry& registry, ECS::Entity entity, bool isPreview);
+		bool Start(const ECS::Registry& registry, ECS::Entity entity, AnimatorStateComponent& state, const std::string& animation, const AnimationParams& params);
+		void LogOnce(const std::string& message);
+
+		std::set<std::string> m_Logged;
+	};
+}

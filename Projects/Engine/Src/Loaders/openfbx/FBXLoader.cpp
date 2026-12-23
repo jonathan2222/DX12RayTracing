@@ -517,6 +517,8 @@ std::shared_ptr<AnimationSet> RS::FBXLoader::LoadAnimations(const std::string& p
 	const JointNodes joints = CollectJoints(*pScene);
 	const glm::dmat4 conversion = GetConversion(*pScene);
 	auto pSet = std::make_shared<AnimationSet>();
+	if (HasSkin(*pScene) && joints.nodes.size() <= Skeleton::MaxJoints)
+		pSet->pSkeleton = SkinnedScene(*pScene, path).MakeSkeleton();
 	for (int i = 0; i < pScene->getAnimationStackCount(); ++i)
 	{
 		AnimationClip clip = MakeClip(*pScene->getAnimationStack(i), joints, conversion, path);

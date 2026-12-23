@@ -86,6 +86,17 @@ namespace RS
 		bool		visible = true;
 	};
 
+	// Plays the animations of the entity's skinned mesh (Scene/AnimationSystem.h). Without one the mesh is in its bind pose.
+	struct AnimatorComponent
+	{
+		std::string	animation;						// By its name in the file. It is played first. Empty: the bind pose.
+		std::vector<std::string> animationFiles;	// More FBX files with animations, for the same joint names. The mesh's
+													// file is searched first.
+		float		speed = 1.f;					// Of all its animations. Below 0: backwards.
+		bool		loop = true;					// Of 'animation'.
+		bool		playOnStart = true;				// Else it waits in the first pose of 'animation'.
+	};
+
 	enum class LightType : uint8 { Directional, Point, Spot };
 
 	// Lights the meshes of the level (Scene/Lighting.h). It shines along the entity's -Z axis, as a camera looks. Only in

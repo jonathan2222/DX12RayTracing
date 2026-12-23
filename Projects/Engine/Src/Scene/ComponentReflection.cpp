@@ -109,6 +109,14 @@ namespace RS
 			.Field("Cast Shadows", &MeshComponent::castShadows)
 			.Field("Visible", &MeshComponent::visible);
 
+		Register<AnimatorComponent>("Animator")
+			.Field("Animation", &AnimatorComponent::animation).Tooltip("The name of an animation in the file of the mesh, or in one of the Animation Files.")
+			.Asset("Animation Files", &AnimatorComponent::animationFiles, AssetKind::Mesh)
+				.Tooltip("More FBX files with animations. Their joints need the same names as those of the mesh.")
+			.Field("Speed", &AnimatorComponent::speed, FieldHint::None, 0.01f).Tooltip("2: twice as fast. Below 0: backwards.")
+			.Field("Loop", &AnimatorComponent::loop)
+			.Field("Play On Start", &AnimatorComponent::playOnStart).Tooltip("Or else it waits in the first pose.");
+
 		Register<LightComponent>("Light")
 			.Enum("Type", &LightComponent::type, { {"Directional", LightType::Directional}, {"Point", LightType::Point}, {"Spot", LightType::Spot} })
 				.Tooltip("Directional: like the sun, the same everywhere.\nPoint: in every direction, like a bulb.\nSpot: a cone.\nIt shines away from the blue arrow, as a camera looks.")
