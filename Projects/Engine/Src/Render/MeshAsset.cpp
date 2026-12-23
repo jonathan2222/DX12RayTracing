@@ -26,6 +26,22 @@ namespace RS
 			RS_LOG_ERROR("Mesh '{}' has {} positions but {} attributes.", name, positions.size(), attributes.size());
 			return false;
 		}
+		if (IsSkinned() ? skin.size() != positions.size() : !skin.empty())
+		{
+			RS_LOG_ERROR("Mesh '{}' has {} positions but {} skin weights, {} a skeleton.", name, positions.size(), skin.size(), IsSkinned() ? "with" : "without");
+			return false;
+		}
+		for (const SkinVertex& vertex : skin)
+		{
+			for (uint8 joint : vertex.joints)
+			{
+				if (joint >= pSkeleton->joints.size())
+				{
+					RS_LOG_ERROR("Mesh '{}' has weights for the joint {}, but only {} joints.", name, joint, pSkeleton->joints.size());
+					return false;
+				}
+			}
+		}
 		if (indices.size() % 3 != 0)
 		{
 			RS_LOG_ERROR("Mesh '{}' has {} indices, which is not a list of triangles.", name, indices.size());
@@ -48,6 +64,16 @@ namespace RS
 		{
 			boundsMin = glm::min(boundsMin, position);
 			boundsMax = glm::max(boundsMax, position);
+		}
+		jointBounds.assign(IsSkinned() ? pSkeleton->joints.size() : 0, Bounds());
+		for (size_t i = 0; i < skin.size(); ++i)
+		{
+			for (uint32 influence = 0; influence < SkinVertex::MaxInfluences; ++influence)
+			{
+				const uint8 joint = skin[i].joints[influence];
+				if (skin[i].weights[influence] > 0)
+					jointBounds[joint].Add(glm::vec3(pSkeleton->joints[joint].inverseBind * glm::vec4(positions[i], 1.f)));
+			}
 		}
 		ComputeTangents();
 		return true;
@@ -87,23 +113,27 @@ namespace RS
 		}
 	}
 
-	MeshAsset MeshAsset::FromTriangles(const std::string& name, const std::vector<glm::vec3>& positions, const std::vector<MeshAttribute>& attributes)
+	MeshAsset MeshAsset::FromTriangles(const std::string& name, const std::vector<glm::vec3>& positions, const std::vector<MeshAttribute>& attributes,
+		const std::vector<SkinVertex>& skin)
 	{
 		RS_ASSERT(positions.size() == attributes.size(), "MeshAsset::FromTriangles: the streams have different sizes.");
+		RS_ASSERT(skin.empty() || skin.size() == positions.size(), "MeshAsset::FromTriangles: the streams have different sizes.");
 
 		// Bitwise equal vertices are the same vertex.
 		struct Key
 		{
 			float values[8];
-			bool operator==(const Key& other) const { return memcmp(values, other.values, sizeof(values)) == 0; }
+			SkinVertex skin;
+			bool operator==(const Key& other) const { return memcmp(this, &other, sizeof(Key)) == 0; }
 		};
+		static_assert(sizeof(Key) == 40, "Padding would make equal keys different.");
 		struct KeyHash
 		{
 			size_t operator()(const Key& key) const
 			{
 				size_t hash = 1469598103934665603ull;
-				const uint8* pBytes = (const uint8*)key.values;
-				for (size_t i = 0; i < sizeof(key.values); ++i)
+				const uint8* pBytes = (const uint8*)&key;
+				for (size_t i = 0; i < sizeof(Key); ++i)
 					hash = (hash ^ pBytes[i]) * 1099511628211ull;
 				return hash;
 			}
@@ -118,12 +148,14 @@ namespace RS
 		{
 			const glm::vec3& p = positions[i];
 			const MeshAttribute& a = attributes[i];
-			const Key key = { { p.x, p.y, p.z, a.normal.x, a.normal.y, a.normal.z, a.uv.x, a.uv.y } };
+			const Key key = { { p.x, p.y, p.z, a.normal.x, a.normal.y, a.normal.z, a.uv.x, a.uv.y }, skin.empty() ? SkinVertex() : skin[i] };
 			auto [it, inserted] = unique.try_emplace(key, (uint32)mesh.positions.size());
 			if (inserted)
 			{
 				mesh.positions.push_back(p);
 				mesh.attributes.push_back(a);
+				if (!skin.empty())
+					mesh.skin.push_back(skin[i]);
 			}
 			mesh.indices.push_back(it->second);
 		}
@@ -134,6 +166,17 @@ namespace RS
 	{
 		static const std::vector<std::string> s_Names = { "@Cube", "@Sphere", "@Plane" };
 		return s_Names;
+	}
+
+	std::optional<bool> MeshAsset::FindFile(const std::string& path)
+	{
+		for (const bool isInternal : { false, true })
+		{
+			if (std::filesystem::exists(Engine::GetDataFilePath(isInternal) + RS_MODEL_PATH + path))
+				return isInternal;
+		}
+		RS_LOG_ERROR("Mesh file '{}' was not found in the Models folder of the application or the engine.", path);
+		return std::nullopt;
 	}
 
 	std::shared_ptr<MeshAsset> MeshAsset::Load(const std::string& path)
@@ -153,15 +196,10 @@ namespace RS
 		}
 		else
 		{
-			// The application's models first, then the engine's.
-			const bool inProject = std::filesystem::exists(Engine::GetDataFilePath(false) + RS_MODEL_PATH + path);
-			const bool inEngine = !inProject && std::filesystem::exists(Engine::GetDataFilePath(true) + RS_MODEL_PATH + path);
-			if (!inProject && !inEngine)
-			{
-				RS_LOG_ERROR("Mesh file '{}' was not found in the Models folder of the application or the engine.", path);
+			const std::optional<bool> isInternal = FindFile(path);
+			if (!isInternal)
 				return nullptr;
-			}
-			std::unique_ptr<Mesh> pLoaded(FBXLoader::Load(path, inEngine));
+			std::unique_ptr<Mesh> pLoaded(FBXLoader::Load(path, *isInternal));
 			if (!pLoaded || pLoaded->vertices.empty())
 			{
 				RS_LOG_ERROR("Mesh file '{}' could not be loaded.", path);
@@ -176,7 +214,8 @@ namespace RS
 				attributes[i].normal = { v.normal.x, v.normal.y, v.normal.z };
 				attributes[i].uv = { v.uv.x, v.uv.y };
 			}
-			*pMesh = FromTriangles(path, positions, attributes);
+			*pMesh = FromTriangles(path, positions, attributes, pLoaded->skin);
+			pMesh->pSkeleton = pLoaded->pSkeleton;
 			// An index for each vertex that was loaded, in the same order: the parts are ranges of indices.
 			for (const Mesh::Part& part : pLoaded->parts)
 			{

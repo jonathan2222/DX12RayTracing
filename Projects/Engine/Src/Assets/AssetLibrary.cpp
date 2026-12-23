@@ -5,6 +5,7 @@
 #include "Core/Engine.h"
 #include "Physics/ColliderGeometry.h"
 #include "Profiler/Profiler.h"
+#include "Render/AnimationClip.h"
 #include "Render/Material.h"
 #include "Render/Renderer.h"
 #include "Scene/LevelSerializer.h"
@@ -131,6 +132,7 @@ namespace RS
 		case AssetKind::Mesh:
 			Renderer::Get()->GetMeshes().Reload(asset.name);
 			ColliderMeshes::Reload(asset.name);
+			Animations::Reload(asset.name);
 			break;
 		case AssetKind::Font:
 			Renderer::Get()->GetFonts().Clear(); // One texture has the letters of all fonts.

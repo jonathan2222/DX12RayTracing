@@ -101,13 +101,19 @@ The skinned buffers have the layouts of `Mesh Positions` and `Mesh Attributes`. 
 
 Each part is tested in Debug, Release and Production before the next one starts.
 
-### 1. Loading
+### 1. Loading (done, December 2026)
 - `FBXLoader` returns skeleton, skin and animations. Vertices are only merged when their weights are equal too.
 - A mesh without a skin, in a file that has a skeleton, follows the joint it hangs on with full weight.
 - An animation cache by path, cleared by `Assets::Reload`.
 - Copy the soldier's FBX to `Assets/Models`.
 
 **Tests:** the soldier's joints, parents and animation names and lengths. Weights add up to 1. The bind pose gives back the vertices. The first pose of Idle has the size of `WW1Soldier_LowPoly_Static.fbx`. All existing models load as before.
+
+**Built:** `Render/Skeleton.*`, `Render/AnimationClip.*` (`Animations::Get(file)`), and the skin in `MeshAsset`. The soldier's mesh, or its animations, load in about 50 ms in Release.
+- The empty nodes below a joint are joints too: Blender's empties are often places to hold things.
+- The length of an animation is that of its keys, not what the file says about its takes.
+- OpenFBX skips skins when it is told to skip blend shapes, so it reads those too.
+- The soldier's materials are in the order gear, rifle, head, uniform. In the static file the rifle is first. Mind this when the level changes to the skinned one.
 
 ### 2. Poses and the Animator
 - Sampling, blending, `AnimatorComponent`, `AnimationSystem`, registration in `SystemRegistry` and `ComponentReflection`.
