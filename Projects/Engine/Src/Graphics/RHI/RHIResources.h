@@ -301,6 +301,8 @@ namespace RS::RHI
 			auto pScratch = device->CreateBuffer(RHI::BufferDesc::RawBuffer("Scratch", sizes.scratchSize, true));
 			context->BuildAccelerationStructure(inputs, *pBlas, *pScratch);
 
+		Triangles that only move are cheaper to update than to build again (UpdateAccelerationStructure).
+
 		Needs Capabilities::supportsRaytracing; RayQuery in shaders needs Capabilities::supportsInlineRaytracing.
 	*/
 	enum class AccelerationStructureType : uint32
@@ -314,6 +316,7 @@ namespace RS::RHI
 		None			= 0,
 		PreferFastTrace	= 1 << 0,	// Slower build, faster rays. Good for structures that are built once.
 		PreferFastBuild	= 1 << 1,	// Faster build, slower rays. Good for structures that are rebuilt every frame.
+		AllowUpdate		= 1 << 2,	// Can be the source of CommandContext::UpdateAccelerationStructure. Takes more memory.
 	};
 	RS_RHI_FLAG_OPERATORS(AccelerationStructureFlags);
 
@@ -345,6 +348,7 @@ namespace RS::RHI
 	{
 		uint64 resultSize = 0;		// Bytes of the acceleration structure buffer.
 		uint64 scratchSize = 0;		// Bytes of the temporary UnorderedAccess buffer the build needs.
+		uint64 updateScratchSize = 0;	// The same for an update. 0 without AllowUpdate.
 	};
 
 	// One instance in a top level structure, as the GPU reads it (64 bytes). Can also be written by a shader.

@@ -416,6 +416,8 @@ namespace RS::DX12
 			d.Flags |= D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
 		if (HasAnyFlag(inputs.flags, RHI::AccelerationStructureFlags::PreferFastBuild))
 			d.Flags |= D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD;
+		if (HasAnyFlag(inputs.flags, RHI::AccelerationStructureFlags::AllowUpdate))
+			d.Flags |= D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE;
 
 		if (inputs.type == RHI::AccelerationStructureType::TopLevel)
 		{

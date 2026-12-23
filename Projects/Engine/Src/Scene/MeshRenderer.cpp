@@ -93,6 +93,7 @@ namespace RS
 		constexpr uint32 NoRaytracingInstance = ~0u;
 		constexpr uint32 MaxBottomLevelBuildsPerFrame = 32;
 		constexpr uint64 BottomLevelUnusedLifetime = 600;	// Extracts. Then the BLAS of a mesh no longer drawn is freed.
+		constexpr uint64 SkinnedUnusedLifetime = 60;		// The same for animated entities. Theirs are larger, and one each.
 		constexpr uint64 StructureAlignment = 256;
 		uint64 AlignStructure(uint64 size) { return (size + StructureAlignment - 1) & ~(StructureAlignment - 1); }
 
@@ -171,6 +172,27 @@ namespace RS
 			return mesh.pSkeleton && pose.matrices.size() == mesh.pSkeleton->joints.size();
 		}
 
+		// All submeshes of an animated mesh, with the vertices from 'vertexOffset'.
+		RHI::AccelerationStructureInputs MakeSkinnedStructureInputs(const MeshGpuInfo& mesh, RHI::Buffer* pPositions, uint32 vertexOffset, RHI::Buffer* pIndices)
+		{
+			RHI::AccelerationStructureInputs inputs;
+			inputs.type = RHI::AccelerationStructureType::BottomLevel;
+			inputs.flags = RHI::AccelerationStructureFlags::PreferFastTrace | RHI::AccelerationStructureFlags::AllowUpdate; // Built once per mesh.
+			for (const Submesh& submesh : mesh.submeshes)
+			{
+				RHI::RaytracingTriangles triangles;
+				triangles.pVertices = pPositions;
+				triangles.vertexOffset = (uint64)vertexOffset * sizeof(glm::vec3);
+				triangles.vertexStride = sizeof(glm::vec3);
+				triangles.vertexCount = mesh.vertexCount;
+				triangles.pIndices = pIndices;
+				triangles.indexOffset = ((uint64)mesh.indexOffset + submesh.indexOffset) * sizeof(uint32);
+				triangles.indexCount = submesh.indexCount;
+				inputs.triangles.push_back(triangles);
+			}
+			return inputs;
+		}
+
 		// Around the posed mesh: the boxes of the joints together always contain it.
 		Bounds GetPosedBounds(const MeshGpuInfo& mesh, const SkeletalPoseComponent& pose)
 		{
@@ -226,6 +248,11 @@ namespace RS
 			std::shared_ptr<const MeshGpuInfo> pMesh;
 			uint32 firstJoint = 0;		// In 'joints'.
 			uint32 skinnedOffset = 0;	// In the skinned buffers, in vertices.
+			ECS::Entity entity;
+			uint32 firstBatch = 0;
+			bool castShadows = true;
+			RHI::Ref<RHI::Buffer> pStructure;	// Its BLAS, if it is updated in this frame.
+			RHI::Ref<RHI::Buffer> pBindPose;	// What it is updated from.
 		};
 		std::vector<Skinning> skinnings;
 		std::vector<GpuJointMatrix> joints;
@@ -244,6 +271,7 @@ namespace RS
 		};
 		std::vector<BottomLevelBuild> bottomLevelBuilds;
 		uint64 bottomLevelScratchSize = 0;
+		uint64 skinnedScratchSize = 0;		// Of the largest: they are updated one after the other. 0: none is.
 		std::vector<RHI::Ref<RHI::Buffer>> usedBottomLevel;	// Each BLAS the TLAS points to, once.
 	};
 
@@ -380,6 +408,7 @@ namespace RS
 		m_pRaytracedDepthPipeline.reset();
 		m_pRaytracingPipeline.reset();
 		m_BottomLevel.clear();
+		m_SkinnedBottomLevel.clear();
 	}
 
 	std::shared_ptr<const MeshDrawList> MeshRenderer::Extract(RenderGraph& graph, const Level& level, const glm::mat4& viewProjection,
@@ -398,6 +427,7 @@ namespace RS
 		m_LastMeshCount = 0;
 		m_LastBatchCount = 0;
 		m_LastSkinnedMeshCount = 0;
+		m_LastStructureUpdateCount = 0;
 		m_LastLightCount = 0;
 		m_LastRaytracingInstanceCount = 0;
 		++m_ExtractCount;
@@ -418,6 +448,8 @@ namespace RS
 			uint32 count = 0;
 			uint32 firstBatch = 0;
 			const SkeletalPoseComponent* pPose = nullptr;	// Of one animated entity. Its vertices are not shared.
+			ECS::Entity entity;			// Only of an animated one, as is the next.
+			bool castShadows = true;
 		};
 		struct Entry
 		{
@@ -426,6 +458,7 @@ namespace RS
 			uint32 group;
 			bool castShadows;
 			const SkeletalPoseComponent* pPose;	// Null: not animated.
+			ECS::Entity entity;
 		};
 		constexpr uint32 NoGroup = ~0u;
 		static const glm::mat4 s_Identity(1.f);
@@ -541,7 +574,7 @@ namespace RS
 						const WorldTransformComponent* pWorld = registry.TryGet<WorldTransformComponent>(entity);
 						const RenderTransformComponent* pRender = registry.TryGet<RenderTransformComponent>(entity);
 						entries.push_back(Entry{ pRender ? &pRender->matrix : pWorld ? &pWorld->matrix : &s_Identity, mesh.color, group, mesh.castShadows,
-							registry.TryGet<SkeletalPoseComponent>(entity) });
+							registry.TryGet<SkeletalPoseComponent>(entity), entity });
 					}
 				}
 			});
@@ -558,6 +591,8 @@ namespace RS
 					Group skinned = groups[entry.group];
 					skinned.count = 0;
 					skinned.pPose = entry.pPose;
+					skinned.entity = entry.entity;
+					skinned.castShadows = entry.castShadows;
 					entry.group = (uint32)groups.size();
 					skinnedGroups.push_back(entry.group);
 					groups.push_back(std::move(skinned));
@@ -587,7 +622,7 @@ namespace RS
 			if (group.pPose)
 			{
 				skinnedOffset = pData->skinnedVertexCount;
-				pData->skinnings.push_back({ group.pMesh, (uint32)pData->joints.size(), skinnedOffset });
+				pData->skinnings.push_back({ group.pMesh, (uint32)pData->joints.size(), skinnedOffset, group.entity, group.firstBatch, group.castShadows });
 				pData->skinnedVertexCount += mesh.vertexCount;
 				pData->joints.resize(pData->joints.size() + mesh.pSkeleton->joints.size());
 				if (const Bounds posed = GetPosedBounds(mesh, *group.pPose); !posed.IsEmpty())
@@ -684,6 +719,7 @@ namespace RS
 		if (pData->raytracing)
 		{
 			PrepareBottomLevel(list, *pData);
+			PrepareSkinnedBottomLevel(list, *pData);
 			list.raytracingInstanceCount = pData->raytracingInstanceCount;
 			m_LastRaytracingInstanceCount = pData->raytracingInstanceCount;
 		}
@@ -722,7 +758,7 @@ namespace RS
 			GpuRaytracingBatch& gpuBatch = data.raytracingBatches[i];
 			gpuBatch = GpuRaytracingBatch{ { 0, 0 }, NoRaytracingInstance, 0 };
 			if (batch.skinnedOffset != MeshDrawList::Batch::NotSkinned)
-				continue; // The shadow of the shared, bind pose would fall on the mesh itself.
+				continue; // See PrepareSkinnedBottomLevel.
 			const MeshGpuInfo& mesh = *batch.pMesh;
 			if (!mesh.uploaded.load(std::memory_order_acquire))
 				continue; // Built once its geometry is in the buffers.
@@ -775,6 +811,69 @@ namespace RS
 
 		// Free the structures of meshes that were not drawn for a while. The RHI keeps them until the GPU is done.
 		std::erase_if(m_BottomLevel, [&](const auto& entry) { return m_ExtractCount - entry.second.lastUsed > BottomLevelUnusedLifetime; });
+	}
+
+	void MeshRenderer::PrepareSkinnedBottomLevel(MeshDrawList& list, MeshUploadData& data)
+	{
+		RHI::Device* pDevice = RHI::GetDevice();
+		const auto createStructure = [&](const MeshGpuInfo& mesh, const char* pWhat, uint64 size)
+			{
+				return pDevice->CreateBuffer(RHI::BufferDesc::AccelerationStructure(std::format("BLAS {} ({})", mesh.name, pWhat), size));
+			};
+		for (MeshUploadData::Skinning& skinning : data.skinnings)
+		{
+			const MeshGpuInfo& mesh = *skinning.pMesh;
+			if (!skinning.castShadows || !mesh.uploaded.load(std::memory_order_acquire))
+				continue;
+
+			// The mesh in its bind pose, built once.
+			auto it = m_BottomLevel.find(BottomLevelKey{ &mesh, AllSubmeshes });
+			if (it == m_BottomLevel.end())
+			{
+				MeshUploadData::BottomLevelBuild build;
+				build.inputs = MakeSkinnedStructureInputs(mesh, list.pPositions.get(), mesh.vertexOffset, list.pIndices.get());
+				const RHI::AccelerationStructureSizes sizes = pDevice->GetAccelerationStructureSizes(build.inputs);
+				if (sizes.resultSize > 0)
+					build.pStructure = createStructure(mesh, "Bind Pose", sizes.resultSize);
+				if (build.pStructure)
+				{
+					build.scratchOffset = data.bottomLevelScratchSize;
+					data.bottomLevelScratchSize += AlignStructure(sizes.scratchSize);
+					data.bottomLevelBuilds.push_back(build);
+				}
+				it = m_BottomLevel.emplace(BottomLevelKey{ &mesh, AllSubmeshes }, BottomLevel{ skinning.pMesh, build.pStructure, 0, sizes.updateScratchSize }).first;
+			}
+			BottomLevel& bindPose = it->second;
+			bindPose.lastUsed = m_ExtractCount;
+			if (!bindPose.pStructure)
+				continue;
+
+			SkinnedBottomLevel& bottomLevel = m_SkinnedBottomLevel[skinning.entity];
+			if (bottomLevel.pMesh != skinning.pMesh)
+				bottomLevel = SkinnedBottomLevel{ skinning.pMesh, createStructure(mesh, "Skinned", bindPose.pStructure->GetSize()) };
+			bottomLevel.lastUsed = m_ExtractCount;
+			if (!bottomLevel.pStructure)
+				continue;
+			list.skinnedStructures.push_back(bottomLevel.pStructure);
+			data.usedBottomLevel.push_back(bottomLevel.pStructure);
+
+			// Most poses are new. Not when the game is paused, or in the editor.
+			const glm::vec4* pRows = data.joints[skinning.firstJoint].rows;
+			const size_t rowCount = mesh.pSkeleton->joints.size() * 3;
+			if (!std::equal(bottomLevel.joints.begin(), bottomLevel.joints.end(), pRows, pRows + rowCount))
+			{
+				bottomLevel.joints.assign(pRows, pRows + rowCount);
+				skinning.pStructure = bottomLevel.pStructure;
+				skinning.pBindPose = bindPose.pStructure;
+				++m_LastStructureUpdateCount;
+				data.skinnedScratchSize = std::max(data.skinnedScratchSize, bindPose.updateScratchSize);
+			}
+
+			// The structure has all submeshes, so only the first batch of the entity puts it in the TLAS.
+			const uint64 address = bottomLevel.pStructure->GetGPUAddress();
+			data.raytracingBatches[skinning.firstBatch] = GpuRaytracingBatch{ { (uint32)address, (uint32)(address >> 32) }, data.raytracingInstanceCount++, 0 };
+		}
+		std::erase_if(m_SkinnedBottomLevel, [&](const auto& entry) { return m_ExtractCount - entry.second.lastUsed > SkinnedUnusedLifetime; });
 	}
 
 	void MeshRenderer::AddPasses(RenderGraph& graph, const std::vector<std::shared_ptr<MeshDrawList>>& lists, std::shared_ptr<const MeshUploadData> pData)
@@ -933,6 +1032,33 @@ namespace RS
 						ctx->BuildAccelerationStructure(build.inputs, *build.pStructure, scratch, build.scratchOffset);
 				});
 		}
+		if (pData->skinnedScratchSize > 0)
+		{
+			struct SkinnedPassData { RGBuffer positions, scratch; };
+			graph.AddPass<SkinnedPassData>("Mesh Skinned BLAS", RGQueue::AsyncCompute,
+				[&](RGBuilder& builder, SkinnedPassData& data)
+				{
+					data.positions = builder.Read(list.skinnedPositions, RHI::ResourceState::NonPixelShaderResource);
+					builder.Read(list.pIndices, RHI::ResourceState::NonPixelShaderResource);
+					data.scratch = builder.Write(builder.Create(RHI::BufferDesc::RawBuffer("Mesh Skinned BLAS Scratch", RoundUpCount(pData->skinnedScratchSize), true)));
+					for (const MeshUploadData::Skinning& skinning : pData->skinnings)
+					{
+						if (!skinning.pStructure)
+							continue;
+						builder.ReadAccelerationStructure(skinning.pBindPose);
+						builder.BuildAccelerationStructure(skinning.pStructure);
+					}
+				},
+				[pData, pIndices = list.pIndices](const SkinnedPassData& data, RGContext& ctx)
+				{
+					for (const MeshUploadData::Skinning& skinning : pData->skinnings)
+					{
+						if (skinning.pStructure)
+							ctx->UpdateAccelerationStructure(MakeSkinnedStructureInputs(*skinning.pMesh, &ctx.Get(data.positions), skinning.skinnedOffset, pIndices.get()),
+								*skinning.pBindPose, *skinning.pStructure, ctx.Get(data.scratch));
+					}
+				});
+		}
 		if (pData->raytracingInstanceCount == 0)
 			return; // No mesh has a structure yet: the shader traces against an empty scene.
 
@@ -1058,7 +1184,12 @@ namespace RS
 			builder.Read(list.skinnedAttributes);
 		}
 		if (list.scene.IsValid())
+		{
 			builder.ReadAccelerationStructure(list.scene);
+			// The rays go through them. Declared, so a later pass that builds them again waits for these draws.
+			for (const RHI::Ref<RHI::Buffer>& pStructure : list.skinnedStructures)
+				builder.ReadAccelerationStructure(pStructure);
+		}
 		std::vector<const RHI::Texture*> seen;
 		for (const MeshDrawList::Batch& batch : list.batches)
 		{

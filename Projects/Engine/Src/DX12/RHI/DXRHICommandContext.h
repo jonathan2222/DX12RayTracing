@@ -91,6 +91,7 @@ namespace RS::DX12
 
 		// Ray tracing
 		void BuildAccelerationStructure(const RHI::AccelerationStructureInputs& inputs, RHI::Buffer& dest, RHI::Buffer& scratch, uint64 scratchOffset = 0) override;
+		void UpdateAccelerationStructure(const RHI::AccelerationStructureInputs& inputs, RHI::Buffer& source, RHI::Buffer& dest, RHI::Buffer& scratch, uint64 scratchOffset = 0) override;
 
 		// Queries
 		void BeginQuery(RHI::QueryHeap& heap, uint32 index) override;
@@ -115,6 +116,8 @@ namespace RS::DX12
 		void MarkFinished() { m_IsFinished = true; m_pContext = nullptr; }
 
 	private:
+		// An update of 'pSource', or a build without it.
+		void WriteAccelerationStructure(const RHI::AccelerationStructureInputs& inputs, RHI::Buffer* pSource, RHI::Buffer& dest, RHI::Buffer& scratch, uint64 scratchOffset);
 		bool CheckOpen(const char* pFunction) const;
 		// Bit masks of RHI::QueueType for CheckQueue.
 		static constexpr uint32 QueueGraphics = 1u << (uint32)RHI::QueueType::Graphics;

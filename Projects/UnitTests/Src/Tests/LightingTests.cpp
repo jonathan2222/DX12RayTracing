@@ -1,11 +1,14 @@
 #include "Catch2/catch_amalgamated.hpp"
 
 #include "TestEnvironment.h"
+#include "Core/Console.h"
 #include "Core/Engine.h"
 #include "Core/Remote/RemoteControl.h"
+#include "Render/AnimationClip.h"
 #include "Render/Material.h"
 #include "Render/MeshAsset.h"
 #include "Render/Renderer.h"
+#include "Scene/AnimationSystem.h"
 #include "Scene/ComponentReflection.h"
 #include "Scene/Level.h"
 #include "Scene/LevelSerializer.h"
@@ -15,6 +18,7 @@
 #include "Scene/Systems.h"
 
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtx/quaternion.hpp>
 #include <nlohmann/json.hpp>
 
 #include <process.h>
@@ -326,7 +330,7 @@ namespace
 	class LitScene
 	{
 	public:
-		static constexpr uint32 Size = 32;
+		static constexpr uint32 Size = 64;	// A row of the readback has 256 bytes.
 
 		explicit LitScene(RHI::Device* pDevice)
 			: m_Level("Lit")
@@ -542,6 +546,139 @@ TEST_CASE("Every light casts shadows", "[gpu][Lighting][renderer]")
 		CHECK(scene.At(-1.5f).b > 60);
 	}
 	Renderer::Get()->Release();
+	CHECK(errors.GetCount() == 0);
+}
+
+namespace
+{
+	// The bind pose, with the left arm turned so that the hand is in 'direction' from the shoulder.
+	AnimationClip MakeArmClip(const Skeleton& skeleton, const std::string& name, const glm::vec3& direction)
+	{
+		AnimationClip clip;
+		clip.name = name;
+		clip.length = 1.f;
+		clip.poseCount = 1;
+		clip.joints = { "upper_arm.L" };
+		const uint32 arm = skeleton.Find("upper_arm.L"), hand = skeleton.Find("hand.L");
+		REQUIRE(arm != Skeleton::NoJoint);
+		REQUIRE(hand != Skeleton::NoJoint);
+		std::vector<JointPose> pose = skeleton.GetBindPose();
+		const std::vector<glm::mat4> matrices = skeleton.GetModelMatrices(pose);
+		const auto getRotation = [&](uint32 joint) { return DecomposeTransform(matrices[joint]).pose.rotation; };
+		const glm::vec3 now = glm::normalize(glm::vec3(matrices[hand][3] - matrices[arm][3]));
+		pose[arm].pose.rotation = glm::inverse(getRotation(skeleton.joints[arm].parent)) * glm::rotation(now, glm::normalize(direction)) * getRotation(arm);
+		clip.poses = { pose[arm] };
+		return clip;
+	}
+}
+
+TEST_CASE("The shadow of an animated mesh moves with it", "[gpu][animation][Lighting][renderer]")
+{
+	REQUIRE_TEST_DEVICE(pDevice);
+	if (!pDevice->GetCapabilities().supportsInlineRaytracing)
+		SKIP("The GPU has no inline ray tracing.");
+	const char* const file = "WW1Soldier_LowPoly.fbx";
+	const std::shared_ptr<const AnimationSet> pSoldier = Animations::Get(file);
+	REQUIRE(pSoldier);
+	REQUIRE(pSoldier->pSkeleton);
+	Test::ErrorLogCounter errors;
+	auto pArms = std::make_shared<AnimationSet>();
+	pArms->clips = { MakeArmClip(*pSoldier->pSkeleton, "Up", { 1.f, 1.f, 0.f }), MakeArmClip(*pSoldier->pSkeleton, "Down", { 0.3f, -1.f, 0.f }) };
+	Animations::Set("@TestArms", pArms);
+	Renderer::Get()->Init(RendererDesc{});
+	{
+		LitScene scene(pDevice);
+		Level& level = scene.GetLevel();
+		scene.AddMesh("@Plane", glm::vec3(0.f), glm::vec3(9.9f, 1.f, 9.9f));
+		const ECS::Entity soldier = scene.AddMesh(file, glm::vec3(0.f, 0.f, -3.f), glm::vec3(2.f));
+		const auto addAnimator = [&](ECS::Entity entity)
+			{
+				AnimatorComponent& animator = level.GetRegistry().Add<AnimatorComponent>(entity);
+				animator.animation = "Up";
+				animator.animationFiles = { "@TestArms" };
+			};
+		addAnimator(soldier);
+		// It shines down and towards +Z: a shadow is as far from what casts it as that is high.
+		AddLight(level, LightType::Directional, glm::vec3(0.f), glm::vec3(-45.f, 180.f, 0.f));
+		scene.Prepare();
+		CHECK(scene.GetMeshes().GetSkinnedStructureCount() == 1);
+		CHECK(scene.GetMeshes().GetLastRaytracingInstanceCount() == 2);	// One for the soldier's four submeshes.
+
+		const auto getShadow = [&]()
+			{
+				const ECS::SystemContext context{ level.GetRegistry(), 0.f, false, &level };
+				const glm::vec3 hand(AnimationSystem::GetJointMatrix(context, soldier, "hand.L")[3]);
+				return glm::vec2(hand.x, hand.z + hand.y);
+			};
+		// The darkest pixel around a point: a hand is smaller than a pixel.
+		const auto getDarkest = [&](const glm::vec2& point)
+			{
+				int darkest = 255;
+				for (int x = -1; x <= 1; ++x)
+				{
+					for (int z = -1; z <= 1; ++z)
+						darkest = std::min(darkest, scene.At(point.x + (float)x * 0.15f, point.y + (float)z * 0.15f).r);
+				}
+				return darkest;
+			};
+		const glm::vec2 raised = getShadow();
+		CAPTURE(raised.x, raised.y);
+		CHECK(getDarkest(raised) < 20);
+
+		level.GetRegistry().Get<AnimatorComponent>(soldier).animation = "Down";
+		scene.Draw();
+		const glm::vec2 lowered = getShadow();
+		CAPTURE(lowered.x, lowered.y);
+		CHECK(glm::distance(raised, lowered) > 1.f);
+		CHECK(scene.GetMeshes().GetLastStructureUpdateCount() == 1);
+		CHECK(getDarkest(raised) > 100);
+		CHECK(getDarkest(lowered) < 20);
+		level.GetRegistry().Get<AnimatorComponent>(soldier).animation = "Up";
+		scene.Draw();
+		CHECK(getDarkest(raised) < 20);
+		scene.Draw(); // The same pose: the structure is kept.
+		CHECK(scene.GetMeshes().GetLastStructureUpdateCount() == 0);
+		CHECK(getDarkest(raised) < 20);
+
+		// Without ray tracing it is drawn, without a shadow.
+		Console::Get()->ExecuteCommand("r.raytracedShadows 0");
+		scene.Draw();
+		CHECK(getDarkest(raised) > 100);
+		CHECK(scene.GetMeshes().GetLastSkinnedMeshCount() == 1);
+		Console::Get()->ExecuteCommand("r.raytracedShadows 1");
+
+		// One that casts no shadow needs no structure.
+		MeshComponent& mesh = level.GetRegistry().Get<MeshComponent>(soldier);
+		mesh.castShadows = false;
+		scene.Draw();
+		CHECK(getDarkest(raised) > 100);
+		CHECK(scene.GetMeshes().GetLastRaytracingInstanceCount() == 1);
+		mesh.castShadows = true;
+
+		// Without its Animator it is an ordinary mesh again, in the bind pose.
+		level.GetRegistry().Remove<AnimatorComponent>(soldier);
+		scene.Draw(0.f, 3);
+		CHECK(getDarkest(raised) > 100);
+		CHECK(scene.GetMeshes().GetLastRaytracingInstanceCount() == 5);
+		addAnimator(soldier);
+		scene.Draw();
+		CHECK(getDarkest(raised) < 20);
+
+		// Gone while the GPU may still draw it: its shadow goes too, and later its structure.
+		MeshRenderer& meshes = const_cast<MeshRenderer&>(scene.GetMeshes());
+		for (int i = 0; i < 3; ++i)
+		{
+			meshes.Extract(Renderer::Get()->GetGraph(), level, glm::mat4(1.f)); // Each frame has its own graph.
+			Renderer::Get()->SubmitFrame();
+		}
+		level.DestroyEntity(soldier);
+		scene.Draw();
+		CHECK(getDarkest(raised) > 100);
+		scene.Draw(0.f, 70);
+		CHECK(scene.GetMeshes().GetSkinnedStructureCount() == 0);
+	}
+	Renderer::Get()->Release();
+	Animations::Set("@TestArms", nullptr);
 	CHECK(errors.GetCount() == 0);
 }
 

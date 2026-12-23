@@ -276,6 +276,8 @@ namespace RS::DX12
 		auto align = [](uint64 size) { return (size + D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT - 1) & ~(uint64)(D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT - 1); };
 		sizes.resultSize = align(std::max<uint64>(info.ResultDataMaxSizeInBytes, 1));
 		sizes.scratchSize = align(std::max<uint64>(info.ScratchDataSizeInBytes, 1));
+		if (HasAnyFlag(inputs.flags, RHI::AccelerationStructureFlags::AllowUpdate))
+			sizes.updateScratchSize = align(std::max<uint64>(info.UpdateScratchDataSizeInBytes, 1));
 		return sizes;
 	}
 

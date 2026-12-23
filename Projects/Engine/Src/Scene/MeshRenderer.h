@@ -40,7 +40,9 @@ namespace RS
 		  mesh is in it, culled or not, so meshes outside the view still cast shadows.
 		- Mesh.rshader traces a ray per pixel towards each light that reaches it and casts shadows. A mesh whose BLAS is not
 		  built yet casts no shadow for a frame or two.
-		- Meshes that are skinned cast no shadow yet: that needs a BLAS per entity (Docs/Plans/18-skeletal-animation.md).
+		- Each animated entity has a BLAS of its own, with all submeshes. A build per entity and frame is too slow, so there is
+		  one of the bind pose per mesh, and "Mesh Skinned BLAS" (async compute) updates it to the pose of each entity. Not
+		  if the pose is the one of the last frame.
 
 			std::shared_ptr<const MeshDrawList> pMeshes = meshRenderer.Extract(graph, level, viewProjection);
 			graph.AddPass("Meshes", RGQueue::Graphics,
@@ -121,6 +123,7 @@ namespace RS
 		RGBuffer skinnedPositions;	// float3 per vertex of the animated meshes, in their space. Invalid without any.
 		RGBuffer skinnedAttributes;	// MeshAttribute.
 		RGBuffer scene;			// Top level acceleration structure for ray traced shadows. Invalid without them.
+		std::vector<RHI::Ref<RHI::Buffer>> skinnedStructures;	// Those in 'scene' that change with the pose.
 		float shadowBias = 0.005f;
 		uint32 raytracingInstanceCount = 0;	// Instances in 'scene'.
 
@@ -163,12 +166,17 @@ namespace RS
 		bool SupportsRaytracedShadows() const { return m_pRaytracingPipeline != nullptr; }
 		uint32 GetLastRaytracingInstanceCount() const { return m_LastRaytracingInstanceCount; }
 		uint32 GetBottomLevelStructureCount() const { return (uint32)m_BottomLevel.size(); }
+		uint32 GetSkinnedStructureCount() const { return (uint32)m_SkinnedBottomLevel.size(); }	// Of animated entities.
+		uint32 GetLastStructureUpdateCount() const { return m_LastStructureUpdateCount; }	// Of those, by the last Extract.
 
 	private:
 		// 'lists' are the views' lists: the same batches, seen differently.
 		void AddPasses(RenderGraph& graph, const std::vector<std::shared_ptr<MeshDrawList>>& lists, std::shared_ptr<const MeshUploadData> pData);
+		static constexpr uint32 AllSubmeshes = ~0u;	// BottomLevelKey::submesh of the bind pose of an animated mesh.
 		// The BLAS of each batch (null if not built yet), queuing builds for meshes that need one.
 		void PrepareBottomLevel(MeshDrawList& list, MeshUploadData& data);
+		// The same for the animated entities.
+		void PrepareSkinnedBottomLevel(MeshDrawList& list, MeshUploadData& data);
 
 		struct BottomLevelKey
 		{
@@ -185,6 +193,14 @@ namespace RS
 			std::shared_ptr<const MeshGpuInfo> pMesh;	// Keeps the key's pointer from being reused while cached.
 			RHI::Ref<RHI::Buffer> pStructure;
 			uint64 lastUsed = 0;						// Extract count.
+			uint64 updateScratchSize = 0;				// Only of a bind pose that animated entities update.
+		};
+		struct SkinnedBottomLevel
+		{
+			std::shared_ptr<const MeshGpuInfo> pMesh;	// What the sizes are for.
+			RHI::Ref<RHI::Buffer> pStructure;			// Null if it could not be made.
+			std::vector<glm::vec4> joints;				// The pose it has: the rows of the matrices, as they are uploaded.
+			uint64 lastUsed = 0;
 		};
 
 	private:
@@ -197,10 +213,12 @@ namespace RS
 		RHI::Ref<RHI::GraphicsPipeline> m_pRaytracedDepthPipeline;
 		RHI::Ref<RHI::ComputePipeline> m_pRaytracingPipeline;	// MeshRaytracingInstances.rshader.
 		std::unordered_map<BottomLevelKey, BottomLevel, BottomLevelKeyHash> m_BottomLevel;
+		std::unordered_map<ECS::Entity, SkinnedBottomLevel> m_SkinnedBottomLevel;
 		uint64 m_ExtractCount = 0;
 		uint32 m_LastMeshCount = 0;
 		uint32 m_LastBatchCount = 0;
 		uint32 m_LastSkinnedMeshCount = 0;
+		uint32 m_LastStructureUpdateCount = 0;
 		uint32 m_LastLightCount = 0;
 		uint32 m_LastRaytracingInstanceCount = 0;
 	};

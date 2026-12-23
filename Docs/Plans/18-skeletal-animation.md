@@ -135,16 +135,29 @@ Each part is tested in Debug, Release and Production before the next one starts.
 
 **Built:** `MeshSkinning.rshader` and the "Mesh Skinning" pass of `MeshRenderer`, and `MeshRegistry::GetSkinBuffer`. Three soldiers take 0.4 ms on the GPU in Release (a laptop), once for all views.
 - The skin has the same vertex offsets as the positions, in a buffer of its own that is made with the first skinned mesh.
-- An animated mesh casts no shadow until part 4. That of the shared structure is in the bind pose, and would fall on the mesh itself.
 - Clicking, framing and outlines in the editor still use the bind pose (part 7).
 - The soldier's file has 24 vertices without a normal. They stay so.
 
-### 4. Shadows
+### 4. Shadows (done, December 2026)
 - A BLAS per animated entity, rebuilt with `PreferFastBuild`. All submeshes in one structure, if it fits the batches; else one per submesh, as today.
 - Measure 1, 10 and 50 soldiers in Release with the profiler, and write the numbers in the roadmap.
 - **Only if the builds are too slow:** let the RHI update a structure instead of building it (`AllowUpdate`, and a source in `BuildAccelerationStructure`), with a full build now and then. Also skip skinning and builds when the pose did not change, which needs buffers that are kept.
 
 **Tests (`[gpu]`):** a pixel in the shadow of a raised arm is lit again when the arm is down. Everything works with `-noRaytracing`.
+
+**Built:** "Mesh Skinned BLAS" in `MeshRenderer`, and `CommandContext::UpdateAccelerationStructure` in the RHI. The builds were too slow, so each mesh has one structure of its bind pose, and each entity has one that is updated from it. Milliseconds per frame on the GPU, in Release at 1920x1080, on a laptop with integrated graphics (Radeon 610M):
+
+| Soldiers | Build every frame | Update every frame | Skinning | Drawing, with shadows | Whole frame, with updates |
+|---|---|---|---|---|---|
+| 1 | 12.2 | 0.9 | 0.1 | 10.6 | 17 |
+| 10 | 122 | 9.1 | 1.0 | 36.7 | 50 |
+| 50 | 608 | 43.9 | 5.0 | 88.2 | 140 |
+
+- A soldier has 34,404 triangles, which is a lot for a crowd. The cost is per triangle, so simpler meshes are the first thing to try. Levels of detail are not in this plan.
+- There is no full build now and then: an update always starts from the bind pose, so the structure does not get worse with time. Rays took as long as with full builds.
+- All submeshes are in one structure, so an entity is one instance in the TLAS.
+- The structure is kept while the pose stays the same. Skinning is not skipped: its buffers live for one frame, and it is cheap.
+- A structure takes 5.6 MB of video memory per soldier. It is freed 60 frames after the entity is gone.
 
 ### 5. Fades and attachments
 - `Play` with a fade, `JointAttachmentComponent`, and one function for "the matrix of the parent" that `TransformSystem`, its `SetWorldMatrix` and the editor's gizmo use.

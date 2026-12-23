@@ -182,6 +182,11 @@ namespace RS::RHI
 		// 'scratchOffset', a multiple of 256) as temporary memory. Graphics and compute queues. Adds UAV barriers before
 		// and after, so the structure can be read by the next command and rebuilt after earlier reads.
 		virtual void BuildAccelerationStructure(const AccelerationStructureInputs& inputs, Buffer& dest, Buffer& scratch, uint64 scratchOffset = 0) = 0;
+		// Writes 'source' to 'dest' with the vertices moved to where they are in 'inputs', which is much faster than a build.
+		// Both may be the same buffer. 'source' was built or updated with the same inputs (also AllowUpdate), except for the
+		// addresses and values of the vertices. Rays get slower the more the triangles have moved apart since the build.
+		// Needs updateScratchSize bytes of scratch memory.
+		virtual void UpdateAccelerationStructure(const AccelerationStructureInputs& inputs, Buffer& source, Buffer& dest, Buffer& scratch, uint64 scratchOffset = 0) = 0;
 
 		// --------------------------------------------------- Queries ---------------------------------------------------
 		virtual void BeginQuery(QueryHeap& heap, uint32 index) = 0;

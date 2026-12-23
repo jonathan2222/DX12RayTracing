@@ -218,7 +218,7 @@ TEST_CASE("Rays hit the instances of a top level acceleration structure", "[gpu]
 			pContext->Dispatch1D(rayCount, 64);
 			pContext->Finish(true);
 		};
-	auto expectHits = [&](bool any)
+	auto expectHits = [&](bool any, float further = 0.f)
 		{
 			const std::vector<uint32> hits = ReadBack(*pDevice, *pHits);
 			const std::vector<uint32> distances = ReadBack(*pDevice, *pDistances);
@@ -228,8 +228,8 @@ TEST_CASE("Rays hit the instances of a top level acceleration structure", "[gpu]
 				const int32 y = (int32)(i / GridWidth) - 2;
 				uint32 expected = 0;
 				float distance = -1.f;
-				if (any && x == 0 && y == 0) { expected = 1 + 7; distance = 5.f; }
-				if (any && x == 2 && y == 0) { expected = 1 + 9; distance = 6.f; }
+				if (any && x == 0 && y == 0) { expected = 1 + 7; distance = 5.f + further; }
+				if (any && x == 2 && y == 0) { expected = 1 + 9; distance = 6.f + further; }
 				INFO("ray " << i << " at x = " << x << ", y = " << y);
 				CHECK(hits[i] == expected);
 				CHECK(AsFloat(distances[i]) == Catch::Approx(distance));
@@ -245,6 +245,43 @@ TEST_CASE("Rays hit the instances of a top level acceleration structure", "[gpu]
 	{
 		trace(pTlas.get(), StateTracking::Explicit);
 		expectHits(true);
+	}
+	SECTION("A bottom level structure updated from another one, and in place")
+	{
+		AccelerationStructureInputs inputs = blasInputs;
+		inputs.flags |= AccelerationStructureFlags::AllowUpdate;
+		CHECK(blasSizes.updateScratchSize == 0);
+		const AccelerationStructureSizes sizes = pDevice->GetAccelerationStructureSizes(inputs);
+		CHECK(sizes.updateScratchSize > 0);
+		Ref<Buffer> pSource = pDevice->CreateBuffer(BufferDesc::AccelerationStructure("Test Update Source", sizes.resultSize));
+		Ref<Buffer> pUpdated = pDevice->CreateBuffer(BufferDesc::AccelerationStructure("Test Updated BLAS", sizes.resultSize));
+		Ref<Buffer> pUpdateScratch = pDevice->CreateBuffer(BufferDesc::RawBuffer("Test Update Scratch", std::max(sizes.scratchSize, sizes.updateScratchSize), true));
+		// The quad one and two units further, which is half of that in the instances.
+		const float moved[] = { -1, -1, 1,   1, -1, 1,   1, 1, 1,   -1, 1, 1,   -1, -1, 2,   1, -1, 2,   1, 1, 2,   -1, 1, 2 };
+		Ref<Buffer> pMoved = pDevice->CreateBuffer(BufferDesc::StructuredBuffer("Test Moved Vertices", 8, 12), moved);
+		REQUIRE((pSource && pUpdated && pUpdateScratch && pMoved));
+		const RaytracingInstance movedInstances[] = { MakeInstance(7, 0.5f, 0.f, 0.f, *pUpdated), MakeInstance(9, 0.5f, 2.f, 1.f, *pUpdated) };
+		Ref<Buffer> pMovedInstances = pDevice->CreateBuffer(BufferDesc::UploadBuffer("Test Moved Instances", sizeof(movedInstances)), movedInstances);
+		REQUIRE(pMovedInstances);
+		tlasInputs.pInstances = pMovedInstances.get();
+
+		const auto update = [&](Buffer& source, uint64 offset, bool build)
+			{
+				auto pContext = pDevice->BeginCommandContext("Test Update", QueueType::Graphics);
+				if (build)
+					pContext->BuildAccelerationStructure(inputs, source, *pUpdateScratch);
+				AccelerationStructureInputs movedInputs = inputs;
+				movedInputs.triangles[0].pVertices = pMoved.get();
+				movedInputs.triangles[0].vertexOffset = offset;
+				pContext->UpdateAccelerationStructure(movedInputs, source, *pUpdated, *pUpdateScratch);
+				pContext->Finish(true);
+			};
+		update(*pSource, 0, true);
+		trace(pTlas.get(), StateTracking::Automatic);
+		expectHits(true, 0.5f);
+		update(*pUpdated, 4 * 12, false);
+		trace(pTlas.get(), StateTracking::Automatic);
+		expectHits(true, 1.f);
 	}
 	SECTION("An empty top level structure")
 	{
