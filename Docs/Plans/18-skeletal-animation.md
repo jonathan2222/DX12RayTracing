@@ -2,7 +2,7 @@
 
 Step 18 of the [game editor roadmap](../GameEditorPlan.md#steps). Characters move: a mesh with a skeleton plays the animations of its file. The renderer it builds on is described in the [renderer plan](../RendererPlan.md).
 
-**Done when:** the WW1 soldier stands and walks in the Sandbox level, fades from one to the other, holds something in its hand and casts a moving shadow. It looks the same in the Canvas, the Game window and a built game.
+**Done when:** the WW1 soldier stands and walks in the Sandbox level, fades from one to the other, aims while its legs walk, holds something in its hand and casts a moving shadow. It looks the same in the Canvas, the Game window and a built game.
 
 ## Scope
 
@@ -10,7 +10,8 @@ Step 18 of the [game editor roadmap](../GameEditorPlan.md#steps). Characters mov
 |---|---|
 | Skeletons, skin weights and animations from FBX files | glTF. Morph targets (faces) |
 | Animations from other files with the same joint names | Retargeting to a skeleton with other proportions |
-| Play, loop, speed, and a fade from one animation to the next | State machines, blend trees, layers (walk with the legs, aim with the arms) |
+| Play, loop, speed, and a fade from one animation to the next | State machines and blend trees |
+| Layers: an animation for a part of the body, over that of the whole (aim while walking) | Additive layers, such as a lean or recoil on top of any pose |
 | Skinning on the GPU, with ray traced shadows | Levels of detail |
 | Entities attached to a joint | Inverse kinematics, ragdolls, colliders that follow joints |
 | Preview in the editor | An animation editor |
@@ -45,7 +46,12 @@ Step 18 of the [game editor roadmap](../GameEditorPlan.md#steps). Characters mov
 
 **9. State is not saved.** The Animator component has what the user sets. The time, the fade and the pose are in a component that is not registered for level files, like `RenderTransformComponent`.
 
-**10. Limits:** 4 joints per vertex (the strongest, made to add up to 1) and 256 joints per skeleton. A file with more joints is loaded without its skeleton, and the log says why.
+**10. A layer is a joint and everything below it.** The Animator has a list of joint names. Layer 0 is always the whole body, and each name in the list adds a layer over those before it: with `spine_01`, layer 1 is the upper body. A name is enough for "legs and arms", needs no new kind of field (component fields can be lists of names, but not of structures), and can be changed in Properties.
+- Each layer has its own animation, time and fade. A layer without an animation does nothing.
+- A layer replaces the joints' poses relative to their parents. So the upper body still moves with the hips: natural for carrying and reloading, but a rifle that aims sways a little with the walk. Keeping the aim still in the world is for additive layers or inverse kinematics.
+- Stopping a layer fades it out to the layers below. An animation in it that does not loop does so by itself at its end, so a reload needs one call.
+
+**11. Limits:** at most 4 layers; 4 joints per vertex (the strongest, made to add up to 1) and 256 joints per skeleton. A file with more joints is loaded without its skeleton, and the log says why.
 
 ## Data
 
@@ -60,23 +66,25 @@ Step 18 of the [game editor roadmap](../GameEditorPlan.md#steps). Characters mov
 
 | Component | Fields |
 |---|---|
-| Animator | Animation, Animation Files, Speed, Loop, Play On Start |
+| Animator | Animation, Animation Files, Speed, Loop, Play On Start (all of layer 0), Layers (joint names) |
 | Joint Attachment | Joint, by name. The entity follows that joint of its parent, and its own transform is relative to it |
 
 ## API
 
 ```cpp
 AnimationSystem::Play(context, soldier, "Walk_PortArms", { .fade = 0.2f, .loop = true });
-AnimationSystem::IsFinished(context, soldier);				// Of one that does not loop.
+AnimationSystem::Play(context, soldier, "Aim", { .layer = 1, .fade = 0.15f, .loop = true });	// The legs walk on.
+AnimationSystem::Stop(context, soldier, { .layer = 1, .fade = 0.3f });
+AnimationSystem::IsFinished(context, soldier, 1);			// The layer's, of one that does not loop. Without a number: layer 0.
 AnimationSystem::GetJointMatrix(context, soldier, "head");	// In the world.
 ```
 
-Playing the animation that already plays does nothing, so a system can call `Play` in every update. A new fade that starts during another one starts from the pose of that moment, so nothing jumps.
+Playing the animation that the layer already plays does nothing, so a system can call `Play` in every update. A new fade that starts during another one starts from the pose of that moment, so nothing jumps.
 
 ## A frame
 
 1. Game systems run (`Default`) and call `Play`.
-2. `AnimationSystem` runs in the `Transform` phase, before `TransformSystem`. It moves the time on and makes the poses, in parallel, in a `SkeletalPoseComponent`. Missing components are added first, on one thread, as `TransformSystem` does.
+2. `AnimationSystem` runs in the `Transform` phase, before `TransformSystem`. It moves the time of each layer on, blends the layers from the first to the last and makes the poses, in parallel, in a `SkeletalPoseComponent`. Missing components are added first, on one thread, as `TransformSystem` does.
 3. `TransformSystem` places attached entities with the joint's matrix.
 4. `MeshRenderer::Extract` gives each animated mesh its own group, bounds and a range in this frame's skinned buffers.
 5. New passes in the render graph:
@@ -124,12 +132,19 @@ Each part is tested in Debug, Release and Production before the next one starts.
 
 **Tests:** half-way through a fade, a fade during a fade, an attached entity and its children, a joint that does not exist (the entity follows its parent), and an entity whose body is interpolated by physics.
 
-### 6. Editor and documentation
+### 6. Layers
+- The Layers field, a mask of joints per layer (made once per skeleton and joint), and `layer` in `Play`, `Stop` and `IsFinished`.
+- The soldier has no animation to aim with: only Idle, Walk and Rest. Make `Aim` and a short one that does not loop, such as `Reload`, in `WW1Soldier_LowPoly.blend`, and export the FBX again.
+
+**Tests:** the joints outside a layer are exactly those of the layer below. Half-way through a layer's fade in and out. One that does not loop fades out by itself. Two layers that overlap: the later one wins. An unknown joint name is logged once and its layer does nothing, without moving the numbers of the others. An attached entity follows a joint that a layer moves.
+
+### 7. Editor and documentation
 - While editing, an entity shows the first pose of its animation. A play button in Properties previews it without changing the level.
-- Lists of the animations and joints there are, instead of typing names.
+- Lists of the animations and joints there are, instead of typing names, also for the layers.
+- The preview can play an animation in each layer, to see them together.
 - Selection, frame and outlines use the posed bounds. Clicking tests the posed triangles, calculated on the CPU for the meshes whose bounds are hit.
 - Bones as lines in the Canvas for the selected entity.
-- Remote commands `animation.state` and `animation.play`.
+- Remote commands `animation.state` and `animation.play`, with the layer.
 - The soldier in `Sandbox.level.json`, chapters in `MakingAGame.md` and `EngineMCP.md`, and the result in the roadmap.
 
 **Try:** the level in the editor, in Sandbox and in a game made with Build Game.
@@ -145,4 +160,4 @@ Each part is tested in Debug, Release and Production before the next one starts.
 
 ## Later
 
-In the order Paper Front is likely to need them: layers with a mask of joints (aim while walking), events in animations (footsteps), root motion, levels of detail, a state machine in the editor, inverse kinematics, ragdolls.
+In the order Paper Front is likely to need them: additive layers (aim up and down, recoil), events in animations (footsteps), root motion, levels of detail, a state machine in the editor, inverse kinematics, ragdolls.
