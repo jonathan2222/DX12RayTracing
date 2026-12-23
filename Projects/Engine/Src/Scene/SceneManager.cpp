@@ -11,6 +11,7 @@
 #include "Render/Material.h"
 #include "Scene/AnimationRemote.h"
 #include "Scene/ComponentReflection.h"
+#include "Scene/PostProcess.h"
 #include "Scene/Prefab.h"
 #include "Scene/SceneRemote.h"
 #include "Scene/SystemRegistry.h"
@@ -67,6 +68,7 @@ void RS::SceneManager::Release()
 	Prefabs::ClearCache();
 	m_RequestedLevel.reset();
 	SystemRegistry::Reset();
+	PostProcesses::Reset();
 	InputActions::SetInputFilter(nullptr);
 	InputActions::Clear();
 	CollisionLayers::Clear();

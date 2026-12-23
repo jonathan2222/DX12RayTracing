@@ -166,6 +166,8 @@ namespace RS::RHI
 			TextureUsage usage = TextureUsage::ShaderResource, uint32 mipLevels = 1);
 		static TextureDesc RenderTarget(const std::string& name, uint32 width, uint32 height, Format format, const ClearValue& clearValue = {});
 		static TextureDesc DepthStencil(const std::string& name, uint32 width, uint32 height, Format format, float clearDepth = 0.f, uint8 clearStencil = 0);
+		// The same, and shaders can read it.
+		static TextureDesc ReadableDepthStencil(const std::string& name, uint32 width, uint32 height, Format format, float clearDepth = 0.f, uint8 clearStencil = 0);
 		static TextureDesc TextureCube(const std::string& name, uint32 size, Format format);
 	};
 

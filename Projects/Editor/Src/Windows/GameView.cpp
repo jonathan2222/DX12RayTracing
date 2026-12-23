@@ -61,7 +61,7 @@ void RSE::GameView::CreateRenderTargets(uint32 width, uint32 height)
 	m_pRenderTarget = RHI::GetDevice()->CreateTexture(RHI::TextureDesc::RenderTarget("Game View Texture", width, height, Editor::SceneColorFormat));
 	if (!m_pRenderTarget)
 		RS_LOG_ERROR("Game view: failed to create the render target ({}x{}).", width, height);
-	m_pDepthTarget = RHI::GetDevice()->CreateTexture(RHI::TextureDesc::DepthStencil("Game View Depth", width, height, Editor::SceneDepthFormat, 0.f));
+	m_pDepthTarget = RHI::GetDevice()->CreateTexture(RHI::TextureDesc::ReadableDepthStencil("Game View Depth", width, height, Editor::SceneDepthFormat, 0.f));
 	if (!m_pDepthTarget)
 		RS_LOG_ERROR("Game view: failed to create the depth target ({}x{}). 3D levels are drawn without a depth test.", width, height);
 }

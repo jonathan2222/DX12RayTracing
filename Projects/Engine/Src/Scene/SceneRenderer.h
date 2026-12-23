@@ -7,6 +7,7 @@
 
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace RS
@@ -26,6 +27,7 @@ namespace RS
 		std::optional<SceneView>	view;		// None: the texture is cleared to black.
 		RHI::Ref<RHI::Texture>		pColor;
 		RHI::Ref<RHI::Texture>		pDepth;		// For views that are depth sorted. Null: they are drawn without a depth test.
+												// Post processes need TextureUsage::ShaderResource.
 		std::optional<UIView>		ui;			// None: the UI is not drawn.
 		bool						drawLevel = true;	// False: only the clear color and the UI.
 		std::optional<SceneGrid>	grid;		// Needs a view.
@@ -41,6 +43,8 @@ namespace RS
 		Meshes are drawn first, into an HDR texture that is then tone mapped onto the target (Tonemap.rshader) with the level's
 		exposure. Transparent sprites and text blend over them, and the UI comes last, without a depth test. Without meshes that
 		first part is left out. The clear color, sprites, text and UI are shown as they are.
+
+		A game can replace the tone mapping with a shader of its own: see Scene/PostProcess.h.
 
 		A grid is part of the world when the view is depth sorted: it comes after the sprites, and what is in front of it covers
 		it. In a view without depth, where the level has a draw order, it is behind everything.
@@ -61,6 +65,11 @@ namespace RS
 		const SpriteRenderer& GetSpriteRenderer() const { return m_SpriteRenderer; }
 
 	private:
+		// Makes the pipelines of the post processes if they changed.
+		void UpdatePostProcesses();
+		// Null if the level has none.
+		RHI::Ref<RHI::GraphicsPipeline> FindPostProcess(const Level& level, const PostProcessComponent*& pOutComponent) const;
+
 		static constexpr Format HdrFormat = Format::RGBA16_FLOAT;
 
 		MeshRenderer	m_MeshRenderer;
@@ -69,5 +78,7 @@ namespace RS
 		Format			m_ColorFormat = Format::UNKNOWN;
 		Format			m_DepthFormat = Format::UNKNOWN;
 		RHI::Ref<RHI::GraphicsPipeline> m_pTonemapPipeline;
+		std::unordered_map<std::string, RHI::Ref<RHI::GraphicsPipeline>> m_PostProcesses;	// By the name of the effect.
+		uint32			m_PostProcessVersion = 0;	// PostProcesses::GetVersion of m_PostProcesses.
 	};
 }

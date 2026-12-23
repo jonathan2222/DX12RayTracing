@@ -162,7 +162,7 @@ namespace
 		if (!m_pColorTarget || m_pColorTarget->GetWidth() != width || m_pColorTarget->GetHeight() != height)
 		{
 			m_pColorTarget = RHI::GetDevice()->CreateTexture(RHI::TextureDesc::RenderTarget("Game Color", width, height, ColorFormat));
-			m_pDepthTarget = RHI::GetDevice()->CreateTexture(RHI::TextureDesc::DepthStencil("Game Depth", width, height, DepthFormat, 0.f));
+			m_pDepthTarget = RHI::GetDevice()->CreateTexture(RHI::TextureDesc::ReadableDepthStencil("Game Depth", width, height, DepthFormat, 0.f));
 			if (!m_pColorTarget || !m_pDepthTarget)
 				RS_LOG_ERROR("Failed to create the game's render targets ({}x{}).", width, height);
 		}

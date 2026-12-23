@@ -206,6 +206,15 @@ namespace RS
 				.Tooltip("What is farther is not drawn. Not used by an orthographic camera in a 2D level.")
 			.Field("Clear Color", &CameraComponent::clearColor, FieldHint::Color);
 
+		Register<PostProcessComponent>("Post Process")
+			.Field("Effect", &PostProcessComponent::effect).Tooltip("The name of one that the game's code registers. It draws the meshes in the look of the game.")
+			.Asset("Texture", &PostProcessComponent::texture, AssetKind::Texture)
+			.Field("Parameters A", &PostProcessComponent::parametersA, FieldHint::None, 0.01f).Tooltip("What they mean is up to the effect.")
+			.Field("Parameters B", &PostProcessComponent::parametersB, FieldHint::None, 0.01f)
+			.Field("Parameters C", &PostProcessComponent::parametersC, FieldHint::None, 0.01f)
+			.Field("Parameters D", &PostProcessComponent::parametersD, FieldHint::None, 0.01f)
+			.Field("Enabled", &PostProcessComponent::enabled);
+
 		Register<ColliderComponent>("Collider")
 			.Enum("Shape", &ColliderComponent::shape, { {"Box", ColliderShape::Box}, {"Sphere", ColliderShape::Sphere},
 				{"Capsule", ColliderShape::Capsule}, {"Cylinder", ColliderShape::Cylinder}, {"Convex Hull", ColliderShape::ConvexHull},

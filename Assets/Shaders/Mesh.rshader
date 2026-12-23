@@ -8,6 +8,8 @@
 // Light has the unit "how bright a white surface facing it gets", so there is no 1/pi in the diffuse part, and the
 // specular part is multiplied with pi.
 //
+// With RS_SURFACE_TARGET defined, a second target gets what post processes need to know about the surface.
+//
 // With RS_RAYTRACED_SHADOWS defined (GPUs with inline ray tracing), a ray is traced towards each light that reaches the
 // pixel and casts shadows, against 'scene', the top level acceleration structure of the meshes. When 'scene' is not set
 // the shader gets an empty structure, so nothing is in shadow.
@@ -65,12 +67,13 @@ static const float PI = 3.14159265;
 
 struct PSInput
 {
-    float4 position : SV_POSITION;
+    precise float4 position : SV_POSITION; // The depth is drawn first on its own, and has to be the same.
     float3 normal : NORMAL;
     float4 tangent : TANGENT;
     float3 worldPosition : WORLD_POSITION;
     float2 uv : UV;
     nointerpolation float3 color : COLOR;
+    nointerpolation float alpha : ALPHA;
 };
 
 PSInput VertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
@@ -93,6 +96,7 @@ PSInput VertexMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     result.tangent = float4(mul((float3x3)world, attribute.tangent.xyz), attribute.tangent.w * side);
     result.uv = float2(attribute.uv.x, 1.0 - attribute.uv.y) * tiling; // Model files have V going up, textures have rows going down.
     result.color = instance.color.rgb;
+    result.alpha = instance.color.a;
     return result;
 }
 
@@ -146,7 +150,22 @@ bool IsInShadow(float3 position, float3 toLight, float distanceToLight)
 #endif
 }
 
-float4 PixelMain(PSInput input) : SV_TARGET
+struct PSOutput
+{
+    float4 color : SV_TARGET0;
+#ifdef RS_SURFACE_TARGET
+    float4 surface : SV_TARGET1; // For post processes (Scene/PostProcess.h): the normal, and the UV without tiling.
+#endif
+};
+
+// A direction in two values, -1 to 1 (octahedral).
+float2 EncodeNormal(float3 n)
+{
+    n /= abs(n.x) + abs(n.y) + abs(n.z);
+    return n.z >= 0.0 ? n.xy : (1.0 - abs(n.yx)) * (n.xy >= 0.0 ? 1.0 : -1.0);
+}
+
+PSOutput PixelMain(PSInput input)
 {
     const float3 toEyeVector = eye.xyz - input.worldPosition * eye.w;
     const float3 toEye = normalize(toEyeVector);
@@ -217,5 +236,11 @@ float4 PixelMain(PSInput input) : SV_TARGET
             continue;
         result += (diffuseColor * cosLight + GetSpecular(normal, toEye, toLight, reflectance, rough * rough, cosLight, cosEye)) * light.color * strength;
     }
-    return float4(min(result, 60000.0), 1.0); // What a 16 bit float can hold.
+    PSOutput output;
+    output.color = float4(min(result, 60000.0), 1.0); // What a 16 bit float can hold.
+#ifdef RS_SURFACE_TARGET
+    output.color.a = max(input.alpha, 1.0 / 255.0); // 0 is no mesh.
+    output.surface = float4(EncodeNormal(normal), input.uv / max(tiling, 1e-6));
+#endif
+    return output;
 }

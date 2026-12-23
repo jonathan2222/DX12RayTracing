@@ -303,6 +303,13 @@ namespace RS::RHI
 		return desc;
 	}
 
+	TextureDesc TextureDesc::ReadableDepthStencil(const std::string& name, uint32 width, uint32 height, Format format, float clearDepth, uint8 clearStencil)
+	{
+		TextureDesc desc = DepthStencil(name, width, height, format, clearDepth, clearStencil);
+		desc.usage = desc.usage | TextureUsage::ShaderResource;
+		return desc;
+	}
+
 	TextureDesc TextureDesc::TextureCube(const std::string& name, uint32 size, Format format)
 	{
 		TextureDesc desc = Texture2D(name, size, size, format);

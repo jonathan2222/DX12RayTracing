@@ -226,6 +226,19 @@ namespace RS
 		glm::vec3	clearColor = glm::vec3(0.05f, 0.05f, 0.08f);	// Where nothing is drawn.
 	};
 
+	// Draws the picture of the level's meshes with a shader of the game (Scene/PostProcess.h). The first enabled one of the level
+	// is used, in every view with depth.
+	struct PostProcessComponent
+	{
+		std::string	effect;							// PostProcesses::Register. If there is no such effect, it does nothing.
+		std::string	texture;						// For the shader: 'picture'. As that of a sprite.
+		glm::vec4	parametersA = glm::vec4(0.f);	// What they mean is up to the shader.
+		glm::vec4	parametersB = glm::vec4(0.f);
+		glm::vec4	parametersC = glm::vec4(0.f);
+		glm::vec4	parametersD = glm::vec4(0.f);
+		bool		enabled = true;
+	};
+
 	enum class ColliderShape : uint8
 	{
 		Box,

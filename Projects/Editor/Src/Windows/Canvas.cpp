@@ -1410,7 +1410,7 @@ void RSE::Canvas::CreateRenderTargets(uint32 width, uint32 height)
 		RS_LOG_ERROR("Canvas: failed to create the render target ({}x{}).", width, height);
 
 	// Reversed depth: cleared to 0 (far).
-	m_pDepthTarget = RHI::GetDevice()->CreateTexture(RHI::TextureDesc::DepthStencil("Canvas Depth", width, height, Editor::SceneDepthFormat, 0.f));
+	m_pDepthTarget = RHI::GetDevice()->CreateTexture(RHI::TextureDesc::ReadableDepthStencil("Canvas Depth", width, height, Editor::SceneDepthFormat, 0.f));
 	if (!m_pDepthTarget)
 		RS_LOG_ERROR("Canvas: failed to create the depth target ({}x{}). The 3D view draws without a depth test.", width, height);
 }

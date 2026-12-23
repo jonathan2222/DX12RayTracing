@@ -1,0 +1,36 @@
+// For the tests of Scene/PostProcess.h: shows what a post process gets.
+// Without a mesh: parametersA. With one: the normal's Y, whether depth leads back to the ground at Y = 0, and the alpha of the
+// mesh's color.
+
+bindings PostProcessBindings
+{
+    Texture2D<float4> color;
+    Texture2D<float> depth;
+    Texture2D<float4> surface;
+    Texture2D<float4> picture;
+}
+
+float4 VertexMain(uint vertexId : SV_VertexID) : SV_POSITION
+{
+    const float2 uv = float2((vertexId << 1) & 2, vertexId & 2);
+    return float4(uv * 2.0 - 1.0, 0.0, 1.0);
+}
+
+float3 DecodeNormal(float2 e)
+{
+    float3 n = float3(e, 1.0 - abs(e.x) - abs(e.y));
+    const float t = saturate(-n.z);
+    n.xy += n.xy >= 0.0 ? -t : t;
+    return normalize(n);
+}
+
+float4 PixelMain(float4 position : SV_POSITION) : SV_TARGET
+{
+    const int3 pixel = int3(position.xy, 0);
+    const float z = depth.Load(pixel);
+    if (z == 0.0)
+        return parametersA * picture.Load(int3(0, 0, 0));
+    const float2 clip = position.xy / size * float2(2.0, -2.0) + float2(-1.0, 1.0);
+    const float4 world = mul(inverseViewProjection, float4(clip, z, 1.0));
+    return float4(DecodeNormal(surface.Load(pixel).xy).y, abs(world.y / world.w) < 0.05 ? 1.0 : 0.0, color.Load(pixel).a, 1.0);
+}

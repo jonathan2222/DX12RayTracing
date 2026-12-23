@@ -127,6 +127,9 @@ Rules to remember:
 | Something the player keeps | `Config::Map["Coins/Best"]`, then `Config::Get()->Save()` | `Saved` in `Systems.cpp` |
 | Characters that move | The Animator component, and `AnimationSystem::Play` (see below) | None: see `Sandbox.level.json` of the engine |
 | Bodies that fall and collide | Rigid Body and Collider components | None: see [the plan](Plans/10-physics.md) |
+| A character that walks, with walls, steps and slopes | `PhysicsSystem::GetWorld(context).MoveCharacter(shape, position, velocity, deltaTime)` each frame | None: see the comment in `Physics/PhysicsWorld.h` |
+| A look of its own for the whole picture | The Post Process component, with a shader in the game's `Shaders` | None: see `Scene/PostProcess.h` |
+| A screenshot | `Renderer::Get()->RequestScreenshot(path, done)`, or `renderer.screenshot` in the [remote control](EngineMCP.md) | None |
 
 Escape closes the game, unless one of its input actions uses the key.
 

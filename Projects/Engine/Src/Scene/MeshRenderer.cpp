@@ -258,6 +258,8 @@ namespace RS
 
 	bool MeshRenderer::Init(Format targetFormat, Format depthFormat)
 	{
+		m_TargetFormat = targetFormat;
+		m_DepthFormat = depthFormat;
 		RHI::Device* pDevice = RHI::GetDevice();
 		RS_ASSERT(pDevice, "MeshRenderer: the RHI device must be created first.");
 		if (!pDevice->GetCapabilities().supportsBindlessResources)
@@ -348,6 +350,9 @@ namespace RS
 			raytracingPipelineDesc.name = "Mesh Ray Tracing Instances Pipeline";
 			raytracingPipelineDesc.shader = pDevice->CreateShader(raytracingDesc);
 
+			shaderDesc.typeFlags = ShaderTypeFlag::Vertex;
+			RHI::Ref<RHI::Shader> pVertexShader = pDevice->CreateShader(shaderDesc);
+			shaderDesc.typeFlags = ShaderTypeFlag::Pixel | ShaderTypeFlag::Vertex;
 			shaderDesc.defines = { "RS_RAYTRACED_SHADOWS" };
 			RHI::GraphicsPipelineDesc raytracedDesc = pipelineDesc;
 			raytracedDesc.shader = pDevice->CreateShader(shaderDesc);
@@ -365,6 +370,10 @@ namespace RS
 					raytracedDesc.depthStencilState = RenderCore::DepthStateReadWrite;
 					raytracedDesc.depthStencilFormat = depthFormat;
 					m_pRaytracedDepthPipeline = pDevice->CreateGraphicsPipeline(raytracedDesc);
+					raytracedDesc.name = "Mesh Pipeline (Depth Only)";
+					raytracedDesc.shader = pVertexShader;
+					if (pVertexShader)
+						m_pPrepassPipeline = pDevice->CreateGraphicsPipeline(raytracedDesc);
 				}
 				m_pRaytracingPipeline = pDevice->CreateComputePipeline(raytracingPipelineDesc);
 			}
@@ -379,8 +388,59 @@ namespace RS
 		return true;
 	}
 
+	bool MeshRenderer::InitSurface()
+	{
+		if (m_pSurfacePipeline)
+			return true;
+		if (!m_pDepthPipeline)
+			return false;
+		RHI::Device* pDevice = RHI::GetDevice();
+		RHI::ShaderDesc shaderDesc;
+		shaderDesc.path = "Mesh.rshader";
+		shaderDesc.bindings = &RHI::ShaderBindingLayout::Get<MeshBindings>();
+		shaderDesc.isInternalPath = true;
+		shaderDesc.typeFlags = ShaderTypeFlag::Pixel | ShaderTypeFlag::Vertex;
+		shaderDesc.defines = { "RS_SURFACE_TARGET" };
+		RHI::GraphicsPipelineDesc pipelineDesc;
+		pipelineDesc.name = "Mesh Pipeline (Surface)";
+		pipelineDesc.shader = pDevice->CreateShader(shaderDesc);
+		pipelineDesc.blendState = RenderCore::BlendDisable;
+		pipelineDesc.depthStencilState = RenderCore::DepthStateReadWrite;
+		pipelineDesc.rasterizerState = RenderCore::RasterizerTwoSided;
+		pipelineDesc.renderTargetFormats = { m_TargetFormat, SurfaceFormat };
+		pipelineDesc.depthStencilFormat = m_DepthFormat;
+		if (pipelineDesc.shader)
+			m_pSurfacePipeline = pDevice->CreateGraphicsPipeline(pipelineDesc);
+		if (m_pRaytracedDepthPipeline || RHI::ShaderPack::IsRecording()) // As in Init: the player's GPU may use it.
+		{
+			shaderDesc.defines = { "RS_SURFACE_TARGET", "RS_RAYTRACED_SHADOWS" };
+			pipelineDesc.name = "Mesh Pipeline (Surface, Ray Traced Shadows)";
+			pipelineDesc.shader = pDevice->CreateShader(shaderDesc);
+			if (pipelineDesc.shader && m_pRaytracedDepthPipeline)
+				m_pRaytracedSurfacePipeline = pDevice->CreateGraphicsPipeline(pipelineDesc);
+			if (m_pPrepassPipeline)
+			{
+				pipelineDesc.name = "Mesh Pipeline (Surface, Depth Only)";
+				pipelineDesc.shader = m_pPrepassPipeline->GetDesc().shader;
+				m_pSurfacePrepassPipeline = pDevice->CreateGraphicsPipeline(pipelineDesc);
+			}
+		}
+		if (!m_pSurfacePipeline || (m_pRaytracedDepthPipeline && !m_pRaytracedSurfacePipeline))
+		{
+			RS_LOG_ERROR("MeshRenderer: failed to create the pipelines for post processes. They are not used.");
+			m_pSurfacePipeline.reset();
+			m_pRaytracedSurfacePipeline.reset();
+			return false;
+		}
+		return true;
+	}
+
 	void MeshRenderer::Release()
 	{
+		m_pSurfacePipeline.reset();
+		m_pRaytracedSurfacePipeline.reset();
+		m_pPrepassPipeline.reset();
+		m_pSurfacePrepassPipeline.reset();
 		m_pPipeline.reset();
 		m_pDepthPipeline.reset();
 		m_pCullPipeline.reset();
@@ -716,10 +776,16 @@ namespace RS
 			lists[i]->lightCount = (uint32)pData->lights.back().size();
 			m_LastLightCount = std::max(m_LastLightCount, lists[i]->lightCount);
 			const bool depthTest = views[i].depthTest && m_pDepthPipeline;
-			if (pData->raytracing)
+			RS_ASSERT(!views[i].surface || (depthTest && m_pSurfacePipeline), "A view with the surface target needs InitSurface and a depth test.");
+			if (views[i].surface)
+				lists[i]->pPipeline = pData->raytracing ? m_pRaytracedSurfacePipeline : m_pSurfacePipeline;
+			else if (pData->raytracing)
 				lists[i]->pPipeline = depthTest ? m_pRaytracedDepthPipeline : m_pRaytracedPipeline;
 			else
 				lists[i]->pPipeline = depthTest ? m_pDepthPipeline : m_pPipeline;
+			const std::vector<GpuLight>& lights = pData->lights.back();
+			if (depthTest && pData->raytracingInstanceCount > 0 && std::ranges::any_of(lights, [](const GpuLight& light) { return light.castShadows != 0; }))
+				lists[i]->pPrepassPipeline = views[i].surface ? m_pSurfacePrepassPipeline : m_pPrepassPipeline;
 		}
 
 		AddPasses(graph, lists, std::move(pData));
@@ -1104,7 +1170,15 @@ namespace RS
 
 		RHI::CommandContext& ctx = context.GetCommandContext();
 		RS_RHI_SCOPED_EVENT(ctx, "Meshes");
-		ctx.SetPipeline(*list.pPipeline);
+		if (list.pPrepassPipeline && list.scene.IsValid())
+			DrawBatches(context, list, *list.pPrepassPipeline);
+		DrawBatches(context, list, *list.pPipeline);
+	}
+
+	void MeshRenderer::DrawBatches(RGContext& context, const MeshDrawList& list, RHI::GraphicsPipeline& pipeline)
+	{
+		RHI::CommandContext& ctx = context.GetCommandContext();
+		ctx.SetPipeline(pipeline);
 		ctx.SetPrimitiveTopology(RHI::PrimitiveTopology::TriangleList);
 		MeshBindings bindings;
 		bindings.indices = list.pIndices;

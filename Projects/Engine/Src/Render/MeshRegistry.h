@@ -46,7 +46,7 @@ namespace RS
 
 	struct MeshRegistryDesc
 	{
-		uint32 vertexCapacity = 1024 * 1024;		// Positions: 12 bytes each, attributes: 20 bytes each.
+		uint32 vertexCapacity = 1536 * 1024;		// Positions: 12 bytes each, attributes: 20 bytes each.
 		uint32 indexCapacity = 4 * 1024 * 1024;		// 4 bytes each.
 		uint64 uploadBudgetPerFrame = 64ull << 20;	// Bytes uploaded per frame; at least one mesh is.
 	};

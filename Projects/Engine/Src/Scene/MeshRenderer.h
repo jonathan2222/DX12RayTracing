@@ -70,6 +70,7 @@ namespace RS
 	{
 		glm::mat4	viewProjection = glm::mat4(1.f);
 		bool		depthTest = true;			// Instead of MeshRenderOptions::depthTest.
+		bool		surface = false;			// For a second target, of SurfaceFormat (InitSurface). Only with a depth test.
 	};
 
 	// A Material as Mesh.rshader takes it. Without a texture it is a white one.
@@ -103,6 +104,7 @@ namespace RS
 		};
 
 		RHI::Ref<RHI::GraphicsPipeline> pPipeline;
+		RHI::Ref<RHI::GraphicsPipeline> pPrepassPipeline;	// Draws the depth first. Null if it is not worth it.
 		RHI::Ref<RHI::Buffer> pPositions;
 		RHI::Ref<RHI::Buffer> pAttributes;
 		RHI::Ref<RHI::Buffer> pIndices;
@@ -140,6 +142,11 @@ namespace RS
 		// Returns false (and logs why) if the pipelines could not be created; Extract then returns empty lists. The
 		// depth tested pipeline is made only when 'depthFormat' is given.
 		bool Init(Format targetFormat, Format depthFormat = Format::UNKNOWN);
+		// The format of the second target of views with MeshView::surface: what Mesh.rshader knows about the surface, for post
+		// processes (Scene/PostProcess.h).
+		static constexpr Format SurfaceFormat = Format::RGBA16_FLOAT;
+		// Makes the pipelines for it, once. After Init, with a depth format. False if they cannot be made.
+		bool InitSurface();
 		void Release();
 		bool IsReady() const { return m_pPipeline != nullptr; }
 
@@ -170,6 +177,8 @@ namespace RS
 		uint32 GetLastStructureUpdateCount() const { return m_LastStructureUpdateCount; }	// Of those, by the last Extract.
 
 	private:
+		static void DrawBatches(RGContext& context, const MeshDrawList& list, RHI::GraphicsPipeline& pipeline);
+
 		// 'lists' are the views' lists: the same batches, seen differently.
 		void AddPasses(RenderGraph& graph, const std::vector<std::shared_ptr<MeshDrawList>>& lists, std::shared_ptr<const MeshUploadData> pData);
 		static constexpr uint32 AllSubmeshes = ~0u;	// BottomLevelKey::submesh of the bind pose of an animated mesh.
@@ -206,11 +215,18 @@ namespace RS
 	private:
 		RHI::Ref<RHI::GraphicsPipeline> m_pPipeline;		// No depth test.
 		RHI::Ref<RHI::GraphicsPipeline> m_pDepthPipeline;	// Null without a depth format.
+		RHI::Ref<RHI::GraphicsPipeline> m_pSurfacePipeline;	// The same with the second target. Null without InitSurface.
 		RHI::Ref<RHI::ComputePipeline> m_pCullPipeline;
 		RHI::Ref<RHI::ComputePipeline> m_pSkinningPipeline;	// Null if it failed: everything is in its bind pose.
 		// Ray traced shadows. Null when the GPU has no inline ray tracing.
 		RHI::Ref<RHI::GraphicsPipeline> m_pRaytracedPipeline;
 		RHI::Ref<RHI::GraphicsPipeline> m_pRaytracedDepthPipeline;
+		RHI::Ref<RHI::GraphicsPipeline> m_pRaytracedSurfacePipeline;
+		// Only the depth, so that hidden pixels trace no shadow rays. For the targets of the two above.
+		RHI::Ref<RHI::GraphicsPipeline> m_pPrepassPipeline;
+		RHI::Ref<RHI::GraphicsPipeline> m_pSurfacePrepassPipeline;
+		Format m_TargetFormat = Format::UNKNOWN;
+		Format m_DepthFormat = Format::UNKNOWN;
 		RHI::Ref<RHI::ComputePipeline> m_pRaytracingPipeline;	// MeshRaytracingInstances.rshader.
 		std::unordered_map<BottomLevelKey, BottomLevel, BottomLevelKeyHash> m_BottomLevel;
 		std::unordered_map<ECS::Entity, SkinnedBottomLevel> m_SkinnedBottomLevel;

@@ -14,6 +14,7 @@
 #include "Scene/LevelSerializer.h"
 #include "Scene/Lighting.h"
 #include "Scene/SceneManager.h"
+#include "Scene/PostProcess.h"
 #include "Scene/SceneRenderer.h"
 #include "Scene/Systems.h"
 
@@ -340,7 +341,7 @@ namespace
 			m_Layer = m_Level.CreateLayer("Layer");
 			m_Level.GetSettings().lighting.ambientIntensity = 0.f;
 			m_pColor = pDevice->CreateTexture(RHI::TextureDesc::RenderTarget("Lit Color", Size, Size, Format::RGBA8_UNORM));
-			m_pDepth = pDevice->CreateTexture(RHI::TextureDesc::DepthStencil("Lit Depth", Size, Size, Format::D32_FLOAT));
+			m_pDepth = pDevice->CreateTexture(RHI::TextureDesc::ReadableDepthStencil("Lit Depth", Size, Size, Format::D32_FLOAT));
 			m_pReadback = pDevice->CreateBuffer(RHI::BufferDesc::ReadbackBuffer("Lit Readback", 256 * Size));
 		}
 		~LitScene() { m_Renderer.Release(); }
@@ -506,6 +507,46 @@ TEST_CASE("Lights light meshes", "[gpu][Lighting][renderer]")
 		CHECK(scene.At().b > 100);
 		CHECK(scene.GetMeshes().GetLastLightCount() == 2);
 	}
+	Renderer::Get()->Release();
+	CHECK(errors.GetCount() == 0);
+}
+
+TEST_CASE("A game draws the meshes with its own post process", "[gpu][PostProcess][renderer]")
+{
+	REQUIRE_TEST_DEVICE(pDevice);
+	Test::ErrorLogCounter errors;
+	Renderer::Get()->Init(RendererDesc{});
+	{
+		LitScene scene(pDevice);
+		ECS::Registry& registry = scene.GetLevel().GetRegistry();
+		const ECS::Entity plane = scene.AddMesh("@Plane", glm::vec3(0.f), glm::vec3(8.f, 1.f, 8.f));
+		registry.Get<MeshComponent>(plane).color = glm::vec4(1.f, 1.f, 1.f, 0.5f);
+		PostProcessComponent& component = registry.Add<PostProcessComponent>(plane);
+		component.effect = "Test";
+		component.parametersA = glm::vec4(1.f, 0.f, 1.f, 1.f);
+
+		// There is no such effect yet: the picture is as without it.
+		scene.Prepare();
+		CHECK(scene.At(4.6f, 0.f) == glm::ivec3(0, 255, 255));
+
+		// The renderer sees one that is registered later.
+		PostProcesses::Register("Test", "Tests/PostProcess.rshader", true);
+		scene.Draw();
+		CHECK(scene.At(4.6f, 0.f) == glm::ivec3(255, 0, 255));
+		CHECK(scene.At().r == 255);						// The normal is up.
+		CHECK(scene.At().g == 255);						// Depth is that of the plane.
+		CHECK(std::abs(scene.At().b - 128) <= 1);		// The alpha of its color.
+
+		component.enabled = false;
+		scene.Draw();
+		CHECK(scene.At(4.6f, 0.f) == glm::ivec3(0, 255, 255));
+
+		component.enabled = true;
+		PostProcesses::Reset();
+		scene.Draw();
+		CHECK(scene.At(4.6f, 0.f) == glm::ivec3(0, 255, 255));
+	}
+	PostProcesses::Reset();
 	Renderer::Get()->Release();
 	CHECK(errors.GetCount() == 0);
 }

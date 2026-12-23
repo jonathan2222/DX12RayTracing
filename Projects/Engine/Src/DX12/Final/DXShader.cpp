@@ -474,7 +474,7 @@ bool RS::DX12::DXShader::ValidateSingleFileTypes(ShaderTypeFlags types, ShaderTy
 		if ((~types) & typesInFile)
 		{
 			std::string unusedTypes = TypesToString((~types) & typesInFile);
-			LOG_WARNING("Not all shader types in the file are used! Unused types: {}, Path: {}", unusedTypes, shaderPath);
+			LOG_INFO("Not all shader types in the file are used. Unused types: {}, Path: {}", unusedTypes, shaderPath);
 		}
 		else if (types & (~typesInFile))
 		{
