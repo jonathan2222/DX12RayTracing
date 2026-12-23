@@ -200,8 +200,7 @@ namespace RS
 	{
 		RS_LOG_ERROR("{}", error);
 		RS_LOG_FLUSH();
-		if (!LaunchArguments::Contains(LaunchParams::quitAfterFrames))
-			CorePlatform::ShowErrorBox("Could not start", error);
+		CorePlatform::ShowErrorBox("Could not start", error);
 	}
 
 	void Project::Apply() const

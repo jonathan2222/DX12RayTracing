@@ -26,4 +26,5 @@ DEF_LAUNCH_PARAM(project, 1, "Editor and game: open this project file (.rsprojec
 DEF_LAUNCH_PARAM(level, 1, "Editor and game: open this level file instead of the last or the project's start level. A relative path is in the Levels folder.")
 DEF_LAUNCH_PARAM(packShaders, 1, "Game: write every shader that was compiled to this file when it closes. Build Game uses it. See ShaderPack.h.")
 DEF_LAUNCH_PARAM(userFolder, 1, "Game: keep the player's settings and the log in this folder instead of the usual one.")
+DEF_LAUNCH_PARAM(noErrorDialogs, 0, "A crash or failed assert is only logged and ends the program, with no dialog that waits for a click. For runs that nobody watches. quitAfterFrames does it too.")
 DEF_LAUNCH_PARAM(hideWindow, 0, "Do not show the application's window. For automated runs.")

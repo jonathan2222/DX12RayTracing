@@ -7,10 +7,49 @@
 
 #include "GUI/LogNotifier.h"
 
+#include <crtdbg.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <thread>
 #include "Profiler/Profiler.h"
+
+namespace
+{
+	std::atomic<bool> s_ShowErrorDialogs = true;
+
+	[[noreturn]] void EndAfterFailedCheck(const std::string& message)
+	{
+		// A check can fail while the first one is logged, for example when the heap is corrupt.
+		static std::atomic<bool> s_IsEnding = false;
+		if (s_IsEnding.exchange(true))
+			_exit(3);
+		RS::Logger::LogAssertFailure(__FILE__, __LINE__, "C++ runtime", nullptr, message);
+		abort();
+	}
+
+#ifdef _DEBUG
+	int __cdecl OnRuntimeReport(int type, wchar_t* pMessage, int*)
+	{
+		if (type == _CRT_WARN)
+			return FALSE; // Such as memory leaks. They have no dialog.
+		std::string message = RS::Utils::ToString(std::wstring(pMessage ? pMessage : L""));
+		while (!message.empty() && (message.back() == '\n' || message.back() == '\r'))
+			message.pop_back();
+		EndAfterFailedCheck(message);
+	}
+#endif
+
+	// The arguments are only known in Debug.
+	void __cdecl OnInvalidParameter(const wchar_t* pExpression, const wchar_t* pFunction, const wchar_t*, unsigned int, uintptr_t)
+	{
+		std::string message = "Invalid parameter in a function of the C++ runtime";
+		if (pFunction)
+			message += ", " + RS::Utils::ToString(std::wstring(pFunction));
+		if (pExpression)
+			message += ": " + RS::Utils::ToString(std::wstring(pExpression));
+		EndAfterFailedCheck(message);
+	}
+}
 
 RS::CorePlatform::CorePlatform()
 {
@@ -117,7 +156,23 @@ void RS::CorePlatform::ShowInExplorer(const std::string& path)
 
 void RS::CorePlatform::ShowErrorBox(const std::string& title, const std::string& text)
 {
+	if (!s_ShowErrorDialogs)
+		return;
 	MessageBoxW(nullptr, Utils::ToWString(text).c_str(), Utils::ToWString(title).c_str(), MB_OK | MB_ICONERROR);
+}
+
+void RS::CorePlatform::DisableErrorDialogs()
+{
+	if (!s_ShowErrorDialogs.exchange(false))
+		return;
+	_set_error_mode(_OUT_TO_STDERR); // assert()
+	_set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+	_set_invalid_parameter_handler(OnInvalidParameter);
+#ifdef _DEBUG
+	_CrtSetReportHookW2(_CRT_RPTHOOK_INSTALL, OnRuntimeReport);
+#endif
+	// Those of Windows, for example after an access violation. The programs this one starts inherit it.
+	SetErrorMode(GetErrorMode() | SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
 }
 
 std::unique_ptr<RS::CorePlatform::Image> RS::CorePlatform::LoadImageData(const std::string& path, Format requestedFormat, ImageFlags flags, bool isInternalPath)

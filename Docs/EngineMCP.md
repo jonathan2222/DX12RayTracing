@@ -28,7 +28,7 @@ The bridge's own tools:
 | Tool | Use |
 | --- | --- |
 | `engine_list_instances` | Running applications: port, app, pid, config, working directory, frame, and which one is connected. |
-| `engine_launch` | Starts `Build/bin/<config>-windows-x86_64-x64/<app>/<app>.exe` in its project folder (`Projects/<app>` or `Projects/Games/<app>`; for `<game>Editor`, such as `Game1Editor`, the game's folder; else the repository root), waits until its main loop runs and connects. Arguments: `app`, `config` (`Release` by default), `args`, `waitSeconds`. |
+| `engine_launch` | Starts `Build/bin/<config>-windows-x86_64-x64/<app>/<app>.exe` in its project folder (`Projects/<app>` or `Projects/Games/<app>`; for `<game>Editor`, such as `Game1Editor`, the game's folder; else the repository root), waits until its main loop runs and connects. Arguments: `app`, `config` (`Release` by default), `args`, `waitSeconds`. The application gets `-noErrorDialogs`: after a crash or a failed assert it ends, instead of waiting for a click on a dialog. The end of its log in `Debug/Logs` has the failed assert and its callstack. |
 | `engine_connect` | Connects to an application by `port`, `pid` or `app`. Not needed when only one application runs: engine tools then connect by themselves. |
 | `engine_commands` | The connected application's commands with their parameter schemas. |
 | `engine_call` | Runs any engine command by its engine name (`profiler.stats`) with a `params` object. |

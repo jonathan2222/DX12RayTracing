@@ -21,6 +21,8 @@ namespace
 		void testRunStarting(Catch::TestRunInfo const&) override
 		{
 			RS::CorePlatform::UseUtf8Paths();
+			if (!IsDebuggerPresent()) // Else the debugger can stop where it fails.
+				RS::CorePlatform::DisableErrorDialogs();
 			RS::Logger::Init();
 			RS::Logger::AddListener([](const std::string&, spdlog::level::level_enum level)
 				{

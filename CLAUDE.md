@@ -18,6 +18,7 @@ Run them from this folder. In Git Bash: `cmd //c "Tools\\Build.bat Debug"`.
 - Programs are in `Build/bin/<Config>-windows-x86_64-x64/<Project>/`. A build cannot replace a program that is running (LNK1104, LNK1168): close it first, but only if you started it.
 - Debug and Release are for development. Production is what players get: no profiler, no remote control, no shader compiler.
 - Every program logs to `Debug/Logs/` here, the games too. A packaged game logs to the player's folder instead. The log has a callstack after a failed assert: look there first after a crash.
+- A program that you start yourself, without `engine_launch`, needs `-noErrorDialogs` (or `-quitAfterFrames`, which does the same). Else a failed assert opens a dialog, and the program waits behind it for a click. `engine_launch` and the tests do it themselves.
 
 ## Where things are
 - `Projects/Engine/Src/`: the engine, a static library. `ECS/`, `Scene/` (levels, components, prefabs, UI and the level's renderers), `Graphics/RHI/` (the graphics API's interface), `DX12/` (its implementation), `Render/` (render graph, materials, fonts), `Physics/` (Jolt), `Audio/`, `Core/` (loop, input, config, jobs, remote control), `Project/` (game projects, Build Game, New Game).

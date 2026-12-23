@@ -65,8 +65,8 @@ namespace RS
 		// components would be missing.
 		bool CheckModule(const GameModule* pModule, std::string* pError = nullptr) const;
 		// For the start of a program: loads the project of -project, or else 'defaultPath', checks its module and applies it.
-		// True without a project (an empty path). On failure it is logged and shown in a message box, except in automated
-		// runs (-quitAfterFrames).
+		// True without a project (an empty path). On failure it is logged and shown in a message box
+		// (CorePlatform::ShowErrorBox).
 		static bool OpenAtStartup(const std::string& defaultPath, const GameModule* pModule);
 
 		// Makes this the active project and points RS::Engine's asset and temporary folders at it. Call it at startup,
@@ -80,8 +80,8 @@ namespace RS
 		// Saves a changed copy of the active project, and makes it the active one. Its paths and module must be the same.
 		static bool ChangeActive(const Project& changed, std::string* pError = nullptr);
 
-		// Tells the user why the program ends before it has a window: in the log and a message box. Automated runs
-		// (-quitAfterFrames) only get the log, since nobody would click.
+		// Tells the user why the program ends before it has a window: in the log and a message box. Runs
+		// without error dialogs (CorePlatform::DisableErrorDialogs) only get the log.
 		static void ReportStartError(const std::string& error);
 	};
 }

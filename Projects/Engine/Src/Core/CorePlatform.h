@@ -26,7 +26,13 @@ namespace RS
 		static std::string GetLocalAppDataFolder();
 		// Shows it in Explorer: a folder's contents, or a file selected in its folder.
 		static void ShowInExplorer(const std::string& path);
+		// Does nothing after DisableErrorDialogs.
 		static void ShowErrorBox(const std::string& title, const std::string& text);
+
+		// From here on nothing that goes wrong waits for a click: not a failed assert, abort, a failed check of the C++ runtime
+		// (such as a vector index out of range in Debug) or a crash. The program ends instead. Failed checks are logged with a
+		// callstack. For runs that nobody watches: tests, scripts and agents (-noErrorDialogs).
+		static void DisableErrorDialogs();
 
 		std::string GetComputerNameStr() const;
 		std::string GetUserNameStr() const;

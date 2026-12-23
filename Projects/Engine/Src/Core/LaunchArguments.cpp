@@ -21,6 +21,8 @@ void RS::LaunchArguments::Init(int argc, char* argv[])
         ParseArgs((int)pointers.size(), pointers.data());
     else
         ParseArgs(argc, argv);
+    if (ContainsAny({ LaunchParams::noErrorDialogs, LaunchParams::quitAfterFrames }))
+        CorePlatform::DisableErrorDialogs();
     LOG_INFO("Launching {}", m_ProgramName);
     LOG_INFO("Launch arguments: {}", m_FullLaunchArgumentsStr.c_str());
 }
