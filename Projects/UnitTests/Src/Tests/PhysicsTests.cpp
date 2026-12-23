@@ -624,6 +624,69 @@ TEST_CASE_METHOD(PhysicsFixture, "Physics: queries", "[physics]")
 	}
 }
 
+TEST_CASE_METHOD(PhysicsFixture, "Physics: characters walk", "[physics]")
+{
+	const ECS::Entity ground = AddGround();
+	const auto addBox = [&](const char* name, const glm::vec3& position, const glm::vec3& size, const glm::vec3& rotation = glm::vec3(0.f))
+		{
+			const ECS::Entity box = Add(name, position);
+			registry.Get<TransformComponent>(box).scale = size;
+			registry.Get<TransformComponent>(box).rotation = rotation;
+			return box;
+		};
+	addBox("Wall", { 5.f, 1.f, 0.f }, { 1.f, 2.f, 20.f });
+	const ECS::Entity step = addBox("Step", { -3.f, 0.1f, 0.f }, { 2.f, 0.2f, 4.f });
+	addBox("High Step", { 0.f, 0.4f, 4.f }, { 4.f, 0.8f, 2.f });
+	addBox("Slope", { 0.f, 0.f, -8.f }, { 4.f, 0.2f, 8.f }, { 20.f, 0.f, 0.f });
+	Run(1);
+
+	// Walks with gravity, as a game does.
+	const auto walk = [&](CharacterMove move, const glm::vec3& speed, int steps, const PhysicsFilter& filter = {})
+		{
+			for (int i = 0; i < steps; ++i)
+			{
+				const float fall = move.isGrounded ? 0.f : move.velocity.y - 9.81f * s_Step;
+				move = World().MoveCharacter({}, move.position, { speed.x, fall, speed.z }, s_Step, filter);
+			}
+			return move;
+		};
+
+	// Falls, and stands.
+	const CharacterMove standing = walk({ { 0.f, 1.f, 0.f } }, {}, 60);
+	CHECK(standing.isGrounded);
+	CHECK(standing.ground == ground);
+	IsNear(standing.position, { 0.f, 0.f, 0.f }, 0.04f);
+
+	// In front of a wall it stops, and goes along it.
+	const CharacterMove atWall = walk(standing, { 3.f, 0.f, 1.f }, 180);
+	CHECK(atWall.position.x == Approx(4.2f).margin(0.05f));
+	CHECK(atWall.position.z == Approx(3.f).margin(0.1f));
+
+	// Up a low step and down again, but not up a high one.
+	const CharacterMove onStep = walk(standing, { -3.f, 0.f, 0.f }, 60);
+	CHECK(onStep.position.y == Approx(0.2f).margin(0.04f));
+	CHECK(onStep.ground == step);
+	const CharacterMove offStep = walk(onStep, { -3.f, 0.f, 0.f }, 60);
+	CHECK(offStep.isGrounded);
+	CHECK(offStep.position.y == Approx(0.f).margin(0.04f));
+	CHECK(walk(standing, { 0.f, 0.f, 3.f }, 120).position.z < 2.8f);
+
+	// Up a slope, and down it without leaving the ground.
+	CharacterMove onSlope = walk(standing, { 0.f, 0.f, -3.f }, 180);
+	CHECK(onSlope.position.y > 0.4f);
+	for (int i = 0; i < 60; ++i)
+	{
+		onSlope = walk(onSlope, { 0.f, 0.f, 3.f }, 1);
+		CHECK(onSlope.isGrounded);
+	}
+
+	// A jump leaves it. What the filter ignores is not there.
+	const CharacterMove jump = World().MoveCharacter({}, standing.position, { 0.f, 4.f, 0.f }, s_Step);
+	CHECK_FALSE(jump.isGrounded);
+	CHECK(jump.position.y > 0.05f);
+	CHECK_FALSE(walk(standing, {}, 30, { .ignore = ground }).isGrounded);
+}
+
 TEST_CASE_METHOD(PhysicsFixture, "Physics: collision layers", "[physics]")
 {
 	SECTION("What collides")

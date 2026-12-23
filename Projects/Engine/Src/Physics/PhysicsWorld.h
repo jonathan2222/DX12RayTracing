@@ -56,6 +56,24 @@ namespace RS
 		float			distance = 0.f;
 	};
 
+	// How a character walks (PhysicsWorld::MoveCharacter). It is an upright capsule.
+	struct CharacterShape
+	{
+		float			radius = 0.3f;
+		float			height = 1.8f;			// From end to end.
+		float			stepHeight = 0.35f;		// It walks up what is lower than this, and stays on the ground down it.
+		float			maxSlope = 50.f;		// Degrees. It slides down what is steeper.
+	};
+
+	struct CharacterMove
+	{
+		glm::vec3		position = glm::vec3(0.f);	// Of its feet.
+		glm::vec3		velocity = glm::vec3(0.f);	// What is left of it after what it walked into.
+		bool			isGrounded = false;			// It stands on something it can walk on.
+		glm::vec3		groundNormal = glm::vec3(0.f, 1.f, 0.f);
+		ECS::Entity		ground;						// The body it stands on.
+	};
+
 	/*
 		The bodies of a level that plays, made from its ColliderComponents and RigidBodyComponents:
 
@@ -107,6 +125,16 @@ namespace RS
 		// The bodies that touch the shape or are inside it.
 		std::vector<ECS::Entity> OverlapSphere(const glm::vec3& center, float radius, const PhysicsFilter& filter = {}) const;
 		std::vector<ECS::Entity> OverlapBox(const glm::vec3& center, const glm::vec3& size, const glm::quat& rotation = glm::quat(1.f, 0.f, 0.f, 0.f),
+			const PhysicsFilter& filter = {}) const;
+
+		// Moves a character from 'position', where its feet are, for 'deltaTime' seconds: along walls, over steps, and down slopes
+		// without leaving the ground. Bodies do not see it. Give it a kinematic one with a capsule if they should, and ignore that
+		// in 'filter'. For FixedUpdate. The game adds gravity to the velocity itself, and writes the result to its entity:
+		//
+		//	velocity.y = isGrounded ? 0.f : velocity.y - 9.81f * context.deltaTime;
+		//	const CharacterMove move = PhysicsSystem::GetWorld(context).MoveCharacter({}, transform.position, velocity, context.deltaTime, { .ignore = entity });
+		//	transform.position = move.position;
+		CharacterMove MoveCharacter(const CharacterShape& shape, const glm::vec3& position, const glm::vec3& velocity, float deltaTime,
 			const PhysicsFilter& filter = {}) const;
 
 		// These wake a dynamic body. False if the entity is not one, or was made after the last step.

@@ -11,11 +11,13 @@
 
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
@@ -1038,6 +1040,48 @@ namespace RS
 		JPH::BoxShape shape(ToJolt(glm::max(glm::abs(size) * 0.5f, glm::vec3(1e-4f))), 0.f);
 		shape.SetEmbedded();
 		return Overlap(m_pImpl->system, m_pImpl->bodies, shape, { center, rotation }, filter);
+	}
+
+	CharacterMove PhysicsWorld::MoveCharacter(const CharacterShape& shape, const glm::vec3& position, const glm::vec3& velocity, float deltaTime,
+		const PhysicsFilter& filter) const
+	{
+		CharacterMove move{ position + velocity * deltaTime, velocity };
+		if (!m_pImpl || deltaTime <= 0.f)
+			return move;
+
+		const float radius = std::max(shape.radius, 0.01f);
+		const float halfHeight = std::max(shape.height * 0.5f, radius + 0.001f);
+		JPH::CharacterVirtualSettings settings;
+		settings.mShape = new JPH::RotatedTranslatedShape(JPH::Vec3(0.f, halfHeight, 0.f), JPH::Quat::sIdentity(), new JPH::CapsuleShape(halfHeight - radius, radius));
+		settings.mMaxSlopeAngle = glm::radians(std::clamp(shape.maxSlope, 0.f, 89.f));
+		settings.mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisY(), -radius); // Only what its lower end touches carries it.
+		settings.mMaxStrength = 0.f; // It pushes nothing.
+
+		const QueryLayerFilter layers(filter);
+		const QueryBodyFilter bodies(m_pImpl->bodies, filter.ignore);
+		JPH::PhysicsSystem& system = m_pImpl->system;
+		JPH::TempAllocator& allocator = m_pImpl->tempAllocator;
+		const JPH::Ref<JPH::CharacterVirtual> pCharacter = new JPH::CharacterVirtual(&settings, ToJolt(position), JPH::Quat::sIdentity(), 0, &system);
+		// It keeps nothing between two moves, so it has to see first what it touches.
+		pCharacter->SetLinearVelocity(ToJolt(velocity));
+		pCharacter->RefreshContacts({}, layers, bodies, {}, allocator);
+
+		JPH::CharacterVirtual::ExtendedUpdateSettings update;
+		update.mStickToFloorStepDown = velocity.y > 0.f ? JPH::Vec3::sZero() : JPH::Vec3(0.f, -shape.stepHeight, 0.f); // Else it could not jump.
+		update.mWalkStairsStepUp = JPH::Vec3(0.f, shape.stepHeight, 0.f);
+		pCharacter->ExtendedUpdate(deltaTime, ToJolt(m_pImpl->gravity), update, {}, layers, bodies, {}, allocator);
+
+		move.position = FromJolt(pCharacter->GetPosition());
+		move.velocity = FromJolt(pCharacter->GetLinearVelocity());
+		move.isGrounded = pCharacter->GetGroundState() == JPH::CharacterBase::EGroundState::OnGround;
+		if (pCharacter->GetGroundState() != JPH::CharacterBase::EGroundState::InAir)
+		{
+			move.groundNormal = FromJolt(pCharacter->GetGroundNormal());
+			const JPH::BodyID ground = pCharacter->GetGroundBodyID();
+			if (!ground.IsInvalid())
+				move.ground = m_pImpl->bodies[(size_t)system.GetBodyInterfaceNoLock().GetUserData(ground)]->entity;
+		}
+		return move;
 	}
 
 	bool PhysicsWorld::AddForce(ECS::Entity body, const glm::vec3& force)
