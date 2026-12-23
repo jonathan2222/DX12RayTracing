@@ -1,4 +1,4 @@
-workspace "RayTracingProjectD3D12"
+workspace "Runestone"
 	startproject "Sandbox"
 	architecture "x64"
 	warnings "extra"
