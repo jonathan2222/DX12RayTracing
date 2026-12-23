@@ -46,5 +46,8 @@ Captures/
 # Per-user launch arguments (Smart Command Line Arguments extension)
 *.args.json
 
+# Games with a repository of their own (see README.md)
+/Projects/Games/PaperFront/
+
 # Config files the applications write at runtime (settings, camera, editor state)
 *.cfg

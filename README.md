@@ -29,6 +29,8 @@ Use `-project <file>` to open another project file, and `-level <file>` to open 
 
 **A new game:** File > New Game in any editor copies `Tools/GameTemplate` to `Projects/Games/<Name>`, runs Premake and compiles the game's editor.
 
+**A game in a repository of its own:** clone it into `Projects/Games/<Name>`, add that folder to `.gitignore` here, and run Premake. The build finds every game in `Projects/Games`. **PaperFront** is made that way, and its `EngineVersion.txt` has the engine commit it was made with.
+
 **A game for players:** File > Build Game in the game's editor makes a folder in `Projects/Games/<Game>/Build` with everything the game needs (see `Projects/Engine/Src/Project/PackagedGame.h`). It runs on a Windows PC with a DirectX 12 GPU, without Visual Studio or this repository. Both need Visual Studio with C++ here.
 
 **Before you release a game,** go through [Docs/ReleaseChecklist.md](Docs/ReleaseChecklist.md): the default font has to be replaced, and licenses added.
