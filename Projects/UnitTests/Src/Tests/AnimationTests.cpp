@@ -22,7 +22,7 @@
 
 /*
 	Tests for skeletal animation: skin weights, skeletons, playing animations, and what is loaded from FBX files. The WW1 soldier is the test file:
-	four meshes on one skeleton, made in Blender, with the animations Idle, Walk and Rest.
+	four meshes on one skeleton, made in Blender, with the animations Idle, Walk, Aim, Reload and Rest.
 	Run them with: UnitTests.exe [animation]
 */
 using namespace RS;
@@ -164,6 +164,18 @@ TEST_CASE("Skeletons from FBX files", "[animation]")
 			CHECK(glm::length(glm::vec3(matrix[0])) == Catch::Approx(1.f).margin(0.001f));
 	}
 
+	SECTION("Material slots")
+	{
+		// Levels name the materials in this order. It depends on how the file is exported.
+		const char* const names[] = { "Gear", "Rifle", "Head", "Uniform" };
+		REQUIRE(pMesh->materialSlots.size() == 4);
+		for (size_t i = 0; i < 4; ++i)
+		{
+			INFO(pMesh->materialSlots[i]);
+			CHECK(pMesh->materialSlots[i].find(names[i]) != std::string::npos);
+		}
+	}
+
 	SECTION("The bind pose gives the vertices back")
 	{
 		REQUIRE(pMesh->skin.size() == pMesh->positions.size());
@@ -180,7 +192,7 @@ TEST_CASE("Skeletons from FBX files", "[animation]")
 		const std::shared_ptr<const AnimationSet> pSet = Animations::Get(SoldierFile);
 		REQUIRE(pSet);
 		CHECK(Animations::Get(SoldierFile) == pSet);	// Read once.
-		CHECK(pSet->clips.size() == 3);
+		CHECK(pSet->clips.size() == 5);
 		const AnimationClip* pIdle = pSet->Find("Idle_PortArms");
 		const AnimationClip* pWalk = pSet->Find("Walk_PortArms");
 		const AnimationClip* pRest = pSet->Find("Rest_APose");
@@ -623,7 +635,7 @@ TEST_CASE("Animations fade into each other", "[animation]")
 		const float x = scene.GetX();
 		CHECK(x > 0.f);
 		CHECK(x < 1.5f);
-		CHECK(scene.Play("Turn", { .loop = false, .fade = 1.f }));
+		CHECK(scene.Play("Turn", { .fade = 1.f, .loop = false }));
 		scene.level.Update(0.f);
 		CHECK(scene.GetX() == Catch::Approx(x));
 		scene.level.Update(0.5f);
@@ -654,7 +666,7 @@ TEST_CASE("Animations fade into each other", "[animation]")
 		AnimatedLevel other({});
 		other.level.Start();
 		other.level.Update(0.f);
-		CHECK(other.Play("Turn", { .speed = -1.f, .fade = 1.f }));
+		CHECK(other.Play("Turn", { .fade = 1.f, .speed = -1.f }));
 		other.level.Update(0.f);
 		CHECK(other.GetPose().matrices[1][3].x == Catch::Approx(-1.f));
 	}
@@ -825,6 +837,295 @@ TEST_CASE("The soldier walks", "[animation]")
 	}
 	CHECK(largestStep > 0.001f);
 	CHECK(largestStep < 0.08f);
+	CHECK(errors.GetCount() == 0);
+}
+
+TEST_CASE("Layers play over the rest of the body", "[animation]")
+{
+	// The hips carry a spine with an arm, and a leg. In 'All' every joint goes along X, 1 per second, in 'Wave' along Y, 1 per
+	// second. 'Short' is as Wave, for half a second.
+	const char* const names[] = { "hips", "leg", "spine", "arm" };
+	auto pSkeleton = std::make_shared<Skeleton>();
+	pSkeleton->joints.resize(4);
+	for (int i = 0; i < 4; ++i)
+		pSkeleton->joints[i].name = names[i];
+	pSkeleton->joints[1].parent = pSkeleton->joints[2].parent = 0;
+	pSkeleton->joints[3].parent = 2;
+	const auto makeClip = [&](const std::string& name, const glm::vec3& direction, float length)
+		{
+			AnimationClip clip;
+			clip.name = name;
+			clip.length = length;
+			clip.poseCount = 2;
+			clip.joints = { "hips", "leg", "spine", "arm" };
+			clip.poses.resize(4, MakePose(glm::vec3(0.f)));
+			clip.poses.resize(8, MakePose(direction * length));
+			return clip;
+		};
+	auto pSet = std::make_shared<AnimationSet>();
+	pSet->pSkeleton = pSkeleton;
+	pSet->clips = { makeClip("All", { 1.f, 0.f, 0.f }, 100.f), makeClip("Wave", { 0.f, 1.f, 0.f }, 100.f), makeClip("Short", { 0.f, 1.f, 0.f }, 0.5f) };
+	AnimationClip onlyArm = makeClip("OnlyArm", { 0.f, 0.f, 1.f }, 100.f);
+	onlyArm.joints = { "arm" };
+	onlyArm.poses = { MakePose({ 0.f, 0.f, 5.f }), MakePose({ 0.f, 0.f, 5.f }) };
+	pSet->clips.push_back(onlyArm);
+	Animations::Set("@TestBody", pSet);
+
+	Test::ErrorLogCounter errors;
+	AnimatedLevel scene({ .animation = "All", .layers = { "spine" } }, "@TestBody");
+	Level& level = scene.level;
+	level.Start();
+	level.Update(0.f);
+	level.Update(1.f);
+	const auto isAt = [&](int joint, float x, float y)
+		{
+			const glm::vec3 position = scene.GetPose().joints[joint].pose.position;
+			INFO(names[joint] << ": " << position.x << ", " << position.y);
+			CHECK(glm::distance(glm::vec2(position), glm::vec2(x, y)) < 1e-4f);
+		};
+	const auto isFinished = [&](uint32 layer) { return AnimationSystem::IsFinished(scene.GetContext(), scene.entity, layer); };
+	const auto getAnimation = [&](uint32 layer) { return AnimationSystem::GetAnimation(scene.GetContext(), scene.entity, layer); };
+	const auto stop = [&](const AnimationStopParams& params) { AnimationSystem::Stop(scene.GetContext(), scene.entity, params); };
+	for (int joint = 0; joint < 4; ++joint)
+		isAt(joint, 1.f, 0.f);	// A layer that plays nothing does nothing.
+
+	SECTION("Only its joints change")
+	{
+		CHECK(scene.Play("Wave", { .layer = 1 }));
+		CHECK(getAnimation(0) == "All");
+		CHECK(getAnimation(1) == "Wave");
+		level.Update(0.f);
+		level.Update(1.f);
+		isAt(0, 2.f, 0.f);
+		isAt(1, 2.f, 0.f);
+		isAt(2, 0.f, 1.f);
+		isAt(3, 0.f, 1.f);
+		CHECK(scene.Play("Wave", { .layer = 1 }));	// Does not start over.
+		level.Update(1.f);
+		isAt(3, 0.f, 2.f);
+
+		// Layer 0 fades below it, and the layer does not notice.
+		CHECK(scene.Play("Wave", { .fade = 1.f }));
+		level.Update(0.f);
+		level.Update(0.5f);
+		isAt(1, 1.75f, 0.25f);
+		isAt(3, 0.f, 2.5f);
+
+		// A joint that the animation does not move is that of the layer below.
+		CHECK(scene.Play("OnlyArm", { .layer = 1 }));
+		level.Update(0.f);
+		CHECK(scene.GetPose().joints[2].pose.position == scene.GetPose().joints[1].pose.position);
+		CHECK(scene.GetPose().joints[3].pose.position.z == 5.f);
+	}
+	SECTION("Fade in and out")
+	{
+		CHECK(scene.Play("Wave", { .layer = 1, .fade = 1.f }));
+		level.Update(0.f);
+		isAt(3, 1.f, 0.f);
+		level.Update(0.5f);
+		isAt(1, 1.5f, 0.f);
+		isAt(3, 0.75f, 0.25f);	// Half-way between (1.5, 0) and (0, 0.5).
+		level.Update(0.5f);
+		isAt(3, 0.f, 1.f);
+		stop({ .layer = 1, .fade = 1.f });
+		CHECK(getAnimation(1).empty());
+		level.Update(0.5f);
+		isAt(1, 2.5f, 0.f);
+		isAt(3, 1.25f, 0.75f);	// It plays on meanwhile.
+		stop({ .layer = 1, .fade = 1.f });	// It does already.
+		level.Update(0.5f);
+		isAt(3, 3.f, 0.f);
+
+		// Stopped while it fades in: from the pose of that moment.
+		CHECK(scene.Play("Wave", { .layer = 1, .fade = 1.f }));
+		level.Update(0.f);
+		level.Update(0.5f);
+		isAt(3, 1.75f, 0.25f);
+		stop({ .layer = 1, .fade = 1.f });
+		level.Update(0.f);
+		isAt(3, 1.75f, 0.25f);
+		stop({ .layer = 1 });	// Now at once.
+		level.Update(0.f);
+		isAt(3, 3.5f, 0.f);
+	}
+	SECTION("One that does not loop goes away by itself")
+	{
+		CHECK(scene.Play("Short", { .layer = 1, .fade = 0.2f, .loop = false }));
+		level.Update(0.f);
+		level.Update(0.4f);
+		isAt(3, 0.f, 0.4f);
+		CHECK_FALSE(isFinished(1));
+		level.Update(0.1f);
+		isAt(3, 0.f, 0.5f);
+		CHECK(isFinished(1));
+		CHECK_FALSE(isFinished(0));
+		CHECK(getAnimation(1) == "Short");	// Played last.
+		level.Update(0.1f);
+		isAt(3, 0.8f, 0.25f);	// Half-way between (1.6, 0) and the last pose.
+		level.Update(0.1f);
+		isAt(3, 1.7f, 0.f);
+		level.Update(1.f);
+		CHECK(isFinished(1));
+
+		CHECK(scene.Play("Short", { .layer = 1, .loop = false }));	// Again.
+		CHECK_FALSE(isFinished(1));
+		level.Update(0.f);
+		level.Update(0.25f);
+		isAt(3, 0.f, 0.25f);
+		stop({ .layer = 1 });
+		CHECK_FALSE(isFinished(1));
+
+		// Two in one frame: only the last is seen, and it fades from what was there before.
+		CHECK(scene.Play("Short", { .layer = 1, .fade = 1.f }));
+		CHECK(scene.Play("Wave", { .layer = 1, .fade = 1.f }));
+		level.Update(0.f);
+		CHECK(scene.GetPose().joints[3].pose.position == scene.GetPose().joints[1].pose.position);
+	}
+	SECTION("The later layer wins, also over a part of the earlier one")
+	{
+		scene.GetAnimator().layers = { "spine", "arm", "spine" };
+		CHECK(scene.Play("Wave", { .layer = 2 }));
+		level.Update(0.f);
+		level.Update(1.f);
+		isAt(2, 2.f, 0.f);
+		isAt(3, 0.f, 1.f);
+		CHECK(scene.Play("OnlyArm", { .layer = 1 }));
+		CHECK(scene.Play("Short", { .layer = 3 }));
+		level.Update(0.f);
+		level.Update(0.25f);
+		isAt(2, 0.f, 0.25f);
+		isAt(3, 0.f, 0.25f);
+		stop({ .layer = 3 });
+		level.Update(0.f);
+		isAt(3, 0.f, 1.25f);
+		stop({ .layer = 2 });
+		level.Update(0.f);
+		CHECK(scene.GetPose().joints[3].pose.position.z == 5.f);
+	}
+	SECTION("Names and numbers that do not exist")
+	{
+		scene.GetAnimator().layers = { "tail", "spine" };
+		CHECK(scene.Play("Wave", { .layer = 1 }));
+		level.Update(0.f);
+		level.Update(1.f);
+		isAt(3, 2.f, 0.f);
+		CHECK(errors.GetWarningCount() == 1);
+		CHECK(scene.Play("Wave", { .layer = 2 }));	// The numbers of the others stay.
+		level.Update(0.f);
+		level.Update(1.f);
+		isAt(3, 0.f, 1.f);
+		CHECK_FALSE(scene.Play("Wave", { .layer = 3 }));
+		CHECK_FALSE(scene.Play("Wave", { .layer = 3 }));
+		CHECK(errors.GetWarningCount() == 2);
+		CHECK_FALSE(isFinished(3));
+		CHECK(getAnimation(3).empty());
+		stop({ .layer = 3 });
+		CHECK_FALSE(scene.Play("NoSuchAnimation", { .layer = 2 }));
+		level.Update(0.f);
+		isAt(3, 0.f, 1.f);	// Goes on.
+		scene.GetAnimator().layers = { "spine", "spine", "spine", "spine" };
+		level.Update(0.f);
+		CHECK(errors.GetWarningCount() == 4);
+		CHECK_FALSE(scene.Play("Wave", { .layer = 4 }));
+		scene.GetAnimator().layers.clear();
+		level.Update(0.f);
+		isAt(3, 3.f, 0.f);
+	}
+	SECTION("Stopping the whole body")
+	{
+		stop({ .fade = 1.f });
+		level.Update(0.5f);
+		isAt(3, 0.75f, 0.f);
+		level.Update(0.5f);
+		isAt(3, 0.f, 0.f);
+		level.Update(1.f);
+		isAt(3, 0.f, 0.f);	// The Animator's own animation does not come back.
+	}
+	SECTION("An attached entity follows a joint that a layer moves")
+	{
+		const ECS::Entity lamp = level.CreateEntity("Lamp", scene.layer, scene.entity);
+		level.GetRegistry().Add<JointAttachmentComponent>(lamp).joint = "arm";
+		CHECK(scene.Play("Wave", { .layer = 1 }));
+		level.Update(0.f);
+		level.Update(1.f);
+		const glm::vec3 position(level.GetRegistry().Get<WorldTransformComponent>(lamp).matrix[3]);
+		CHECK(glm::distance(position, glm::vec3(2.f, 2.f, 0.f)) < 1e-4f);	// The hips, and twice up.
+	}
+	SECTION("The files change while a layer plays")
+	{
+		CHECK(scene.Play("Wave", { .layer = 1 }));
+		level.Update(0.f);
+		level.Update(1.f);
+		auto pLess = std::make_shared<AnimationSet>(*pSet);
+		pLess->clips.erase(pLess->clips.begin() + 1);
+		Animations::Set("@TestBody", pLess);
+		level.Update(0.f);
+		isAt(3, 2.f, 0.f);
+		Animations::Set("@TestBody", std::make_shared<AnimationSet>(*pSet));
+		level.Update(0.f);
+		level.Update(0.f);
+		CHECK(scene.GetPose().joints[3].pose.position.x == 0.f);
+
+		// It still fades out as it was told to.
+		CHECK(scene.Play("Short", { .layer = 1, .fade = 0.2f, .loop = false }));
+		level.Update(0.f);
+		level.Update(0.4f);
+		Animations::Set("@TestBody", std::make_shared<AnimationSet>(*pSet));
+		level.Update(0.1f);
+		CHECK(isFinished(1));
+		CHECK(scene.GetPose().joints[3].pose.position.x == 0.f);
+		level.Update(0.1f);
+		const float x = scene.GetPose().joints[3].pose.position.x;
+		CHECK(x > 0.f);
+		CHECK(x < scene.GetPose().joints[1].pose.position.x);
+	}
+	SECTION("In level files")
+	{
+		ComponentReflection::RegisterBuiltIns();
+		const LevelLoadResult loaded = LevelSerializer::FromJson(LevelSerializer::ToJson(level));
+		REQUIRE(loaded.pLevel);
+		CHECK(loaded.pLevel->GetRegistry().Get<AnimatorComponent>(loaded.pLevel->FindEntity("Soldier")).layers == std::vector<std::string>{ "spine" });
+	}
+	CHECK(errors.GetCount() == 0);
+	Animations::Set("@TestBody", nullptr);
+}
+
+TEST_CASE("The soldier aims and reloads while he walks", "[animation]")
+{
+	Test::ErrorLogCounter errors;
+	AnimatedLevel scene({ .animation = "Walk_PortArms", .layers = { "spine_01" } }, SoldierFile);
+	AnimatedLevel walker({ .animation = "Walk_PortArms" }, SoldierFile);
+	scene.level.Start();
+	walker.level.Start();
+	const auto getJoint = [](AnimatedLevel& from, const char* pName) { return AnimationSystem::GetJointMatrix(from.GetContext(), from.entity, pName); };
+	const auto update = [&](int frames)
+		{
+			for (int i = 0; i < frames; ++i)
+			{
+				scene.level.Update(1.f / 60.f);
+				walker.level.Update(1.f / 60.f);
+				CHECK(glm::distance(getJoint(scene, "foot.L")[3], getJoint(walker, "foot.L")[3]) < 1e-4f);	// The legs do not notice.
+			}
+		};
+	update(20);
+	const glm::vec3 carried(getJoint(scene, "weapon.R")[3]);
+	CHECK(scene.Play("Aim", { .layer = 1, .fade = 0.2f }));
+	update(30);
+	// The rifle is at the shoulder, and points forward. The right eye is behind it.
+	const glm::mat4 rifle = getJoint(scene, "weapon.R");
+	CHECK(rifle[3].y > carried.y + 0.2f);
+	CHECK(glm::normalize(glm::vec3(rifle[1])).z > 0.95f);
+	const glm::vec3 eye = glm::vec3(glm::inverse(rifle) * getJoint(scene, "eye.R")[3]);
+	CHECK(std::abs(eye.x) < 0.04f);
+	CHECK(eye.y < -0.05f);
+
+	CHECK(scene.Play("Reload", { .layer = 1, .fade = 0.2f, .loop = false }));
+	update(30);
+	CHECK(getJoint(scene, "weapon.R")[3].y < rifle[3].y - 0.2f);
+	CHECK_FALSE(AnimationSystem::IsFinished(scene.GetContext(), scene.entity, 1));
+	update(200);
+	CHECK(AnimationSystem::IsFinished(scene.GetContext(), scene.entity, 1));
+	CHECK(glm::distance(getJoint(scene, "weapon.R")[3], getJoint(walker, "weapon.R")[3]) < 1e-4f);
 	CHECK(errors.GetCount() == 0);
 }
 

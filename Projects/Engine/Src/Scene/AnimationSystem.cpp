@@ -54,70 +54,105 @@ namespace RS
 			}
 		}
 
-		void EndFade(AnimatorStateComponent& state)
+		void EndFade(AnimationLayerState& layer)
 		{
-			state.previous = {};
-			state.previousPose.clear();
-			state.fadeTime = state.fadeLength = 0.f;
+			layer.previous = {};
+			layer.previousPose.clear();
+			layer.fadeTime = layer.fadeLength = 0.f;
 		}
 
-		// Before 'current' changes to another animation.
-		void BeginFade(AnimatorStateComponent& state, const SkeletalPoseComponent* pShown, float seconds)
+		// Before 'current' changes to another animation, or to none.
+		void BeginFade(AnimationLayerState& layer, bool isBase, float seconds)
 		{
-			// Nobody wants to see the arms come down from the bind pose: without an animation before it, there is no fade.
-			if (!(seconds > 0.f) || !state.current.pClip || !pShown || pShown->pSkeleton != state.pSkeleton)
+			const bool isUnseen = layer.current.pClip && layer.current.isNew;
+			const bool isFading = layer.fadeLength > 0.f;
+			// Nobody wants to see the arms come down from the bind pose: without an animation before it, layer 0 does not fade.
+			if (!(seconds > 0.f) || (isBase && !isFading && !layer.current.pClip))
 			{
-				EndFade(state);
+				EndFade(layer);
 				return;
 			}
-			if (state.fadeLength > 0.f || state.current.isNew)
+			if (isFading && isUnseen && layer.fadeTime == 0.f)
 			{
-				state.previousPose = pShown->joints;
-				state.previous = {};
+				// Two in one frame: it still fades from what was there before the first.
+			}
+			else if (isFading || isUnseen)
+			{
+				if (isBase && layer.result.empty())
+				{
+					EndFade(layer);
+					return;
+				}
+				layer.previousPose = layer.result;
+				layer.previous = {};
 			}
 			else
 			{
-				state.previous = std::move(state.current);
+				layer.previous = std::move(layer.current);
+				layer.previousPose.clear();
 			}
-			state.fadeTime = 0.f;
-			state.fadeLength = seconds;
+			layer.fadeTime = 0.f;
+			layer.fadeLength = seconds;
 		}
 
-		void AdvanceAll(AnimatorStateComponent& state, float seconds, float speed)
+		void AdvanceLayer(AnimationLayerState& layer, bool isBase, float seconds, float speed)
 		{
 			// The fade starts together with the animation, in the frame after the one with its first pose.
-			if (state.fadeLength > 0.f && !state.current.isNew)
-				state.fadeTime += seconds;
-			if (state.fadeTime >= state.fadeLength)
-				EndFade(state);
-			Advance(state.previous, seconds * speed * state.previous.speed);
-			Advance(state.current, seconds * speed * state.current.speed);
+			if (layer.fadeLength > 0.f && !(layer.current.pClip && layer.current.isNew))
+				layer.fadeTime += seconds;
+			if (layer.fadeTime >= layer.fadeLength)
+				EndFade(layer);
+			Advance(layer.previous, seconds * speed * layer.previous.speed);
+			Advance(layer.current, seconds * speed * layer.current.speed);
+			if (!isBase && layer.current.isFinished)
+			{
+				BeginFade(layer, false, layer.fadeOut);
+				layer.current = {};
+				layer.hasEnded = true;
+			}
 		}
 
-		void Sample(const Skeleton& skeleton, const AnimationPlayback& playback, std::vector<JointPose>& pose)
+		// The pose of 'playback' in 'pose'. Joints that it does not move stay as in 'below'.
+		void Sample(const AnimationPlayback& playback, const std::vector<JointPose>& below, std::vector<JointPose>& pose)
 		{
-			pose.resize(skeleton.joints.size());
-			for (size_t joint = 0; joint < pose.size(); ++joint)
-				pose[joint] = skeleton.joints[joint].bindPose;
+			pose = below;
 			if (playback.pClip)
 				playback.pClip->Sample(playback.time, playback.skeletonJoints, pose);
 		}
 
-		void MakePose(const AnimatorStateComponent& state, SkeletalPoseComponent& pose)
+		// Puts the layer over what is in 'pose'.
+		void ApplyLayer(AnimationLayerState& layer, bool isBase, std::vector<JointPose>& pose)
 		{
-			pose.pSkeleton = state.pSkeleton;
-			Sample(*state.pSkeleton, state.current, pose.joints);
-			if (state.fadeLength > 0.f)
+			const bool isFading = layer.fadeLength > 0.f;
+			if ((!layer.current.pClip && !isFading) || (!isBase && layer.mask.size() != pose.size()))
 			{
-				std::vector<JointPose> sampled;
-				if (state.previousPose.empty())
-					Sample(*state.pSkeleton, state.previous, sampled);
-				const std::vector<JointPose>& from = state.previousPose.empty() ? sampled : state.previousPose;
-				const float t = glm::smoothstep(0.f, 1.f, state.fadeTime / state.fadeLength);
-				for (size_t joint = 0; joint < pose.joints.size(); ++joint)
-					pose.joints[joint] = Blend(from[joint], pose.joints[joint], t);
+				layer.result.clear();
+				return;
 			}
-			state.pSkeleton->GetModelMatrices(pose.joints, pose.matrices);
+			static thread_local std::vector<JointPose> s_From, s_To;
+			Sample(layer.current, pose, s_To);
+			if (isFading && layer.previousPose.empty())
+				Sample(layer.previous, pose, s_From);
+			const std::vector<JointPose>& from = layer.previousPose.empty() ? s_From : layer.previousPose;
+			const float t = isFading ? glm::smoothstep(0.f, 1.f, layer.fadeTime / layer.fadeLength) : 1.f;
+			for (size_t joint = 0; joint < pose.size(); ++joint)
+			{
+				if (isBase || layer.mask[joint])
+					pose[joint] = isFading ? Blend(from[joint], s_To[joint], t) : s_To[joint];
+			}
+			layer.result = pose;
+		}
+
+		void MakePose(AnimatorStateComponent& state, SkeletalPoseComponent& pose)
+		{
+			const Skeleton& skeleton = *state.pSkeleton;
+			pose.pSkeleton = state.pSkeleton;
+			pose.joints.resize(skeleton.joints.size());
+			for (size_t joint = 0; joint < pose.joints.size(); ++joint)
+				pose.joints[joint] = skeleton.joints[joint].bindPose;
+			for (size_t i = 0; i < state.layers.size(); ++i)
+				ApplyLayer(state.layers[i], i == 0, pose.joints);
+			skeleton.GetModelMatrices(pose.joints, pose.matrices);
 		}
 	}
 
@@ -148,9 +183,13 @@ namespace RS
 			LogOnce(std::format("AnimationSystem: there is no animation '{}' for the mesh '{}'. Its file has: {}.", animation, mesh, names.empty() ? "none" : names));
 			return false;
 		}
-		BeginFade(state, registry.TryGet<SkeletalPoseComponent>(entity), params.fade);
-		state.animation = animation;
-		AnimationPlayback& current = state.current = {};
+		AnimationLayerState& layer = state.layers[params.layer];
+		BeginFade(layer, params.layer == 0, params.fade);
+		layer.animation = animation;
+		layer.fadeOut = params.fade;
+		layer.hasEnded = false;
+		layer.isMissing = false;
+		AnimationPlayback& current = layer.current = {};
 		current.pSet = pSet;
 		current.pClip = pSet->Find(animation);
 		current.skeletonJoints = current.pClip->FindJoints(*state.pSkeleton);
@@ -159,6 +198,37 @@ namespace RS
 		current.time = animator.speed * params.speed < 0.f ? current.pClip->length : 0.f;
 		current.isRunning = true;
 		return true;
+	}
+
+	void AnimationSystem::PrepareLayers(const std::string& mesh, const AnimatorComponent& animator, AnimatorStateComponent& state, bool hasNewSkeleton)
+	{
+		if (animator.layers.size() + 1 > MaxLayers)
+			LogOnce(std::format("AnimationSystem: an Animator has {} layers, and only the first {} are used.", animator.layers.size(), MaxLayers - 1));
+		state.layers.resize(std::min(animator.layers.size() + 1, (size_t)MaxLayers));
+		for (size_t i = 1; i < state.layers.size(); ++i)
+		{
+			AnimationLayerState& layer = state.layers[i];
+			const std::string& joint = animator.layers[i - 1];
+			if (layer.joint == joint && !hasNewSkeleton)
+				continue;
+			layer.joint = joint;
+			layer.mask.clear();
+			const uint32 root = state.pSkeleton && !joint.empty() ? state.pSkeleton->Find(joint) : Skeleton::NoJoint;
+			if (root != Skeleton::NoJoint)
+			{
+				layer.mask.resize(state.pSkeleton->joints.size(), 0);
+				layer.mask[root] = 1;
+				for (size_t j = root + 1; j < layer.mask.size(); ++j) // Parents come first.
+				{
+					const uint32 parent = state.pSkeleton->joints[j].parent;
+					layer.mask[j] = parent != Skeleton::NoJoint && layer.mask[parent];
+				}
+			}
+			else if (state.pSkeleton && !joint.empty())
+			{
+				LogOnce(std::format("AnimationSystem: the mesh '{}' has no joint '{}' for a layer. The layer does nothing.", mesh, joint));
+			}
+		}
 	}
 
 	AnimatorStateComponent* AnimationSystem::Prepare(ECS::Registry& registry, ECS::Entity entity, bool isPreview)
@@ -175,40 +245,57 @@ namespace RS
 		}
 
 		// Another mesh, or its file has changed.
-		const std::shared_ptr<const AnimationSet> pMeshSet = Animations::Get(GetMesh(registry, entity));
+		const std::string mesh = GetMesh(registry, entity);
+		const std::shared_ptr<const AnimationSet> pMeshSet = Animations::Get(mesh);
 		const std::shared_ptr<const Skeleton> pSkeleton = pMeshSet ? pMeshSet->pSkeleton : nullptr;
 		const bool hasNewSkeleton = pState->pSkeleton != pSkeleton;
 		pState->pSkeleton = pSkeleton;
 		if (hasNewSkeleton)
-			EndFade(*pState);
+		{
+			for (AnimationLayerState& layer : pState->layers)
+			{
+				EndFade(layer);
+				layer.result.clear();
+			}
+		}
+		PrepareLayers(mesh, *pAnimator, *pState, hasNewSkeleton);
 
 		// A name that was wrong can be right by now: a file was added or has changed.
-		const bool isFound = pState->animation.empty() && !pState->start.empty() && pSkeleton && FindSet(GetMesh(registry, entity), *pAnimator, pState->start);
-		if (isNew || isFound || pState->start != pAnimator->animation) // Or changed in Properties.
+		const bool isFound = pState->isStartMissing && pSkeleton && FindSet(mesh, *pAnimator, pState->start);
+		const bool isStart = isNew || isFound || pState->start != pAnimator->animation; // Or changed in Properties.
+		if (isStart)
 		{
+			AnimationLayerState& layer = pState->layers[0];
 			pState->start = pAnimator->animation;
-			pState->current = {};
-			EndFade(*pState);
-			pState->animation.clear();
-			if (!pState->start.empty() && Start(registry, entity, *pState, pState->start, { .loop = pAnimator->loop }))
-				pState->current.isRunning = pAnimator->playOnStart && !isPreview;
+			layer = {};
+			pState->isStartMissing = !pState->start.empty() && !Start(registry, entity, *pState, pState->start, { .loop = pAnimator->loop });
+			layer.current.isRunning = layer.current.pClip && pAnimator->playOnStart && !isPreview;
 		}
-		else if (!pState->animation.empty() && (hasNewSkeleton || FindSet(GetMesh(registry, entity), *pAnimator, pState->animation) != pState->current.pSet))
+		for (uint32 i = isStart ? 1 : 0; i < (uint32)pState->layers.size(); ++i)
 		{
+			AnimationLayerState& layer = pState->layers[i];
+			if (!layer.current.pClip && !layer.isMissing)
+				continue;
+			if (!hasNewSkeleton && FindSet(mesh, *pAnimator, layer.animation) == layer.current.pSet)
+				continue;
 			// The same animation of the new files, from where it was.
-			const std::string animation = pState->animation;
-			const AnimationPlayback before = pState->current;
-			if (Start(registry, entity, *pState, animation, { .loop = before.loop, .speed = before.speed }))
+			const std::string animation = layer.animation;
+			const AnimationPlayback before = layer.current;
+			const float fadeOut = layer.fadeOut;
+			if (Start(registry, entity, *pState, animation, { .layer = i, .loop = before.loop, .speed = before.speed }))
 			{
-				pState->current.time = std::min(before.time, pState->current.pClip->length);
-				pState->current.isRunning = before.isRunning;
-				pState->current.isFinished = before.isFinished;
-				pState->current.isNew = before.isNew;
+				layer.current.time = std::min(before.time, layer.current.pClip->length);
+				layer.current.isRunning = before.isRunning;
+				layer.current.isFinished = before.isFinished;
+				layer.current.isNew = before.isNew;
+				layer.fadeOut = fadeOut;
 			}
 			else
 			{
-				pState->current = {};
-				EndFade(*pState);
+				EndFade(layer);
+				layer.current.pSet = nullptr;	// Keeps how it was played, for when it is there again.
+				layer.current.pClip = nullptr;
+				layer.isMissing = true;
 			}
 		}
 		return pState;
@@ -276,7 +363,11 @@ namespace RS
 					AnimatorStateComponent& state = *registry.TryGet<AnimatorStateComponent>(skinned[i]);
 					SkeletalPoseComponent& pose = *registry.TryGet<SkeletalPoseComponent>(skinned[i]);
 					if (advance)
-						AdvanceAll(state, context.deltaTime, registry.TryGet<AnimatorComponent>(skinned[i])->speed);
+					{
+						const float speed = registry.TryGet<AnimatorComponent>(skinned[i])->speed;
+						for (size_t layer = 0; layer < state.layers.size(); ++layer)
+							AdvanceLayer(state.layers[layer], layer == 0, context.deltaTime, speed);
+					}
 					MakePose(state, pose);
 				}
 			});
@@ -289,11 +380,18 @@ namespace RS
 		AnimatorStateComponent* pState = pSystem && context.registry.IsValid(entity) ? pSystem->Prepare(context.registry, entity, false) : nullptr;
 		if (!pState)
 			return false;
-		AnimationPlayback& current = pState->current;
-		if (current.pClip && pState->animation == animation && !params.restart)
+		if (params.layer >= pState->layers.size())
+		{
+			pSystem->LogOnce(std::format("AnimationSystem: cannot play '{}' in layer {}: the Animator of '{}' has no such layer.", animation, params.layer, GetMesh(context.registry, entity)));
+			return false;
+		}
+		AnimationLayerState& layer = pState->layers[params.layer];
+		AnimationPlayback& current = layer.current;
+		if (current.pClip && layer.animation == animation && !params.restart)
 		{
 			current.loop = params.loop;
 			current.speed = params.speed;
+			layer.fadeOut = params.fade;
 			current.isRunning = true;	// It may have waited for this.
 			if (params.loop)
 				current.isFinished = false;
@@ -302,16 +400,42 @@ namespace RS
 		return pSystem->Start(context.registry, entity, *pState, animation, params);
 	}
 
-	bool AnimationSystem::IsFinished(const ECS::SystemContext& context, ECS::Entity entity)
+	void AnimationSystem::Stop(const ECS::SystemContext& context, ECS::Entity entity, const AnimationStopParams& params)
 	{
-		const AnimatorStateComponent* pState = context.registry.TryGet<AnimatorStateComponent>(entity);
-		return pState && pState->current.isFinished;
+		AnimatorStateComponent* pState = context.registry.IsValid(entity) ? context.registry.TryGet<AnimatorStateComponent>(entity) : nullptr;
+		if (!pState || params.layer >= pState->layers.size())
+			return;
+		AnimationLayerState& layer = pState->layers[params.layer];
+		if (layer.current.pClip)	// Else it fades out already.
+			BeginFade(layer, params.layer == 0, params.fade);
+		else if (!(params.fade > 0.f))
+			EndFade(layer);
+		layer.current = {};
+		layer.animation.clear();
+		layer.hasEnded = layer.isMissing = false;
+		if (params.layer == 0)
+			pState->isStartMissing = false;
 	}
 
-	std::string AnimationSystem::GetAnimation(const ECS::SystemContext& context, ECS::Entity entity)
+	namespace
 	{
-		const AnimatorStateComponent* pState = context.registry.TryGet<AnimatorStateComponent>(entity);
-		return pState ? pState->animation : std::string();
+		const AnimationLayerState* FindLayer(const ECS::SystemContext& context, ECS::Entity entity, uint32 layer)
+		{
+			const AnimatorStateComponent* pState = context.registry.TryGet<AnimatorStateComponent>(entity);
+			return pState && layer < pState->layers.size() ? &pState->layers[layer] : nullptr;
+		}
+	}
+
+	bool AnimationSystem::IsFinished(const ECS::SystemContext& context, ECS::Entity entity, uint32 layer)
+	{
+		const AnimationLayerState* pLayer = FindLayer(context, entity, layer);
+		return pLayer && (pLayer->hasEnded || pLayer->current.isFinished);
+	}
+
+	std::string AnimationSystem::GetAnimation(const ECS::SystemContext& context, ECS::Entity entity, uint32 layer)
+	{
+		const AnimationLayerState* pLayer = FindLayer(context, entity, layer);
+		return pLayer ? pLayer->animation : std::string();
 	}
 
 	glm::mat4 AnimationSystem::GetJointMatrix(const ECS::SystemContext& context, ECS::Entity entity, const std::string& joint)

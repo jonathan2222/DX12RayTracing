@@ -115,7 +115,9 @@ namespace RS
 				.Tooltip("More FBX files with animations. Their joints need the same names as those of the mesh.")
 			.Field("Speed", &AnimatorComponent::speed, FieldHint::None, 0.01f).Tooltip("2: twice as fast. Below 0: backwards.")
 			.Field("Loop", &AnimatorComponent::loop)
-			.Field("Play On Start", &AnimatorComponent::playOnStart).Tooltip("Or else it waits in the first pose.");
+			.Field("Play On Start", &AnimatorComponent::playOnStart).Tooltip("Or else it waits in the first pose.")
+			.Field("Layers", &AnimatorComponent::layers)
+				.Tooltip("Names of joints, up to 3. Each is a layer in which the game can play an animation for that joint and all below it, such as spine_01 to aim while the legs walk.");
 
 		Register<JointAttachmentComponent>("Joint Attachment")
 			.Field("Joint", &JointAttachmentComponent::joint)

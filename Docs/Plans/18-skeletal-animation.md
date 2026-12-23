@@ -173,11 +173,20 @@ Each part is tested in Debug, Release and Production before the next one starts.
 - A collider on an attached entity stays where it would be without the joint, unless the entity has a body of its own.
 - `Stop` comes with the layers: for the whole body it would only show the bind pose.
 
-### 6. Layers
+### 6. Layers (done, December 2026)
 - The Layers field, a mask of joints per layer (made once per skeleton and joint), and `layer` in `Play`, `Stop` and `IsFinished`.
 - The soldier has no animation to aim with: only Idle, Walk and Rest. Make `Aim` and a short one that does not loop, such as `Reload`, in `WW1Soldier_LowPoly.blend`, and export the FBX again.
 
 **Tests:** the joints outside a layer are exactly those of the layer below. Half-way through a layer's fade in and out. One that does not loop fades out by itself. Two layers that overlap: the later one wins. An unknown joint name is logged once and its layer does nothing, without moving the numbers of the others. An attached entity follows a joint that a layer moves.
+
+**Built:** `AnimatorComponent::layers`, `AnimationParams::layer` and `AnimationSystem::Stop`. The soldier has `Aim` (2 s, it loops) and `Reload` (3 s), both for a layer from `spine_01`.
+- An animation that does not loop fades out in the time that its `Play` had for fading in. `IsFinished` is true from its end until the next `Play` or `Stop`, and `Play` with the same name plays it again.
+- `Stop` for layer 0 goes to the bind pose. The Animator's own animation does not start again by itself.
+- A joint that a layer's animation does not have keeps the pose of the layers below.
+- While editing, only the Animator's own animation is seen.
+
+**Exporting the soldier** from Blender: select the rig and its four meshes, and export an FBX with only Armature and Mesh, without leaf bones, only deform bones, smoothing `Face`, tangent space, all actions, no NLA strips, and simplify 1. Copy it to `Assets/Models` too.
+- The order of the material slots can differ from one start of Blender to the next, because the exporter makes random ids. Levels name the materials in the order Gear, Rifle, Head, Uniform. The test "Skeletons from FBX files" fails if it is another one: start Blender again and export once more.
 
 ### 7. Editor and documentation
 - While editing, an entity shows the first pose of its animation. A play button in Properties previews it without changing the level.

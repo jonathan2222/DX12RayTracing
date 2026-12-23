@@ -95,6 +95,8 @@ namespace RS
 		float		speed = 1.f;					// Of all its animations. Below 0: backwards.
 		bool		loop = true;					// Of 'animation'.
 		bool		playOnStart = true;				// Else it waits in the first pose of 'animation'.
+		std::vector<std::string> layers;			// Joints. Each adds a layer, for an animation of that joint and all below it
+													// over what the rest of the body does (AnimationParams::layer).
 	};
 
 	// The entity follows a joint of its parent, which has an Animator. Its own transform is relative to the joint. If there is no
