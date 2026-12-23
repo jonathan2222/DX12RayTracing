@@ -67,6 +67,8 @@ These are the defaults this roadmap uses. Change them here if needed.
 | 15 | [Multi-select, copy and paste](#15-multi-select-copy-and-paste) | 7 | M | [Done](Plans/15-multi-select.md) |
 | 16 | [Project settings and Build Game](#16-project-settings-and-build-game) | 5 | M | [Done](Plans/16-project-settings-and-build-game.md) |
 | 17 | [Milestone: Game1 finished and packaged](#17-milestone-game1-finished-and-packaged) | 7–9, 12, 13, 16 | M | [Done](Plans/17-game1-finished.md) |
+| | **Part D: more kinds of games** | | | |
+| 18 | Skeletal animation | 4, 11, 14 | L | [Planned](Plans/18-skeletal-animation.md) |
 
 S, M and L compare the steps with each other; they are not time estimates.
 
@@ -437,7 +439,7 @@ The engine got `SceneManager::SetTimeStopped` for a game's own pause menu, and E
 
 Not needed for a first game. Each needs its own place in the roadmap, and its own plan, when a game asks for it:
 
-- **Animation:** sprite sheets, then skeletal animation, then an animation editor. A 2D game may want sprite sheets as early as Part B.
+- **Animation:** sprite sheets and an animation editor. Skeletal animation is [step 18](Plans/18-skeletal-animation.md). A 2D game may want sprite sheets as early as Part B.
 - **Particles.**
 - **Saved games.** Step 7's stable ids make this easier.
 - **Navigation:** pathfinding and navigation meshes, after physics.

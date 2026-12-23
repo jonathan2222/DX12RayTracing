@@ -1,0 +1,148 @@
+# Step 18: Skeletal Animation — Implementation Plan
+
+Step 18 of the [game editor roadmap](../GameEditorPlan.md#steps). Characters move: a mesh with a skeleton plays the animations of its file. The renderer it builds on is described in the [renderer plan](../RendererPlan.md).
+
+**Done when:** the WW1 soldier stands and walks in the Sandbox level, fades from one to the other, holds something in its hand and casts a moving shadow. It looks the same in the Canvas, the Game window and a built game.
+
+## Scope
+
+| In this step | Not in this step |
+|---|---|
+| Skeletons, skin weights and animations from FBX files | glTF. Morph targets (faces) |
+| Animations from other files with the same joint names | Retargeting to a skeleton with other proportions |
+| Play, loop, speed, and a fade from one animation to the next | State machines, blend trees, layers (walk with the legs, aim with the arms) |
+| Skinning on the GPU, with ray traced shadows | Levels of detail |
+| Entities attached to a joint | Inverse kinematics, ragdolls, colliders that follow joints |
+| Preview in the editor | An animation editor |
+| | Root motion, and events at a time in an animation |
+
+## Today
+
+- `FBXLoader` tells OpenFBX to skip skins, bones and animations. OpenFBX can read all three.
+- `FBXLoader` ignores the transforms of the nodes. In the soldier's file the meshes are turned by -90 degrees and scaled by 100, so they matter as soon as there are joints.
+- `Mesh.rshader` fetches vertices itself, from `vertexOffset` in a buffer that is bound per draw. It can read skinned vertices without a change.
+- A bottom level structure (BLAS) is built once per mesh and submesh, and is shared by all entities with that mesh. Two soldiers in different poses need one each.
+- Culling has one bounding box per batch.
+- The test asset exists: `Assets/Characters/WW1Soldier/WW1Soldier_LowPoly.fbx`, with four meshes, about 34 000 triangles, about 60 joints, and the animations Idle, Walk and Rest. It is not in `Models`, so the engine does not find it yet.
+
+## Decisions
+
+**1. Skin in a compute shader, not in the vertex shader.** Ray traced shadows need the posed triangles in a buffer anyway. Once they are there, the draw, every view and the shadows share them. `Mesh.rshader`, `MeshCull.rshader` and `MeshRaytracingInstances.rshader` stay as they are.
+
+**2. Each animated entity has its own batches.** It has its own vertices, bounds and BLAS, and a batch already holds one of each. So an animated mesh costs one indirect draw per submesh, where static ones still share theirs. If many characters make this too slow, they can share draws with a vertex offset in the free padding of `MeshInstance`.
+
+**3. Only entities with an Animator pay.** A skinned mesh without one is drawn in its bind pose, as a static mesh, on today's path.
+
+**4. Stay with FBX and OpenFBX.** The loader and the asset are there. OpenFBX reads curves as straight lines between keys: right for Blender, which writes a key per frame, and less exact for files with few, curved keys. If such files turn up, replace the library. Only `FBXLoader` knows it.
+
+**5. Files with a skeleton are converted to meters, with Y up.** Node transforms, the unit and the up axis are applied to vertices, joints and animations alike, so joints have a scale of about 1 and attached things keep their size. Files without a skeleton load exactly as before, so no level changes.
+
+**6. Animations are resampled when they are loaded,** to 30 poses per second with position, rotation (quaternion) and scale per joint. Playing is then a lookup and a blend, without curves or Euler angles. A minute with 60 joints takes about 4 MB; compression can come later.
+
+**7. An animation is named by its file and its name.** The files of the mesh and of the Animator's list are searched in order. "WW1_Soldier_Rig|Walk_PortArms" is called `Walk_PortArms`; if two are left with the same name, they keep the full one. FBX files stay assets of the kind Mesh, because no two kinds may share an extension. A file with animations but no mesh is valid in the list.
+
+**8. Poses are for the picture, not for the rules.** They are updated once per frame, not in fixed updates. Game rules should not depend on where a hand is. If one has to, that needs a pose per fixed update, which is not in this step.
+
+**9. State is not saved.** The Animator component has what the user sets. The time, the fade and the pose are in a component that is not registered for level files, like `RenderTransformComponent`.
+
+**10. Limits:** 4 joints per vertex (the strongest, made to add up to 1) and 256 joints per skeleton. A file with more joints is loaded without its skeleton, and the log says why.
+
+## Data
+
+**`Render/Skeleton.h`**
+- `Skeleton`: per joint its name, parent (always before the child), bind pose and inverse bind matrix.
+- `AnimationClip`: name, length, rate, and the poses. Joints are found by name when it is first used with a skeleton. A joint that the clip lacks keeps its bind pose.
+- `SkeletalPose`: position, rotation and scale per joint. Functions sample, blend and turn it into matrices. They know nothing of entities or the GPU, so they are easy to test.
+
+**`MeshAsset`** gets a stream `skin` (4 joint indices and 4 weights of 8 bits: 8 bytes per vertex), its `Skeleton`, and per joint the box around the vertices it moves. The posed boxes together always contain the posed mesh, so culling gets correct bounds without looking at vertices.
+
+**Components**
+
+| Component | Fields |
+|---|---|
+| Animator | Animation, Animation Files, Speed, Loop, Play On Start |
+| Joint Attachment | Joint, by name. The entity follows that joint of its parent, and its own transform is relative to it |
+
+## API
+
+```cpp
+AnimationSystem::Play(context, soldier, "Walk_PortArms", { .fade = 0.2f, .loop = true });
+AnimationSystem::IsFinished(context, soldier);				// Of one that does not loop.
+AnimationSystem::GetJointMatrix(context, soldier, "head");	// In the world.
+```
+
+Playing the animation that already plays does nothing, so a system can call `Play` in every update. A new fade that starts during another one starts from the pose of that moment, so nothing jumps.
+
+## A frame
+
+1. Game systems run (`Default`) and call `Play`.
+2. `AnimationSystem` runs in the `Transform` phase, before `TransformSystem`. It moves the time on and makes the poses, in parallel, in a `SkeletalPoseComponent`. Missing components are added first, on one thread, as `TransformSystem` does.
+3. `TransformSystem` places attached entities with the joint's matrix.
+4. `MeshRenderer::Extract` gives each animated mesh its own group, bounds and a range in this frame's skinned buffers.
+5. New passes in the render graph:
+
+| Pass | Queue | Work |
+|---|---|---|
+| Mesh Instances (exists) | Copy | Also uploads the joint matrices |
+| Mesh Skinning | Async compute | `MeshSkinning.rshader`: bind pose + weights + joint matrices → positions and attributes |
+| Mesh Skinned BLAS | Async compute | Builds the structures of the animated meshes, before the TLAS |
+
+The skinned buffers have the layouts of `Mesh Positions` and `Mesh Attributes`. They are transient, 48 bytes per vertex. The structures are not transient: their address is needed in `Extract`, so `MeshRenderer` keeps one per entity and frees it when it is unused, as it does for static meshes.
+
+## Work
+
+Each part is tested in Debug, Release and Production before the next one starts.
+
+### 1. Loading
+- `FBXLoader` returns skeleton, skin and animations. Vertices are only merged when their weights are equal too.
+- A mesh without a skin, in a file that has a skeleton, follows the joint it hangs on with full weight.
+- An animation cache by path, cleared by `Assets::Reload`.
+- Copy the soldier's FBX to `Assets/Models`.
+
+**Tests:** the soldier's joints, parents and animation names and lengths. Weights add up to 1. The bind pose gives back the vertices. The first pose of Idle has the size of `WW1Soldier_LowPoly_Static.fbx`. All existing models load as before.
+
+### 2. Poses and the Animator
+- Sampling, blending, `AnimatorComponent`, `AnimationSystem`, registration in `SystemRegistry` and `ComponentReflection`.
+
+**Tests:** a hand-made skeleton with two joints: sampling between poses, loop, end, speed 0 and negative speed, rotation the short way around. Pause and stopped time hold the pose. Levels save and load. Unknown names are logged once.
+
+### 3. Skinning on the GPU
+- The skin stream in `MeshRegistry`, `MeshSkinning.rshader`, and the changes in `Extract` and `Draw`.
+- Skinned bounds for culling.
+
+**Tests (`[gpu]`):** the skinned positions, read back, equal those calculated on the CPU. Two entities with one mesh have different poses. One whose bind pose is out of view, but whose pose is not, is drawn. A skinned mesh without an Animator makes no skinning pass.
+
+### 4. Shadows
+- A BLAS per animated entity, rebuilt with `PreferFastBuild`. All submeshes in one structure, if it fits the batches; else one per submesh, as today.
+- Measure 1, 10 and 50 soldiers in Release with the profiler, and write the numbers in the roadmap.
+- **Only if the builds are too slow:** let the RHI update a structure instead of building it (`AllowUpdate`, and a source in `BuildAccelerationStructure`), with a full build now and then. Also skip skinning and builds when the pose did not change, which needs buffers that are kept.
+
+**Tests (`[gpu]`):** a pixel in the shadow of a raised arm is lit again when the arm is down. Everything works with `-noRaytracing`.
+
+### 5. Fades and attachments
+- `Play` with a fade, `JointAttachmentComponent`, and one function for "the matrix of the parent" that `TransformSystem`, its `SetWorldMatrix` and the editor's gizmo use.
+
+**Tests:** half-way through a fade, a fade during a fade, an attached entity and its children, a joint that does not exist (the entity follows its parent), and an entity whose body is interpolated by physics.
+
+### 6. Editor and documentation
+- While editing, an entity shows the first pose of its animation. A play button in Properties previews it without changing the level.
+- Lists of the animations and joints there are, instead of typing names.
+- Selection, frame and outlines use the posed bounds. Clicking tests the posed triangles, calculated on the CPU for the meshes whose bounds are hit.
+- Bones as lines in the Canvas for the selected entity.
+- Remote commands `animation.state` and `animation.play`.
+- The soldier in `Sandbox.level.json`, chapters in `MakingAGame.md` and `EngineMCP.md`, and the result in the roadmap.
+
+**Try:** the level in the editor, in Sandbox and in a game made with Build Game.
+
+## Risks
+
+| Risk | What to do |
+|---|---|
+| FBX transforms: wrong size, turned or torn meshes | Part 1 has the tests for it, before anything is drawn. Compare with the static FBX |
+| Cost of many soldiers. 50 are 1.7 million triangles to skin and build per frame | Measure in part 4. Then update structures, skip unchanged poses, and make a soldier with fewer triangles |
+| Entities or levels that go away while the GPU uses their structures | Same lifetime rules as today's structures. Test destroying one while it is drawn, and Play and Stop |
+| Physics colliders use the bind pose | Use a capsule for characters. The documentation says so |
+
+## Later
+
+In the order Paper Front is likely to need them: layers with a mask of joints (aim while walking), events in animations (footsteps), root motion, levels of detail, a state machine in the editor, inverse kinematics, ragdolls.
