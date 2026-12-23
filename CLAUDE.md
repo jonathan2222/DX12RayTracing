@@ -54,7 +54,7 @@ Read the one that fits the task:
 - After trying things in the editor, do not save the user's levels, and check that `git status` shows only what you meant to change.
 
 ## Git
-- Commit only when asked. Do not push.
+- Commit only when asked. Do not push: the user does that. After a commit, end with the command to push it, ready to run from any folder. Give one for each repository with unpushed commits (the engine's and the game's), each in its own `powershell` block: `git -C <full path of the repository> push`.
 - The title says what changed, with its area first: `Editor: fix a crash when the clipboard has no text`. The text below says why.
 - Changes in the working tree that you did not make are the user's. Leave them out of your commit, and mention them.
 - Source files have Windows line endings (CRLF). `sed -i` and `perl -i` in Git Bash can turn them into LF: run `unix2dos` on the file afterwards.
