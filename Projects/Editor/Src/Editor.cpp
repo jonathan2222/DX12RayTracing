@@ -1860,6 +1860,14 @@ bool RSE::Editor::CopySelection()
     if (text.empty())
         return false;
     ImGui::SetClipboardText(text.c_str());
+
+    // Another program can have the clipboard open. Cut must not delete what was not copied.
+    const char* pCopied = ImGui::GetClipboardText();
+    if (!pCopied || text != pCopied)
+    {
+        ImGui::InsertNotification({ ImGuiToastType_Error, "Could not copy: another program is using the clipboard." });
+        return false;
+    }
     return true;
 }
 
@@ -2239,7 +2247,7 @@ void RSE::Editor::RegisterRemoteCommands()
         [this](const json& params, RS::RemoteControl::Reply reply)
         {
             if (!CopySelection())
-                throw std::runtime_error("No entity is selected.");
+                throw std::runtime_error("No entity is selected, or another program is using the clipboard.");
             if (params.value("cut", false))
                 DeleteSelection();
             reply.Ok({ {"copied", true} });

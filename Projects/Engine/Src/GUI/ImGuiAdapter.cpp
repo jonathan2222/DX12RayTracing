@@ -356,12 +356,24 @@ void RS::ImGuiAdapter::UpdateGamepads()
 
 const char* RS::ImGuiAdapter::GetClipboardText(void* user_data)
 {
-    return glfwGetClipboardString((GLFWwindow*)user_data);
+    // GLFW calls it an error when the clipboard has no text (an image, files, nothing) or another program has it open.
+    // Both are normal, and the display's error callback would stop the program. ImGui takes a null as "no text".
+    GLFWerrorfun prevErrorCallback = glfwSetErrorCallback(nullptr);
+    const char* pText = glfwGetClipboardString((GLFWwindow*)user_data);
+    glfwSetErrorCallback(prevErrorCallback);
+    (void)glfwGetError(nullptr);
+    return pText;
 }
 
 void RS::ImGuiAdapter::SetClipboardText(void* user_data, const char* text)
 {
+    // It fails when another program has the clipboard open.
+    GLFWerrorfun prevErrorCallback = glfwSetErrorCallback(nullptr);
     glfwSetClipboardString((GLFWwindow*)user_data, text);
+    glfwSetErrorCallback(prevErrorCallback);
+    const char* pError = nullptr;
+    if (glfwGetError(&pError) != GLFW_NO_ERROR)
+        LOG_WARNING("Could not copy to the clipboard: {}", pError ? pError : "unknown error");
 }
 
 void RS::ImGuiAdapter::MouseButtonCallback(GLFWwindow* window, int button, int action, int mods)
