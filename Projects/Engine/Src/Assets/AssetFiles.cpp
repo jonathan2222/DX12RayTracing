@@ -104,10 +104,10 @@ namespace RS
 
 		std::string GetFileLabel(AssetKind kind, const std::string& name) { return Assets::GetInfo(kind).folder + name; }
 
-		// Where the text of "startLevel" is in a project file, without its quotes. It is changed as text, so comments stay.
-		bool FindStartLevel(const std::string& text, size_t& outBegin, size_t& outEnd)
+		// Where the text of "startLevel" or "icon" is in a project file, without its quotes. It is changed as text, so comments stay.
+		bool FindProjectText(const std::string& text, const std::string& name, size_t& outBegin, size_t& outEnd)
 		{
-			const size_t key = text.find("\"startLevel\"");
+			const size_t key = text.find("\"" + name + "\"");
 			const size_t colon = key == std::string::npos ? key : text.find(':', key);
 			const size_t open = colon == std::string::npos ? colon : text.find('"', colon);
 			const size_t close = open == std::string::npos ? open : text.find('"', open + 1);
@@ -206,8 +206,14 @@ namespace RS
 					search(document, kind, GetFileLabel(kind, name));
 			}
 		}
-		if (const Project* pProject = Project::GetActive(); pProject && !pProject->startLevel.empty() && isWanted({ AssetKind::Level, pProject->startLevel }))
-			uses.push_back({ std::filesystem::path(pProject->filePath).filename().string(), "startLevel" });
+		if (const Project* pProject = Project::GetActive())
+		{
+			const std::string file = std::filesystem::path(pProject->filePath).filename().string();
+			if (!pProject->startLevel.empty() && isWanted({ AssetKind::Level, pProject->startLevel }))
+				uses.push_back({ file, "startLevel" });
+			if (!pProject->icon.empty() && isWanted({ AssetKind::Texture, pProject->icon }))
+				uses.push_back({ file, "icon" });
+		}
 		return uses;
 	}
 
@@ -287,16 +293,19 @@ namespace RS
 			}
 		}
 		std::optional<std::string> startLevel;
+		std::optional<std::string> icon;
 		if (const Project* pProject = Project::GetActive())
 		{
+			// Never both: they are of different kinds.
 			startLevel = renames.Find(AssetKind::Level, pProject->startLevel);
+			icon = renames.Find(AssetKind::Texture, pProject->icon);
 			size_t begin = 0, end = 0;
-			if (startLevel)
+			if (startLevel || icon)
 			{
 				Edit edit{ pProject->filePath, pProject->filePath };
-				if (!ReadText(edit.path, edit.original) || !FindStartLevel(edit.original, begin, end))
-					return Fail(pError, "The project's file starts with this level, but could not be read.");
-				edit.text = edit.original.substr(0, begin) + *startLevel + edit.original.substr(end);
+				if (!ReadText(edit.path, edit.original) || !FindProjectText(edit.original, startLevel ? "startLevel" : "icon", begin, end))
+					return Fail(pError, "The project's file uses this, but could not be read.");
+				edit.text = edit.original.substr(0, begin) + (startLevel ? *startLevel : *icon) + edit.original.substr(end);
 				edits.push_back(std::move(edit));
 			}
 		}
@@ -325,6 +334,8 @@ namespace RS
 
 		if (startLevel)
 			Project::SetActiveStartLevel(*startLevel);
+		if (icon)
+			Project::SetActiveIcon(*icon);
 		SceneManager::Get()->RenameAssets(renames);
 		// What uses them has the new names now. A name may have been used before there was a file.
 		for (const auto& [from, to] : renames.GetAll())

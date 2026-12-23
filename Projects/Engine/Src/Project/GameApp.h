@@ -11,6 +11,7 @@ namespace RS
 		GameModule*	pModule = nullptr;	// The game's components and systems.
 		std::string	project;			// The project file (Project.h). -project replaces it.
 		std::string	engineRoot;			// The folder with the engine's Assets folder: RS_ENGINE_ROOT.
+										// Both are empty in Production: see PackagedGame.h.
 	};
 
 	/*
@@ -23,7 +24,7 @@ namespace RS
 			}
 
 		If the level cannot be loaded, or a system fails, a screen says why. The result is 0 only if the game was running when
-		it was closed.
+		it was closed. A packaged game (PackagedGame.h) uses what is next to it, and not 'desc'.
 	*/
 	int RunGame(int argc, char* argv[], const GameAppDesc& desc);
 }

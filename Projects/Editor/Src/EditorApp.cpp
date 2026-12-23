@@ -88,7 +88,7 @@ int RSE::RunEditor(int argc, char* argv[], const EditorAppDesc& desc)
     RS::ImGuiRenderer::Get()->Release();
     pEngineLoop->Release();
 
-    RS::Display::Get()->GetDescription().SaveToConfig();
+    RS::Display::Get()->GetDescriptionToSave().SaveToConfig();
     RS::Display::Get()->Release();
     RS::Config::Get()->Destroy();
     RS::LaunchArguments::Release();

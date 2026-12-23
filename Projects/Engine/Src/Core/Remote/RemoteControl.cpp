@@ -1,5 +1,6 @@
 #include "PreCompiled.h"
 #include "Core/Remote/RemoteControl.h"
+#include "Core/CorePlatform.h"
 
 #if RS_REMOTE_CONTROL_ENABLED
 
@@ -96,14 +97,13 @@ namespace RS::RemoteControl
 
 		json MakeInfo()
 		{
-			char modulePath[MAX_PATH] = {};
-			GetModuleFileNameA(nullptr, modulePath, MAX_PATH);
+			const std::filesystem::path executable = std::filesystem::path(CorePlatform::GetExecutablePath()).make_preferred();
 			std::error_code ec;
 			const std::filesystem::path cwd = std::filesystem::current_path(ec);
 			return json{
-				{"app", std::filesystem::path(modulePath).stem().string()},
+				{"app", executable.stem().string()},
 				{"pid", (uint32)GetCurrentProcessId()},
-				{"exe", std::string(modulePath)},
+				{"exe", executable.string()},
 				{"cwd", cwd.string()},
 				{"config", GetConfigName()},
 				{"protocolVersion", Remote::Version},

@@ -1,9 +1,11 @@
 #include "PreCompiled.h"
 #include "Project/Project.h"
 
+#include "Core/CorePlatform.h"
 #include "Core/Engine.h"
 #include "Core/LaunchArguments.h"
 #include "Project/GameModule.h"
+#include "Scene/LevelSerializer.h"
 
 #include <nlohmann/json.hpp>
 
@@ -27,6 +29,27 @@ namespace RS
 			if (!it->is_string())
 				throw std::runtime_error(std::string("\"") + key + "\" must be a string.");
 			return it->get<std::string>();
+		}
+
+		bool ReadBool(const json& document, const char* key, bool fallback)
+		{
+			const auto it = document.find(key);
+			if (it == document.end())
+				return fallback;
+			if (!it->is_boolean())
+				throw std::runtime_error(std::string("\"") + key + "\" must be true or false.");
+			return it->get<bool>();
+		}
+
+		uint32 ReadSize(const json& document, const char* key, uint32 fallback)
+		{
+			const auto it = document.find(key);
+			if (it == document.end())
+				return fallback;
+			if (!it->is_number_integer() || it->get<int64>() < Project::Window::MinSize || it->get<int64>() > Project::Window::MaxSize)
+				throw std::runtime_error(std::string("\"") + key + "\" must be a number from " + std::to_string(Project::Window::MinSize) + " to " +
+					std::to_string(Project::Window::MaxSize) + ".");
+			return it->get<uint32>();
 		}
 
 		std::string ToFolder(const std::filesystem::path& path)
@@ -68,6 +91,19 @@ namespace RS
 			project.rootFolder = ToFolder(filePath.parent_path());
 			project.assetFolder = ToFolder(filePath.parent_path() / ReadString(document, "assets", "Assets"));
 			project.startLevel = ReadString(document, "startLevel", "");
+			project.company = ReadString(document, "company", "");
+			project.icon = ReadString(document, "icon", "");
+			if (const auto it = document.find("window"); it != document.end())
+			{
+				if (!it->is_object())
+					throw std::runtime_error("\"window\" must be an object.");
+				Window& window = project.window;
+				window.width = ReadSize(*it, "width", window.width);
+				window.height = ReadSize(*it, "height", window.height);
+				window.fullscreen = ReadBool(*it, "fullscreen", window.fullscreen);
+				window.borderless = ReadBool(*it, "borderless", window.borderless);
+				window.vsync = ReadBool(*it, "vsync", window.vsync);
+			}
 			return project;
 		}
 		catch (const std::exception& e)
@@ -76,6 +112,50 @@ namespace RS
 				*pError = "Could not open the project '" + path + "': " + e.what();
 			return std::nullopt;
 		}
+	}
+
+	bool Project::Save(std::string* pError) const
+	{
+		const auto fail = [&](const std::string& reason)
+			{
+				if (pError)
+					*pError = "Could not save the project '" + filePath + "': " + reason;
+				return false;
+			};
+		using ordered_json = nlohmann::ordered_json; // Keeps the order of the file.
+		ordered_json document;
+		{
+			std::ifstream file(filePath, std::ios::binary);
+			if (!file)
+				return fail("The file could not be opened.");
+			document = ordered_json::parse(file, nullptr, false, true);
+		}
+		if (!document.is_object())
+			return fail("The file is not valid JSON.");
+
+		document["name"] = name;
+		// Those that are empty and were not in the file stay out of it.
+		const auto setText = [&](const char* key, const std::string& value)
+			{
+				if (!value.empty() || document.contains(key))
+					document[key] = value;
+			};
+		setText("startLevel", startLevel);
+		setText("company", company);
+		setText("icon", icon);
+		if (window != Window() || document.contains("window"))
+		{
+			ordered_json& target = document["window"];
+			if (!target.is_object())
+				target = ordered_json::object();
+			target["width"] = window.width;
+			target["height"] = window.height;
+			target["fullscreen"] = window.fullscreen;
+			target["borderless"] = window.borderless;
+			target["vsync"] = window.vsync;
+		}
+		std::string error;
+		return LevelSerializer::WriteTextFile(document.dump(1, '\t') + '\n', filePath, &error) || fail(error);
 	}
 
 	bool Project::CheckModule(const GameModule* pModule, std::string* pError) const
@@ -112,12 +192,16 @@ namespace RS
 			}
 		}
 
+		ReportStartError(error);
+		return false;
+	}
+
+	void Project::ReportStartError(const std::string& error)
+	{
 		RS_LOG_ERROR("{}", error);
 		RS_LOG_FLUSH();
-		// There is no window yet. Automated runs must not wait for someone to click.
 		if (!LaunchArguments::Contains(LaunchParams::quitAfterFrames))
-			MessageBoxA(nullptr, error.c_str(), "Could not start", MB_OK | MB_ICONERROR);
-		return false;
+			CorePlatform::ShowErrorBox("Could not start", error);
 	}
 
 	void Project::Apply() const
@@ -136,5 +220,20 @@ namespace RS
 	{
 		if (s_ActiveProject)
 			s_ActiveProject->startLevel = startLevel;
+	}
+
+	void Project::SetActiveIcon(const std::string& icon)
+	{
+		if (s_ActiveProject)
+			s_ActiveProject->icon = icon;
+	}
+
+	bool Project::ChangeActive(const Project& changed, std::string* pError)
+	{
+		RS_ASSERT(s_ActiveProject && changed.filePath == s_ActiveProject->filePath);
+		if (!changed.Save(pError))
+			return false;
+		s_ActiveProject = changed;
+		return true;
 	}
 }

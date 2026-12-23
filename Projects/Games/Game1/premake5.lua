@@ -17,13 +17,11 @@ project "Game1"
 GameModuleProject("Game1")
 
 -- The editor with Game1's module, which opens Game1.rsproject.
-EditorExecutable("Game1Editor", { GetFiles("EditorMain/") }, { "Game1Module" })
+EditorExecutable("Game1Editor", { GetFiles("EditorMain/") }, { "Game1Module" }, "Projects/Games/Game1/Game1.rsproject")
 	includedirs { "Module" }
-	defines { "RS_DEFAULT_PROJECT=\"" .. RepositoryRoot .. "/Projects/Games/Game1/Game1.rsproject\"" }
 
 -- The same levels without the editor. Replaces the game above when it can do as much.
-GameExecutable("Game1Player", { GetFiles("PlayerMain/") }, { "Game1Module" })
+GameExecutable("Game1Player", { GetFiles("PlayerMain/") }, { "Game1Module" }, "Projects/Games/Game1/Game1.rsproject")
 	includedirs { "Module" }
-	defines { "RS_DEFAULT_PROJECT=\"" .. RepositoryRoot .. "/Projects/Games/Game1/Game1.rsproject\"" }
 
 project "*"

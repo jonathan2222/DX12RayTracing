@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Core/AppIcon.h"
+
 #include <GLFW/glfw3.h>
 
 namespace RS
@@ -15,6 +17,7 @@ namespace RS
 		// Settings
 		bool		UseWindowedFullscreen	= false;
 		bool		VSync					= true;
+		bool		Hidden					= false;	// No window is shown (-hideWindow).
 
 		// All but the title, in Config: what the user changed is there the next time the application starts.
 		void LoadFromConfig();	// Keeps the values that are not in the config.
@@ -57,6 +60,11 @@ namespace RS
 
 		void SetDescription(const DisplayDescription& description);
 		DisplayDescription& GetDescription();
+		// To save it: in full screen with the size that the window had before.
+		DisplayDescription GetDescriptionToSave() const;
+
+		// Pictures of several sizes: Windows takes the ones that fit.
+		void SetIcon(const std::vector<AppIcon::Image>& images);
 
 		void ToggleFullscreen();
 		bool IsFullscreen();

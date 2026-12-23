@@ -39,10 +39,10 @@ namespace
 
 				// Only search next to the executable (and the .pdb path stored in each module). The default path includes
 				// _NT_SYMBOL_PATH, which could make an error wait for a symbol server.
-				char modulePath[MAX_PATH] = {};
-				GetModuleFileNameA(nullptr, modulePath, MAX_PATH);
-				const std::string searchPath = std::filesystem::path(modulePath).parent_path().string();
-				if (!SymInitialize(process, searchPath.c_str(), TRUE))
+				wchar_t modulePath[MAX_PATH] = {};
+				GetModuleFileNameW(nullptr, modulePath, MAX_PATH);
+				const std::wstring searchPath = std::filesystem::path(modulePath).parent_path().wstring();
+				if (!SymInitializeW(process, searchPath.c_str(), TRUE))
 				{
 					CloseHandle(process);
 					return nullptr;
@@ -55,9 +55,9 @@ namespace
 	std::string GetModuleName(DWORD64 address)
 	{
 		HMODULE module = nullptr;
-		char path[MAX_PATH] = {};
+		wchar_t path[MAX_PATH] = {};
 		if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)address, &module)
-			|| !GetModuleFileNameA(module, path, MAX_PATH))
+			|| !GetModuleFileNameW(module, path, MAX_PATH))
 			return "<unknown module>";
 		return std::format("{}+0x{:x}", std::filesystem::path(path).filename().string(), address - (DWORD64)module);
 	}

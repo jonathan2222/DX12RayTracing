@@ -63,6 +63,10 @@ workspace "RayTracingProjectD3D12"
 		}
 		-- Disable C100 Unused parameter
 		disablewarnings { "4100" }
+		-- A game runs on a PC without the redistributable of Visual C++.
+		staticruntime "On"
+		-- Nor does it tell where it was built: __FILE__ is relative to this folder.
+		buildoptions { '/d1trimfile:"' .. path.translate(os.getcwd(), "\\") .. '"' }
 	filter {}
 
 	-- Compiler option
@@ -127,7 +131,10 @@ include "Projects/Editor"
 include "Projects/Sandbox"
 include "Projects/UnitTests"
 
-include "Projects/Games/Game1"
+-- Every game: File > New Game in the editor adds one.
+for _, script in ipairs(os.matchfiles("Projects/Games/*/premake5.lua")) do
+	include(path.getdirectory(script))
+end
 
 group "Tools"
 	include "Tools/EngineMCP"

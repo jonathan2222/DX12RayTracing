@@ -7,6 +7,8 @@
 
 #include "GUI/LogNotifier.h"
 
+#include <shellapi.h>
+#include <shlobj.h>
 #include <thread>
 #include "Profiler/Profiler.h"
 
@@ -27,11 +29,11 @@ std::string RS::CorePlatform::GetComputerNameStr() const
 
 	uint32 stringSize = c_MaxStringSize;
 	COMPUTER_NAME_FORMAT format = ComputerNameNetBIOS;
-	CHAR buffer[c_MaxStringSize];
-	bool res = GetComputerNameExA(format, (LPSTR)buffer, (LPDWORD)&stringSize);
+	WCHAR buffer[c_MaxStringSize] = {};
+	bool res = GetComputerNameExW(format, buffer, (LPDWORD)&stringSize);
 	RS_ASSERT(res, "Failed to get computer name!");
 
-	return std::string((char*)buffer);
+	return Utils::ToString(buffer);
 }
 
 std::string RS::CorePlatform::GetUserNameStr() const
@@ -39,11 +41,11 @@ std::string RS::CorePlatform::GetUserNameStr() const
 	const uint32 c_MaxStringSize = 256;
 
 	uint32 stringSize = c_MaxStringSize;
-	CHAR buffer[c_MaxStringSize];
-	bool res = GetUserNameA((LPSTR)buffer, (LPDWORD)&stringSize);
+	WCHAR buffer[c_MaxStringSize] = {};
+	bool res = GetUserNameW(buffer, (LPDWORD)&stringSize);
 	RS_ASSERT(res, "Failed to get user name!");
 
-	return std::string((char*)buffer);
+	return Utils::ToString(buffer);
 }
 
 std::string RS::CorePlatform::GetConfigurationAsStr() const
@@ -65,6 +67,57 @@ void RS::CorePlatform::UseUtf8Paths()
 	// The C runtime and std::filesystem follow it. Only for characters: numbers are written as before.
 	if (!setlocale(LC_CTYPE, ".UTF-8"))
 		RS_LOG_WARNING("UTF-8 paths are not supported. Files with letters outside of ASCII in their names cannot be used.");
+}
+
+std::vector<std::string> RS::CorePlatform::GetArguments()
+{
+	std::vector<std::string> arguments;
+	int count = 0;
+	if (LPWSTR* pArguments = CommandLineToArgvW(GetCommandLineW(), &count))
+	{
+		for (int i = 0; i < count; ++i)
+			arguments.push_back(Utils::ToString(pArguments[i]));
+		LocalFree(pArguments);
+	}
+	return arguments;
+}
+
+std::string RS::CorePlatform::GetExecutablePath()
+{
+	std::wstring path(32768, L'\0');
+	path.resize(GetModuleFileNameW(nullptr, path.data(), (DWORD)path.size()));
+	return Utils::ReplaceAll(Utils::ToString(path), "\\", "/");
+}
+
+std::string RS::CorePlatform::GetExecutableFolder()
+{
+	const std::string path = GetExecutablePath();
+	return path.substr(0, path.find_last_of('/') + 1);
+}
+
+std::string RS::CorePlatform::GetLocalAppDataFolder()
+{
+	PWSTR pPath = nullptr;
+	std::string folder;
+	if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &pPath)))
+		folder = Utils::ReplaceAll(Utils::ToString(pPath), "\\", "/") + "/";
+	CoTaskMemFree(pPath);
+	return folder;
+}
+
+void RS::CorePlatform::ShowInExplorer(const std::string& path)
+{
+	std::error_code ec;
+	const std::wstring native = std::filesystem::absolute(path, ec).make_preferred().wstring();
+	if (std::filesystem::is_directory(native, ec))
+		ShellExecuteW(nullptr, L"explore", native.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+	else
+		ShellExecuteW(nullptr, L"open", L"explorer.exe", (L"/select,\"" + native + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
+}
+
+void RS::CorePlatform::ShowErrorBox(const std::string& title, const std::string& text)
+{
+	MessageBoxW(nullptr, Utils::ToWString(text).c_str(), Utils::ToWString(title).c_str(), MB_OK | MB_ICONERROR);
 }
 
 std::unique_ptr<RS::CorePlatform::Image> RS::CorePlatform::LoadImageData(const std::string& path, Format requestedFormat, ImageFlags flags, bool isInternalPath)
@@ -179,7 +232,6 @@ uint RS::CorePlatform::GetCoreCount(uint defaultCount)
 	return hardwareCount == 0u ? defaultCount : hardwareCount;
 }
 
-#include <shlobj.h> // Used for SHGetFolderPathW
 std::string RS::CorePlatform::CreateTemporaryPath()
 {
 	WCHAR documentsPath[MAX_PATH];

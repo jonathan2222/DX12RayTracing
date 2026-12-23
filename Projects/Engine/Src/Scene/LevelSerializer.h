@@ -91,6 +91,7 @@ namespace RS
 
 		// Any JSON file, written as SaveToFile does. Reading sets 'outError' if it fails.
 		static bool WriteJsonFile(const nlohmann::json& document, const std::string& path, std::string* pError = nullptr);
+		static bool WriteTextFile(const std::string& text, const std::string& path, std::string* pError = nullptr);
 		static nlohmann::json ReadJsonFile(const std::string& path, std::string& outError);
 
 		// The folder level files go to by default: Levels/ in the application's asset folder.

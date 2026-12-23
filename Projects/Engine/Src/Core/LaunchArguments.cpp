@@ -1,6 +1,8 @@
 #include "PreCompiled.h"
 #include "LaunchArguments.h"
 
+#include "Core/CorePlatform.h"
+
 std::unordered_map<std::string, RS::LaunchArguments::Param>	RS::LaunchArguments::m_Params;
 std::unordered_map<std::string, RS::ParamID> RS::LaunchArguments::m_FixedParamsNameToIDMap;
 std::array<bool, RS::LaunchParams::_Internal::c_NumFixedParams>	RS::LaunchArguments::m_FixedParamsUsage;
@@ -10,7 +12,15 @@ std::string RS::LaunchArguments::m_FullLaunchArgumentsStr;
 void RS::LaunchArguments::Init(int argc, char* argv[])
 {
     FillFixedParamsList();
-    ParseArgs(argc, argv);
+    // Those of main are not UTF-8, as paths are everywhere else (CorePlatform::UseUtf8Paths).
+    std::vector<std::string> arguments = argv == __argv ? CorePlatform::GetArguments() : std::vector<std::string>();
+    std::vector<char*> pointers;
+    for (std::string& argument : arguments)
+        pointers.push_back(argument.data());
+    if (!pointers.empty())
+        ParseArgs((int)pointers.size(), pointers.data());
+    else
+        ParseArgs(argc, argv);
     LOG_INFO("Launching {}", m_ProgramName);
     LOG_INFO("Launch arguments: {}", m_FullLaunchArgumentsStr.c_str());
 }

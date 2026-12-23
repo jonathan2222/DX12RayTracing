@@ -51,8 +51,21 @@ void RS::Display::Init(const DisplayDescription& description)
 	m_PreWidth = m_Description.Width;
 	m_PreHeight = m_Description.Height;
 
+	if (m_Description.Hidden)
+	{
+		glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+		m_Description.Fullscreen = false;
+	}
 	GLFWmonitor* pMonitor = nullptr;
-	if (m_Description.Fullscreen)
+	if (m_Description.Fullscreen && m_Description.UseWindowedFullscreen)
+	{
+		const GLFWvidmode* mode = glfwGetVideoMode(glfwGetPrimaryMonitor());
+		glfwWindowHint(GLFW_DECORATED, GLFW_FALSE);
+
+		m_Description.Width = mode->width;
+		m_Description.Height = mode->height;
+	}
+	else if (m_Description.Fullscreen)
 	{
 		pMonitor = glfwGetPrimaryMonitor();
 
@@ -79,6 +92,8 @@ void RS::Display::Init(const DisplayDescription& description)
 		glfwTerminate();
 		RS_ASSERT(false, "Failed to create GLFW window!");
 	}
+	if (m_Description.Fullscreen && !pMonitor)
+		glfwSetWindowPos(m_pWindow, 0, 0);
 	m_HWND = glfwGetWin32Window(m_pWindow);
 
 	glfwSetFramebufferSizeCallback(m_pWindow, Display::FrameBufferResizeCallback);
@@ -144,18 +159,35 @@ DisplayDescription& Display::GetDescription()
 	return m_Description;
 }
 
+DisplayDescription RS::Display::GetDescriptionToSave() const
+{
+	DisplayDescription description = m_Description;
+	if (description.Fullscreen)
+	{
+		description.Width = m_PreWidth;
+		description.Height = m_PreHeight;
+	}
+	return description;
+}
+
+void RS::Display::SetIcon(const std::vector<AppIcon::Image>& images)
+{
+	std::vector<GLFWimage> pictures;
+	for (const AppIcon::Image& image : images)
+		pictures.push_back({ (int)image.size, (int)image.size, const_cast<unsigned char*>(image.pixels.data()) });
+	glfwSetWindowIcon(m_pWindow, (int)pictures.size(), pictures.empty() ? nullptr : pictures.data());
+}
+
 void Display::ToggleFullscreen()
 {
-	if (IsFullscreen() == !m_Description.Fullscreen)
-		return;
-
 	GLFWmonitor* monitor = glfwGetPrimaryMonitor();
 	const GLFWvidmode* mode = glfwGetVideoMode(monitor);
 	if (m_Description.Fullscreen)
 	{
 		m_Description.Width = m_PreWidth;
-		m_Description.Height = m_PreWidth;
+		m_Description.Height = m_PreHeight;
 		m_Description.Fullscreen = false;
+		glfwSetWindowAttrib(m_pWindow, GLFW_DECORATED, GLFW_TRUE);
 
 		int xPos = mode->width / 2 - m_PreWidth / 2;
 		int yPos = mode->height / 2 - m_PreHeight / 2;
@@ -164,11 +196,15 @@ void Display::ToggleFullscreen()
 	}
 	else
 	{
+		m_PreWidth = m_Description.Width;
+		m_PreHeight = m_Description.Height;
 		m_Description.Width = mode->width;
 		m_Description.Height = mode->height;
 		m_Description.Fullscreen = true;
 
 		bool isWindowed = m_Description.UseWindowedFullscreen;
+		if (isWindowed)
+			glfwSetWindowAttrib(m_pWindow, GLFW_DECORATED, GLFW_FALSE);
 		LOG_WARNING("glfwSetWindowMonitor: ({}, {}) -> ({}, {})", m_PreWidth, m_PreHeight, m_Description.Width, m_Description.Height);
 		glfwSetWindowMonitor(m_pWindow, isWindowed ? NULL : monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
 	}
@@ -176,7 +212,7 @@ void Display::ToggleFullscreen()
 
 bool RS::Display::IsFullscreen()
 {
-	return glfwGetWindowMonitor(m_pWindow) != nullptr;
+	return m_Description.Fullscreen;
 }
 
 uint32 Display::GetWidth() const

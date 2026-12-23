@@ -1,0 +1,58 @@
+{
+	"format": "RSLevel",
+	"layers": [
+		{
+			"entities": [
+				{
+					"components": {
+						"Camera": {
+							"Active": true,
+							"Far": 10000.0,
+							"Orthographic": true,
+							"Orthographic Size": 1080.0
+						},
+						"Transform": {
+							"Position": [
+								0.0,
+								0.0,
+								1000.0
+							]
+						}
+					},
+					"id": 1000000000000001,
+					"name": "Camera"
+				},
+				{
+					"components": {
+						"Player": {
+							"Speed": 500.0
+						},
+						"Sprite": {
+							"Color": [
+								0.2,
+								0.6,
+								1.0,
+								1.0
+							],
+							"Size": [
+								120.0,
+								120.0
+							]
+						},
+						"Transform": {}
+					},
+					"id": 1000000000000002,
+					"name": "Player"
+				}
+			],
+			"locked": false,
+			"name": "Default",
+			"visible": true
+		}
+	],
+	"name": "Main",
+	"settings": {
+		"dimension": "2D"
+	},
+	"version": 3
+}

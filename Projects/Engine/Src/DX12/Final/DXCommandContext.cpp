@@ -302,6 +302,9 @@ void DXCommandContext::Reset(void)
 
 void RS::DX12::DXCommandContext::HotShaderReloading(DXPSO& pso)
 {
+    if (RHI::ShaderPack::GetActive())
+        return; // A packaged game has no source to watch.
+
     std::unique_lock<std::mutex> lock(m_ShaderRecompileMutex);
     auto it = m_IDToPSOIndexMap.find(pso.GetID());
     if (it == m_IDToPSOIndexMap.end())

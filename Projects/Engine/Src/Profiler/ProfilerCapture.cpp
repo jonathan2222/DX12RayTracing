@@ -3,6 +3,7 @@
 
 #if RS_PROFILER_ENABLED
 
+#include "Core/CorePlatform.h"
 #include "Profiler/Profiler.h"
 #include "Profiler/ProfilerStats.h"
 
@@ -401,9 +402,7 @@ namespace RS::Profiler::Capture
 
 	std::string MakeCapturePath(const std::string& suffix)
 	{
-		char modulePath[MAX_PATH] = {};
-		GetModuleFileNameA(nullptr, modulePath, MAX_PATH);
-		std::string app = std::filesystem::path(modulePath).stem().string();
+		std::string app = std::filesystem::path(CorePlatform::GetExecutablePath()).stem().string();
 		if (app.empty())
 			app = "App";
 

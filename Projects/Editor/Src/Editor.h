@@ -6,9 +6,11 @@
 
 #include "AssetThumbnails.h"
 #include "EditorHistory.h"
+#include "ProjectSettings.h"
 #include "Windows/EditorWindow.h"
 #include "Assets/AssetFiles.h"
 #include "Assets/AssetLibrary.h"
+#include "Project/BuildJob.h"
 #include "Scene/Level.h"
 #include "Scene/Prefab.h"
 #include "Scene/SceneRenderer.h"
@@ -204,6 +206,21 @@ namespace RSE
 		std::vector<RS::AssetId> ImportAssets(const RS::AssetFiles::ImportPlan& plan, RS::AssetFiles::ExistingFiles existing,
 			std::vector<std::string>* pErrors = nullptr);
 
+		// ------------------------------------------------- Project -------------------------------------------------
+		// Saves them in the project file. Failures are logged too.
+		bool SetProjectSettings(const ProjectSettings& settings, std::string* pError = nullptr);
+
+		// Builds the game (GameBuilder) into the folder of the Build Game window, after asking about unsaved changes. The window
+		// shows it.
+		void RequestBuild();
+		bool StartBuild(const std::string& outputFolder, std::string* pError = nullptr);
+		bool StartNewGame(const std::string& name, std::string* pError = nullptr);
+		RS::BuildJob& GetBuildJob() { return m_BuildJob; }
+		// Whether the last job made the editor of a new game, and not a game.
+		bool IsBuildOfEditor() const { return m_IsBuildOfEditor; }
+		// Opens one of the editor's windows, in front of the others.
+		void ShowWindow(const std::string& name);
+
 		// ------------------------------------------------- Playing -------------------------------------------------
 		// Runs the level that is open (SceneManager::StartPlaying). It can be edited meanwhile, but not saved, and Stop
 		// brings it back as it was. These run after the windows are drawn (Defer).
@@ -249,6 +266,9 @@ namespace RSE
 		void RenderMenuBar();
 		void RenderLevelStatus();
 		void RenderUnsavedChangesPopup();
+		void RenderNewGamePopup();
+		// Tells the user when a build has ended.
+		void UpdateBuild();
 		// Ctrl+N/O/S, Ctrl+Shift+S, F and F5-F7, whichever window has focus.
 		void HandleGlobalShortcuts();
 		// Runs 'action' now if the level has no unsaved changes, otherwise after the user chose to save or discard them.
@@ -317,6 +337,11 @@ namespace RSE
 		std::function<void()> m_PendingLevelChange;	// Waits for the answer of the unsaved changes popup.
 		bool m_OpenUnsavedChangesPopup = false;
 		bool m_CloseConfirmed = false;				// The user chose to close without saving.
+		RS::BuildJob m_BuildJob;
+		bool m_IsBuildOfEditor = false;
+		bool m_WasBuilding = false;
+		bool m_OpenNewGamePopup = false;
+		std::string m_NewGameName;
 		std::string m_PlayedLevelPath;				// The file of the level when play started.
 		std::string m_LevelBeforePrefab;			// The file of the level that LeavePrefab opens.
 		uint32 m_PendingSteps = 0;					// StepFrames: frames still to run.
@@ -331,6 +356,7 @@ namespace RSE
 		EditorHistory m_History;
 		std::vector<std::string> m_RecentLevels;	// Most recent first.
 		inline static const char* s_UnsavedChangesPopupName = "Unsaved Changes";
+		inline static const char* s_NewGamePopupName = "New Game";
 		static constexpr size_t s_MaxRecentLevels = 8;
 		std::vector<std::function<void()>> m_DeferredActions;
 		uint32 m_CreatedEntityCount = 0;	// Gives new sprites different colors.

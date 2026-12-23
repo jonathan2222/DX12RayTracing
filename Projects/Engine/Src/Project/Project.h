@@ -9,7 +9,10 @@
 			"name": "Game1",				// Shown in the editor. Default: the file's name.
 			"module": "Game1",				// GameModule::GetName() of the game's code. Default: none needed.
 			"assets": "Assets",				// Relative to this file. Default: "Assets".
-			"startLevel": "Main.level.json"	// In the Levels folder of the assets. Default: none.
+			"startLevel": "Main.level.json",// In the Levels folder of the assets. Default: none.
+			"company": "Me",				// Names the player's folder (PackagedGame::GetUserFolder). Default: none.
+			"icon": "Icon.png",				// A texture. Default: none.
+			"window": { "width": 1920, "height": 1080, "fullscreen": false, "borderless": false, "vsync": true }
 		}
 
 	Unknown fields are ignored. The editor and the game's executable open the project given with "-project <file>", or their
@@ -34,9 +37,29 @@ namespace RS
 		std::string rootFolder;		// The file's folder. Folders end with '/'.
 		std::string assetFolder;
 		std::string startLevel;
+		std::string company;
+		std::string icon;
+
+		// How the game opens for a new player.
+		struct Window
+		{
+			static constexpr uint32 MinSize = 64;
+			static constexpr uint32 MaxSize = 16384;
+
+			uint32	width = 1920;
+			uint32	height = 1080;
+			bool	fullscreen = false;
+			bool	borderless = false;		// Full screen is a window without borders.
+			bool	vsync = true;
+
+			bool operator==(const Window&) const = default;
+		};
+		Window window;
 
 		// Empty, with the reason in 'pError', if the file cannot be used.
 		static std::optional<Project> Load(const std::string& path, std::string* pError = nullptr);
+		// Writes the name, company, icon, start level and window. What else is in the file stays, except comments.
+		bool Save(std::string* pError = nullptr) const;
 
 		// Whether a program with this module (null: none) can open the project. Without its module, all of the game's
 		// components would be missing.
@@ -53,5 +76,12 @@ namespace RS
 		static const Project* GetActive();
 		// After the level's file was renamed (AssetFiles::Move, which also changes the project's file).
 		static void SetActiveStartLevel(const std::string& startLevel);
+		static void SetActiveIcon(const std::string& icon);
+		// Saves a changed copy of the active project, and makes it the active one. Its paths and module must be the same.
+		static bool ChangeActive(const Project& changed, std::string* pError = nullptr);
+
+		// Tells the user why the program ends before it has a window: in the log and a message box. Automated runs
+		// (-quitAfterFrames) only get the log, since nobody would click.
+		static void ReportStartError(const std::string& error);
 	};
 }

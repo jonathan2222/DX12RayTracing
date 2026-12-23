@@ -24,3 +24,6 @@ DEF_LAUNCH_PARAM(logMaxAgeDays, 1, "Delete log files older than N days at startu
 DEF_LAUNCH_PARAM(remoteControlPort, 1, "Listen for remote control connections (EngineMCP) on this port instead of the first free one in 47600-47615.")
 DEF_LAUNCH_PARAM(project, 1, "Editor and game: open this project file (.rsproject) instead of the program's own.")
 DEF_LAUNCH_PARAM(level, 1, "Editor and game: open this level file instead of the last or the project's start level. A relative path is in the Levels folder.")
+DEF_LAUNCH_PARAM(packShaders, 1, "Game: write every shader that was compiled to this file when it closes. Build Game uses it. See ShaderPack.h.")
+DEF_LAUNCH_PARAM(userFolder, 1, "Game: keep the player's settings and the log in this folder instead of the usual one.")
+DEF_LAUNCH_PARAM(hideWindow, 0, "Do not show the application's window. For automated runs.")

@@ -440,6 +440,11 @@ namespace RS
 
 	bool LevelSerializer::WriteJsonFile(const nlohmann::json& document, const std::string& path, std::string* pError)
 	{
+		return WriteTextFile(document.dump(1, '\t') + '\n', path, pError);
+	}
+
+	bool LevelSerializer::WriteTextFile(const std::string& text, const std::string& path, std::string* pError)
+	{
 		auto Fail = [pError](const std::string& message)
 		{
 			if (pError)
@@ -462,7 +467,7 @@ namespace RS
 			std::ofstream file(tempPath, std::ios::binary | std::ios::trunc);
 			if (!file)
 				return Fail("Could not open '" + tempPath.string() + "' for writing.");
-			file << document.dump(1, '\t') << '\n';
+			file << text;
 			file.close();
 			if (!file)
 				return Fail("Could not write '" + tempPath.string() + "'.");

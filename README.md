@@ -17,13 +17,19 @@ The paths to the engine's assets and to a game's project are compiled in, so run
 
 ## Games and the editor
 **Editor** opens the engine's own assets. Each game has its own editor executable, such as **Game1Editor**, which knows the game's components and opens its project. A game consists of:
-- **\<Game\>.rsproject**: name, module, asset folder and start level (see `Projects/Engine/Src/Project/Project.h`).
+- **\<Game\>.rsproject**: name, module, asset folder, start level, icon and window (see `Projects/Engine/Src/Project/Project.h`). File > Project Settings in the editor changes it.
 - **Module/**: a static library that registers the game's components and systems (`RS::GameModule`).
 - **EditorMain/**: `main()` of the game's editor.
 - **PlayerMain/**: `main()` of the game itself, such as **Game1Player**, which plays the start level without the editor.
 
 `Projects/Games/Game1` is the example. Its premake script makes the projects with `GameModuleProject`, `EditorExecutable` and `GameExecutable`.
 Use `-project <file>` to open another project file, and `-level <file>` to open another level.
+
+**A new game:** File > New Game in any editor copies `Tools/GameTemplate` to `Projects/Games/<Name>`, runs Premake and compiles the game's editor.
+
+**A game for players:** File > Build Game in the game's editor makes a folder in `Projects/Games/<Game>/Build` with everything the game needs (see `Projects/Engine/Src/Project/PackagedGame.h`). It runs on a Windows PC with a DirectX 12 GPU, without Visual Studio or this repository. Both need Visual Studio with C++ here.
+
+**Before you release a game,** go through [Docs/ReleaseChecklist.md](Docs/ReleaseChecklist.md): the default font has to be replaced, and licenses added.
 
 ## File and repository size limits
 The repository is on GitHub without Git LFS. Stay below these sizes (checked against GitHub's documentation in December 2026):

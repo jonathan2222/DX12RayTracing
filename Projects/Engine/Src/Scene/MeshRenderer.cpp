@@ -4,6 +4,7 @@
 #include "Core/Console.h"
 #include "Core/JobSystem.h"
 #include "Graphics/RenderCore.h"
+#include "Graphics/RHI/ShaderPack.h"
 #include "Profiler/Profiler.h"
 #include "Render/Material.h"
 #include "Render/Renderer.h"
@@ -253,7 +254,9 @@ namespace RS
 		}
 
 		// Ray traced shadows: the same shader with RS_RAYTRACED_SHADOWS, and the pass that makes the TLAS instances.
-		if (pDevice->GetCapabilities().supportsInlineRaytracing)
+		// A shader pack gets them too on a GPU that cannot use them: the player's may.
+		const bool useRaytracing = pDevice->GetCapabilities().supportsInlineRaytracing;
+		if (useRaytracing || RHI::ShaderPack::IsRecording())
 		{
 			RHI::ShaderDesc raytracingDesc;
 			raytracingDesc.path = "MeshRaytracingInstances.rshader";
@@ -267,6 +270,8 @@ namespace RS
 			shaderDesc.defines = { "RS_RAYTRACED_SHADOWS" };
 			RHI::GraphicsPipelineDesc raytracedDesc = pipelineDesc;
 			raytracedDesc.shader = pDevice->CreateShader(shaderDesc);
+			if (!useRaytracing)
+				return true;
 			if (raytracingPipelineDesc.shader && raytracedDesc.shader)
 			{
 				raytracedDesc.name = "Mesh Pipeline (Ray Traced Shadows)";

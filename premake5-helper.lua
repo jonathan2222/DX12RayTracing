@@ -70,11 +70,13 @@ function DefineEngineRoot()
 	defines { "RS_ENGINE_ROOT=\"" .. RepositoryRoot .. "\"" }
 end
 
--- For executables only. Static libraries use EngineIncludes.
-function UseEngine()
+-- For executables only. Static libraries use EngineIncludes. One without the engine's root finds it in another way.
+function UseEngine(withoutRoot)
 	links "Engine"
 	EngineIncludes()
-	DefineEngineRoot()
+	if not withoutRoot then
+		DefineEngineRoot()
+	end
 
 	filter {"system:windows"}
 		--D:\Dev\Projects\C++\DirectX\DX12Projects\RayTracingProject\Projects\Sandbox
@@ -84,8 +86,9 @@ function UseEngine()
 end
 
 -- An editor executable: 'sourceFiles' has its main(), which calls RSE::RunEditor (Projects/Editor/Src/EditorApp.h).
--- 'libraries' are linked too, for example the game's module. The project stays selected, to add settings to it.
-function EditorExecutable(name, sourceFiles, libraries)
+-- 'libraries' are linked too, for example the game's module. 'projectFile' (optional) is the game's project, from the root
+-- of the repository, for the define RS_DEFAULT_PROJECT. The project stays selected, to add settings to it.
+function EditorExecutable(name, sourceFiles, libraries, projectFile)
 	project(name)
 	kind "ConsoleApp"
 	language "C++"
@@ -99,11 +102,15 @@ function EditorExecutable(name, sourceFiles, libraries)
 	links { "EditorLib" }
 	links(libraries)
 	UseEngine()
+	if projectFile then
+		defines { "RS_DEFAULT_PROJECT=\"" .. RepositoryRoot .. "/" .. projectFile .. "\"" }
+	end
 end
 
 -- A game without the editor: 'sourceFiles' has its main(), which calls RS::RunGame (Projects/Engine/Src/Project/GameApp.h).
--- 'libraries' are linked too, for example the game's module. The project stays selected, to add settings to it.
-function GameExecutable(name, sourceFiles, libraries)
+-- 'libraries' and 'projectFile' are as for EditorExecutable. The project stays selected, to add settings to it.
+-- Build Game in the editor makes a packaged game of the Production build of "<Module>Player".
+function GameExecutable(name, sourceFiles, libraries, projectFile)
 	project(name)
 	kind "ConsoleApp"
 	language "C++"
@@ -113,12 +120,30 @@ function GameExecutable(name, sourceFiles, libraries)
 
 	files(sourceFiles)
 	links(libraries)
-	UseEngine()
+	UseEngine(true)
 
-	-- Only the game's window, but still started from main().
+	filter "configurations:not Production"
+		defines
+		{
+			"RS_ENGINE_ROOT=\"" .. RepositoryRoot .. "\"",
+			"RS_DEFAULT_PROJECT=\"" .. RepositoryRoot .. "/" .. projectFile .. "\"",
+		}
 	filter "configurations:Production"
+		-- Only the game's window, but still started from main().
 		kind "WindowedApp"
 		entrypoint "mainCRTStartup"
+
+		-- The executable is given to players, so it has no paths of this PC. Here it finds them in a file next to it, which
+		-- is not packaged (Projects/Engine/Src/Project/PackagedGame.h).
+		defines { "RS_ENGINE_ROOT=\"\"", "RS_DEFAULT_PROJECT=\"\"" }
+		postbuildcommands
+		{
+			"(echo " .. RepositoryRoot .. "&& echo " .. RepositoryRoot .. "/" .. projectFile .. ")> \"%{wks.location}Build\\bin\\" .. outputdir .. "\\%{prj.name}\\Development.txt\"",
+		}
+
+		-- A packaged game has its shaders compiled, and no compiler.
+		links { "delayimp.lib" }
+		linkoptions { "/DELAYLOAD:dxcompiler.dll" }
 	filter {}
 end
 

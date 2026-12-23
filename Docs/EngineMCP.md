@@ -93,6 +93,9 @@ Engine commands (tool name = command name with `_` for `.`):
 | `editor.game_view` | The Game window: show it, set its aspect ratio, show collider outlines over it, and give the keyboard and mouse to the game or back to the editor while playing. Answers with the picture's size, the active camera and who has the input (Editor only). |
 | `editor.align_camera` | Moves an entity with a Camera component to where the canvas view is, so it sees the same (Editor only). |
 | `editor.gizmo` | The gizmo on the selected entity: operation, world or local axes, snapping (Editor only). |
+| `project.get` / `project.set` | The open project: its file, module and settings, and why it cannot be built if so. `project.set` changes settings and saves them (Editor only). |
+| `project.build` / `project.build_state` | Build Game: starts it, and tells what it is doing with the last lines of its log, or cancels it. The files on the disk are built, so save the level first (Editor only). |
+| `project.new` | Makes a new game in `Projects/Games` from the template and compiles its editor. `project.build_state` follows it (Editor only). |
 
 Everything a user can do in the console (toggled with §) an agent can do with `console_execute`: every command
 registered with `Console::AddVar` or `Console::AddFunction` is reachable, nothing has to be registered twice. Command
@@ -113,6 +116,9 @@ A typical session: `engine_launch` (Sandbox) → `profiler_frames` → `profiler
 | `-noRemoteControl` | The application does not listen. |
 | `-project <file>` | Editors and game players (`Game1Player`): open this `.rsproject` file instead of the program's own. A program without the module the project needs refuses it. |
 | `-level <file>` | Editors and game players: open this level instead of the last one or the project's start level. A relative path is in the `Levels` folder. |
+| `-userFolder <folder>` | Game players: keep the settings and the log there instead of in the usual folder. |
+| `-packShaders <file>` | Game players: write every shader that was compiled to this file at the end. Build Game uses it. |
+| `-hideWindow` | Game players: do not show the window. |
 | `-remoteControlPort <port>` | Listen on this port instead of the first free one in 47600-47615. The bridge only probes that range. |
 
 The remote control is compiled out of Production builds (`RS_REMOTE_CONTROL_ENABLED`).

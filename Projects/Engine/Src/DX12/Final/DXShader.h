@@ -2,6 +2,7 @@
 
 #include "DX12/Final/DXCore.h"
 #include "Graphics/RHI/RHIPipeline.h"
+#include "Graphics/RHI/ShaderPack.h"
 
 #include <dxcapi.h>
 #include <filesystem>
@@ -90,6 +91,10 @@ namespace RS::DX12
 		static bool ValidateBindingsReflection(ID3D12ShaderReflection* pReflection, const RHI::ShaderBindingLayout& layout, const std::string& path);
 
 		static std::string TypesToString(ShaderTypeFlags types);
+
+	private:
+		bool CreateFromPack(const RHI::ShaderPack& pack, const RHI::ShaderDesc& description);
+		void SetParts(const RHI::ShaderDesc& description, std::vector<PartData> parts, ShaderTypeFlags types);
 
 	private:
 		RHI::ShaderDesc		m_Description;

@@ -17,6 +17,17 @@ namespace RS
 		// as 'å' in its name cannot be shown or saved. Call it first in main.
 		static void UseUtf8Paths();
 
+		// What this program was started with, in UTF-8. The first is the program.
+		static std::vector<std::string> GetArguments();
+		// Absolute, in UTF-8, with '/'. Folders end with it.
+		static std::string GetExecutablePath();
+		static std::string GetExecutableFolder();
+		// Where programs keep the files of this user of this PC (%LOCALAPPDATA%). Empty if Windows does not say.
+		static std::string GetLocalAppDataFolder();
+		// Shows it in Explorer: a folder's contents, or a file selected in its folder.
+		static void ShowInExplorer(const std::string& path);
+		static void ShowErrorBox(const std::string& title, const std::string& text);
+
 		std::string GetComputerNameStr() const;
 		std::string GetUserNameStr() const;
 

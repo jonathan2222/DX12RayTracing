@@ -8,6 +8,7 @@
 #include "GUI/ImGuiNotify.h"
 
 #include "Windows/AssetsWindow.h"
+#include "Windows/BuildWindow.h"
 #include "Windows/ConsoleInspector.h"
 #include "Windows/LifetimeTracker.h"
 #include "Windows/Canvas.h"
@@ -18,12 +19,15 @@
 #include "Windows/InputWindow.h"
 #include "Windows/MaterialsWindow.h"
 #include "Windows/PhysicsWindow.h"
+#include "Windows/ProjectWindow.h"
 #include "Windows/EditorWidgets.h"
 #include "Audio/AudioSystem.h"
 #include "Core/Input.h"
 #include "GUI/IconsFontAwesome6.h"
 #include "Physics/ColliderGeometry.h"
 #include "Profiler/Profiler.h"
+#include "Project/GameBuilder.h"
+#include "Project/GameTemplate.h"
 #include "Project/Project.h"
 #include "Render/Renderer.h"
 #include "Core/Remote/RemoteControl.h"
@@ -125,6 +129,9 @@ void RSE::Editor::Init(RS::GameModule* pModule)
 
 void RSE::Editor::Release()
 {
+    m_BuildJob.Cancel();
+    m_BuildJob.Wait();
+
     // The level that was opened, not one the game went to, is the one to open next time.
     if (RS::SceneManager::Get()->IsPlaying())
         StopPlay();
@@ -182,6 +189,7 @@ void RSE::Editor::Update()
         StopPlay();
     UpdateGameInput();
     UpdateAssets();
+    UpdateBuild();
 
     // A new or loaded level (from the menu, the console or a remote command) has other entities, and an old handle
     // could name one of them: drop the selection.
@@ -264,6 +272,7 @@ void RSE::Editor::Render()
 
     HandleGlobalShortcuts();
     RenderUnsavedChangesPopup();
+    RenderNewGamePopup();
     if (const RS::Display::DroppedFiles dropped = RS::Display::Get()->TakeDroppedFiles(); !dropped.paths.empty() && m_pAssets && !m_PendingLevelChange)
         m_pAssets->DropFiles(dropped.paths, dropped.position);
 
@@ -410,6 +419,14 @@ void RSE::Editor::RenderMenuBar()
                 Defer([this]() { SaveLevel(); });
             if (ImGui::MenuItem("Save Level As...", "Ctrl+Shift+S", false, canSave))
                 Defer([this]() { SaveLevelAs(); });
+            ImGui::Separator();
+
+            if (ImGui::MenuItem("New Game...", nullptr, false, !m_BuildJob.IsRunning()))
+                m_OpenNewGamePopup = true;
+            if (ImGui::MenuItem("Project Settings"))
+                ShowWindow(ProjectWindow::Name);
+            if (ImGui::MenuItem("Build Game..."))
+                ShowWindow(BuildWindow::Name);
             ImGui::Separator();
 
             if (ImGui::MenuItem("Flag: NoSplit", "", (m_DockspaceFlags & ImGuiDockNodeFlags_NoSplit) != 0)) { m_DockspaceFlags ^= ImGuiDockNodeFlags_NoSplit; }
@@ -844,6 +861,130 @@ void RSE::Editor::RenderUnsavedChangesPopup()
     ImGui::EndPopup();
 }
 
+bool RSE::Editor::SetProjectSettings(const ProjectSettings& settings, std::string* pError)
+{
+    std::string error = "No project is open.";
+    if (const RS::Project* pProject = RS::Project::GetActive())
+    {
+        RS::Project changed = *pProject;
+        settings.WriteTo(changed);
+        if (RS::Project::ChangeActive(changed, &error))
+            return true;
+    }
+    RS_LOG_ERROR("{}", error);
+    if (pError)
+        *pError = error;
+    return false;
+}
+
+void RSE::Editor::RequestBuild()
+{
+    // The files are built, so the level that is open is saved first.
+    RequestLevelChange([this]()
+        {
+            std::string error;
+            if (!StartBuild("", &error))
+                ImGui::InsertNotification({ ImGuiToastType_Error, "{}", error });
+        });
+}
+
+bool RSE::Editor::StartBuild(const std::string& outputFolder, std::string* pError)
+{
+    const RS::Project* pProject = RS::Project::GetActive();
+    if (!pProject)
+    {
+        if (pError)
+            *pError = "No project is open.";
+        return false;
+    }
+    if (!RS::GameBuilder::StartBuild(m_BuildJob, *pProject, RS_ENGINE_ROOT "/", outputFolder.empty() ? BuildWindow::GetOutputFolder() : outputFolder, pError))
+        return false;
+    m_IsBuildOfEditor = false;
+    m_WasBuilding = true;
+    return true;
+}
+
+bool RSE::Editor::StartNewGame(const std::string& name, std::string* pError)
+{
+    if (!RS::GameBuilder::StartNewGame(m_BuildJob, RS_ENGINE_ROOT "/", name, pError))
+        return false;
+    m_IsBuildOfEditor = true;
+    m_WasBuilding = true;
+    return true;
+}
+
+void RSE::Editor::UpdateBuild()
+{
+    if (!m_WasBuilding || m_BuildJob.IsRunning())
+        return;
+    m_WasBuilding = false;
+    const RS::BuildJob::Status status = m_BuildJob.GetStatus();
+    if (status.state == RS::BuildJob::State::Succeeded)
+    {
+        RS_LOG_INFO("{}: {}", status.title, status.result);
+        ImGui::InsertNotification({ ImGuiToastType_Success, "{} succeeded.", status.title });
+    }
+    else if (status.state == RS::BuildJob::State::Failed)
+        RS_LOG_ERROR("{} failed at \"{}\": {}", status.title, status.step, status.error); // A toast too.
+}
+
+void RSE::Editor::ShowWindow(const std::string& name)
+{
+    for (EditorWindow* pWindow : m_EditorWindows)
+    {
+        if (pWindow->GetName() != name)
+            continue;
+        pWindow->GetEnable() = true;
+        // It may be drawn for the first time this frame.
+        Defer([name]() { ImGui::SetWindowFocus(name.c_str()); });
+    }
+}
+
+void RSE::Editor::RenderNewGamePopup()
+{
+    if (std::exchange(m_OpenNewGamePopup, false))
+    {
+        m_NewGameName.clear();
+        ImGui::OpenPopup(s_NewGamePopupName);
+    }
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (!ImGui::BeginPopupModal(s_NewGamePopupName, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+        return;
+
+    ImGui::PushTextWrapPos(ImGui::GetFontSize() * 30.f);
+    ImGui::TextWrapped("Makes a project in %s with a level, code to start from and an editor of its own, and compiles that editor.", RS::GameTemplate::GamesFolder);
+    ImGui::Spacing();
+    if (ImGui::IsWindowAppearing())
+        ImGui::SetKeyboardFocusHere();
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 30.f);
+    const bool isEntered = Widgets::InputString("##Name", m_NewGameName, ImGuiInputTextFlags_EnterReturnsTrue, "Name");
+    std::string error;
+    const bool isValid = RS::GameTemplate::CheckName(RS_ENGINE_ROOT "/", m_NewGameName, &error);
+    // One that needs two lines must not move the buttons.
+    const float bottom = ImGui::GetCursorPosY() + ImGui::GetTextLineHeightWithSpacing() * 3.f;
+    if (!isValid && !m_NewGameName.empty())
+        ImGui::TextColored(ImVec4(1.f, 0.45f, 0.4f, 1.f), "%s", error.c_str());
+    ImGui::SetCursorPosY(bottom);
+    ImGui::PopTextWrapPos();
+
+    ImGui::BeginDisabled(!isValid);
+    if (ImGui::Button("Create", ImVec2(100.f, 0.f)) || (isEntered && isValid))
+    {
+        if (StartNewGame(m_NewGameName, &error))
+        {
+            ShowWindow(BuildWindow::Name);
+            ImGui::CloseCurrentPopup();
+        }
+        else
+            ImGui::InsertNotification({ ImGuiToastType_Error, "{}", error });
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel", ImVec2(100.f, 0.f)) || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+}
+
 void RSE::Editor::OnLevelFileChanged()
 {
     m_HasUnsavedChanges = false;
@@ -903,6 +1044,8 @@ void RSE::Editor::RegisterEditorWindows()
     RegisterEditorWindow<HistoryWindow>(HistoryWindow::Name);
     RegisterEditorWindow<InputWindow>(InputWindow::Name);
     RegisterEditorWindow<PhysicsWindow>(PhysicsWindow::Name);
+    RegisterEditorWindow<ProjectWindow>(ProjectWindow::Name);
+    RegisterEditorWindow<BuildWindow>(BuildWindow::Name);
     m_pMaterials = static_cast<MaterialsWindow*>(RegisterEditorWindow<MaterialsWindow>(MaterialsWindow::Name));
     m_pAssets = static_cast<AssetsWindow*>(RegisterEditorWindow<AssetsWindow>(AssetsWindow::Name, true));
 
@@ -2025,7 +2168,8 @@ namespace
 {
     const char* s_EditorCommandNames[] = { "editor.select", "editor.get_selection", "editor.copy", "editor.paste", "editor.undo", "editor.redo", "editor.history",
         "editor.play", "editor.pause", "editor.step", "editor.stop", "editor.play_state",
-        "asset.list", "asset.uses", "asset.move", "asset.delete", "asset.import", "editor.place_asset", "editor.show_asset" };
+        "asset.list", "asset.uses", "asset.move", "asset.delete", "asset.import", "editor.place_asset", "editor.show_asset",
+        "project.get", "project.set", "project.build", "project.build_state", "project.new" };
 }
 
 void RSE::Editor::RegisterRemoteCommands()
@@ -2388,6 +2532,79 @@ void RSE::Editor::RegisterRemoteCommands()
                     const RS::ECS::Entity entity = PlaceAsset(asset, placement);
                     reply.Ok({ {"entity", entity ? RS::SceneRemote::EntityToJson(*GetLevel(), entity, true) : json()} });
                 });
+        });
+
+    const auto projectJson = []()
+        {
+            const RS::Project* pProject = RS::Project::GetActive();
+            if (!pProject)
+                throw std::runtime_error("No project is open.");
+            std::string error;
+            RS::GameBuilder::CanBuild(*pProject, &error);
+            return json{ {"file", pProject->filePath}, {"module", pProject->module}, {"assets", pProject->assetFolder}, {"settings", ProjectSettings::Of(*pProject).ToJson()},
+                {"outputFolder", BuildWindow::GetOutputFolder()}, {"cannotBuild", error.empty() ? json() : json(error)} };
+        };
+    RS::RemoteControl::RegisterCommand({ "project.get",
+        "The open project: its file, module and settings (as in the Project Settings window), where a build of it goes, and why it cannot be built, if so.",
+        R"({"type":"object","properties":{}})" },
+        [projectJson](const json&, RS::RemoteControl::Reply reply) { reply.Ok(projectJson()); });
+    RS::RemoteControl::RegisterCommand({ "project.set",
+        "Changes settings of the open project and saves them. 'settings' has those to change, with the names of project.get. A step of the undo history.",
+        R"({"type":"object","properties":{"settings":{"type":"object"}},"required":["settings"]})" },
+        [this, projectJson](const json& params, RS::RemoteControl::Reply reply)
+        {
+            const RS::Project* pProject = RS::Project::GetActive();
+            if (!pProject)
+                throw std::runtime_error("No project is open.");
+            ProjectSettings settings = ProjectSettings::Of(*pProject);
+            settings.Read(params.at("settings"));
+            Defer([this, settings, projectJson, reply]() mutable
+                {
+                    std::string error;
+                    if (SetProjectSettings(settings, &error))
+                        reply.Ok(projectJson());
+                    else
+                        reply.Error(error);
+                });
+        });
+    RS::RemoteControl::RegisterCommand({ "project.build",
+        "Starts building the game: a folder that runs on other PCs, from the files of the project. Save the open level first. 'outputFolder' is "
+        "that of the Build Game window unless given; what an earlier build made there is replaced. It takes minutes: ask project.build_state.",
+        R"({"type":"object","properties":{"outputFolder":{"type":"string"}}})" },
+        [this](const json& params, RS::RemoteControl::Reply reply)
+        {
+            std::string error;
+            if (!StartBuild(params.value("outputFolder", std::string()), &error))
+                throw std::runtime_error(error);
+            reply.Ok({ {"started", true} });
+        });
+    RS::RemoteControl::RegisterCommand({ "project.new",
+        "Starts making a new game: a project in Projects/Games with a level, code to start from and an editor of its own, which is compiled. "
+        "Ask project.build_state; its result is that editor.",
+        R"({"type":"object","properties":{"name":{"type":"string"}},"required":["name"]})" },
+        [this](const json& params, RS::RemoteControl::Reply reply)
+        {
+            std::string error;
+            if (!StartNewGame(params.at("name").get<std::string>(), &error))
+                throw std::runtime_error(error);
+            reply.Ok({ {"started", true} });
+        });
+    RS::RemoteControl::RegisterCommand({ "project.build_state",
+        "What the last project.build or project.new is doing or did: none, running, succeeded, failed or cancelled, with its log from line 'first' on "
+        "(default: the last 40 lines). With 'cancel' it is stopped.",
+        R"({"type":"object","properties":{"first":{"type":"integer","minimum":0},"cancel":{"type":"boolean"}}})" },
+        [this](const json& params, RS::RemoteControl::Reply reply)
+        {
+            if (params.value("cancel", false))
+                m_BuildJob.Cancel();
+            static const char* s_States[] = { "none", "running", "succeeded", "failed", "cancelled" };
+            static const char* s_Types[] = { "info", "step", "warning", "error" };
+            const RS::BuildJob::Status status = m_BuildJob.GetStatus();
+            json lines = json::array();
+            for (const RS::BuildJob::Line& line : m_BuildJob.GetLines(params.value("first", status.lineCount - std::min<size_t>(status.lineCount, 40))))
+                lines.push_back({ {"type", s_Types[(int)line.type]}, {"text", line.text} });
+            reply.Ok({ {"state", s_States[(int)status.state]}, {"title", status.title}, {"step", status.step}, {"error", status.error}, {"result", status.result},
+                {"seconds", status.seconds}, {"lineCount", status.lineCount}, {"warningCount", status.warningCount}, {"lines", std::move(lines)} });
         });
 #endif
 }

@@ -65,7 +65,7 @@ These are the defaults this roadmap uses. Change them here if needed.
 | | **Part C: a comfortable editor, and shipping** | | | |
 | 14 | [Asset browser](#14-asset-browser) | 1 | L | [Done](Plans/14-asset-browser.md) |
 | 15 | [Multi-select, copy and paste](#15-multi-select-copy-and-paste) | 7 | M | [Done](Plans/15-multi-select.md) |
-| 16 | [Project settings and Build Game](#16-project-settings-and-build-game) | 5 | M | Not started |
+| 16 | [Project settings and Build Game](#16-project-settings-and-build-game) | 5 | M | [Done](Plans/16-project-settings-and-build-game.md) |
 | 17 | [Milestone: Game1 finished and packaged](#17-milestone-game1-finished-and-packaged) | 7–9, 12, 13, 16 | M | Not started |
 
 S, M and L compare the steps with each other; they are not time estimates.
@@ -381,7 +381,7 @@ Do Part A in order. In Part B, step 7 comes first and the rest follow what the g
 
 ### 16. Project settings and Build Game
 
-> Plan this step more thoroughly before implementing it.
+> Detailed plan: [Plans/16-project-settings-and-build-game.md](Plans/16-project-settings-and-build-game.md).
 
 **Goal:** one button makes a folder that runs on another PC.
 
@@ -622,3 +622,21 @@ Not needed for a first game. Each needs its own place in the roadmap, and its ow
 **Left out**
 - Selecting several layers or assets, groups, aligning and distributing, and changing several prefab instances back at once.
 - Lists that differ cannot be edited for several entities.
+
+### Step 16: Project settings and Build Game (December 2026)
+**Built**
+- **Project Settings** (File menu): name, company, icon, start level and window (size, full screen, borderless, vertical sync) of the project file. Changes are saved at once and can be undone. Buttons open the Input and Physics windows. Renaming a texture also changes the project's icon.
+- **Build Game** (File menu, `GameBuilder`): compiles the `Production` player, packs its shaders, copies the assets it needs, gives the program its name and icon, and starts it once to check it. Progress, the log, Cancel, Run and Show in Explorer are in the window. The work is done on a thread, so the editor stays usable. The old folder is only replaced when the new one works.
+- **The game's folder**: `<Name>.exe` and `Data` with the project, its assets, the engine assets that something uses, and `Shaders.bin`. It needs no compiler, no Visual C++ redistributable and nothing of this repository. The settings and the log of a player are in `%LOCALAPPDATA%/<Company>/<Name>`.
+- **New Game** (File menu, `GameTemplate`): a game with a level, a player to move, a module, an editor and a player, from `Tools/GameTemplate`. The premake script finds every folder in `Projects/Games`.
+- Remote commands: `project.get`, `project.set`, `project.build`, `project.build_state` and `project.new`.
+
+**Changed along the way**
+- Programs in a folder with letters that the PC's code page does not have (or `Å`, for some) crashed at the start, and their fonts did not load. Paths, the PC's name and the user's name are UTF-8 everywhere now.
+- `Production` links the C++ runtime statically, and its programs do not contain the paths of the source files.
+- F11 back from full screen restores the size of the window. Borderless full screen works.
+
+**Left out**
+- The default font is Arial. Its license does not allow giving it away with a game: replace `Assets/Fonts/arial.ttf` with a free font before a game is released. The licenses of the libraries are not copied to the game's folder either. [ReleaseChecklist.md](ReleaseChecklist.md) lists everything to do before a release.
+- No installer, no signing (Windows warns about an unknown publisher), no packed or encrypted assets, and only Windows x64.
+- All of the project's assets are copied, also those that nothing uses. Engine assets whose names are put together in C++ are not found; put those in the project.

@@ -1,6 +1,7 @@
 #include "PreCompiled.h"
 #include "EngineLoop.h"
 
+#include "Core/CorePlatform.h"
 #include "Core/Display.h"
 #include "Core/Input.h"
 #include "Core/InputActions.h"
@@ -843,14 +844,13 @@ void RS::EngineLoop::InitConsoleCommands()
         [this](const nlohmann::json&, RemoteControl::Reply reply)
         {
             std::shared_ptr<Display> pDisplay = Display::Get();
-            char modulePath[MAX_PATH] = {};
-            GetModuleFileNameA(nullptr, modulePath, MAX_PATH);
+            const std::filesystem::path executable = std::filesystem::path(CorePlatform::GetExecutablePath()).make_preferred();
             const Project* pProject = Project::GetActive();
             const nlohmann::json project = pProject ? nlohmann::json{ {"name", pProject->name}, {"file", pProject->filePath} } : nlohmann::json(nullptr);
             reply.Ok({
-                {"app", std::filesystem::path(modulePath).stem().string()},
+                {"app", executable.stem().string()},
                 {"pid", (uint32)GetCurrentProcessId()},
-                {"exe", std::string(modulePath)},
+                {"exe", executable.string()},
                 {"cwd", std::filesystem::current_path().string()},
 #if defined(RS_CONFIG_DEBUG)
                 {"config", "Debug"},

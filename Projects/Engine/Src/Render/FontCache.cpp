@@ -8,6 +8,8 @@
 #include FT_FREETYPE_H
 
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <optional>
 
 namespace RS
@@ -66,6 +68,7 @@ namespace RS
 	struct FontCache::Font
 	{
 		std::string name;
+		std::vector<char> data;		// The file. FreeType reads it as long as there is a face.
 		FT_Face pFace = nullptr;	// Null: it could not be loaded, and the default one is used.
 		float ascent = 0.f;			// In pixels of GlyphSize.
 		float lineHeight = 0.f;
@@ -114,7 +117,11 @@ namespace RS
 			std::string path = Engine::GetDataFilePath(false) + RS_FONT_PATH + file;
 			if (!std::filesystem::exists(path, ec))
 				path = Engine::GetDataFilePath(true) + RS_FONT_PATH + file;
-			const FT_Error error = m_pLibrary->pLibrary ? FT_New_Face(m_pLibrary->pLibrary, path.c_str(), 0, &font.pFace) : FT_Err_Invalid_Library_Handle;
+			// Not FT_New_Face: it cannot open paths with letters outside of the PC's own code page.
+			std::ifstream stream(std::filesystem::path(path), std::ios::binary);
+			font.data.assign(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
+			const FT_Error error = !m_pLibrary->pLibrary ? FT_Err_Invalid_Library_Handle : font.data.empty() ? FT_Err_Cannot_Open_Resource
+				: FT_New_Memory_Face(m_pLibrary->pLibrary, reinterpret_cast<const FT_Byte*>(font.data.data()), (FT_Long)font.data.size(), 0, &font.pFace);
 			if (error == FT_Err_Ok && FT_Set_Pixel_Sizes(font.pFace, 0, GlyphSize) == FT_Err_Ok)
 			{
 				font.ascent = (float)font.pFace->size->metrics.ascender / 64.f;

@@ -7,10 +7,45 @@
 
 #include <fstream>
 #include <sstream>
+#include <atomic>
 #include <unordered_set>
 
 namespace RS::DX12::_ShaderInternal
 {
+	// The code of a shader that did not come from the compiler.
+	class CodeBlob final : public IDxcBlob
+	{
+	public:
+		explicit CodeBlob(const std::vector<uint8>& code) : m_Code(code) {}
+
+		LPVOID STDMETHODCALLTYPE GetBufferPointer() override { return m_Code.data(); }
+		SIZE_T STDMETHODCALLTYPE GetBufferSize() override { return m_Code.size(); }
+
+		HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** ppObject) override
+		{
+			if (!ppObject)
+				return E_POINTER;
+			*ppObject = nullptr;
+			if (id != __uuidof(IUnknown) && id != __uuidof(IDxcBlob))
+				return E_NOINTERFACE;
+			*ppObject = static_cast<IDxcBlob*>(this);
+			AddRef();
+			return S_OK;
+		}
+		ULONG STDMETHODCALLTYPE AddRef() override { return ++m_References; }
+		ULONG STDMETHODCALLTYPE Release() override
+		{
+			const ULONG left = --m_References;
+			if (left == 0)
+				delete this;
+			return left;
+		}
+
+	private:
+		std::vector<uint8>	m_Code;
+		std::atomic<ULONG>	m_References = 1;
+	};
+
 	struct ShaderTypeInfo
 	{
 		ShaderTypeFlags type;
@@ -66,9 +101,10 @@ bool RS::DX12::DXShader::Create(const RHI::ShaderDesc& description)
 {
 	if (!ValidateShaderTypes(description.typeFlags))
 		return false;
+	if (const RHI::ShaderPack* pPack = RHI::ShaderPack::GetActive())
+		return CreateFromPack(*pPack, description);
 
-	std::string shaderVirtualPath = description.path;
-	std::string shaderPath = RS::RHI::Shader::GetDiskPath(shaderVirtualPath, description.isInternalPath);
+	std::string shaderPath = RS::RHI::Shader::GetDiskPath(description.path, description.isInternalPath);
 
 	if (LaunchArguments::Contains(LaunchParams::logShaderDebug))
 		LOG_INFO("Compiling shader with types: {}, Path: {}", TypesToString(description.typeFlags), shaderPath);
@@ -141,19 +177,55 @@ bool RS::DX12::DXShader::Create(const RHI::ShaderDesc& description)
 
 	}
 
-	// Update current state
+	if (RHI::ShaderPack::IsRecording())
 	{
-		if (m_ShaderParts.empty() == false)
-			Release();
-		std::lock_guard<std::mutex> lock(m_Mutex);
-		m_ShaderParts = shaderParts;
-		m_ShaderVirtualPath = shaderVirtualPath;
-		m_ShaderPath = shaderPath; // Mainly for debug purposes.
-		m_Types = types;
-		m_EntryPointStrings = entryPointsStringArray;
-		m_Description = description;
+		std::vector<RHI::ShaderPack::Stage> stages;
+		for (const PartData& part : shaderParts)
+		{
+			const uint8* pCode = static_cast<const uint8*>(part.pShaderObject->GetBufferPointer());
+			stages.push_back({ part.type.GetConst(), std::vector<uint8>(pCode, pCode + part.pShaderObject->GetBufferSize()) });
+		}
+		RHI::ShaderPack::Record(description, std::move(stages));
 	}
+	SetParts(description, std::move(shaderParts), types);
 	return true;
+}
+
+bool RS::DX12::DXShader::CreateFromPack(const RHI::ShaderPack& pack, const RHI::ShaderDesc& description)
+{
+	const std::vector<RHI::ShaderPack::Stage>* pStages = pack.Find(description);
+	if (!pStages)
+	{
+		LOG_ERROR("The shader '{}' is not in the game's shader pack. A game must create all of its shaders when it starts, so Build Game finds them. Wanted: {}",
+			description.path, RHI::ShaderPack::MakeKey(description));
+		return false;
+	}
+
+	std::vector<PartData> parts;
+	ShaderTypeFlags types = ShaderTypeFlag::NONE;
+	for (const RHI::ShaderPack::Stage& stage : *pStages)
+	{
+		PartData part;
+		part.type = stage.type;
+		part.pShaderObject = new _ShaderInternal::CodeBlob(stage.code);
+		parts.push_back(part);
+		types |= stage.type;
+	}
+	SetParts(description, std::move(parts), types);
+	return true;
+}
+
+void RS::DX12::DXShader::SetParts(const RHI::ShaderDesc& description, std::vector<PartData> parts, ShaderTypeFlags types)
+{
+	if (m_ShaderParts.empty() == false)
+		Release();
+	std::lock_guard<std::mutex> lock(m_Mutex);
+	m_ShaderParts = std::move(parts);
+	m_ShaderVirtualPath = description.path;
+	m_ShaderPath = RS::RHI::Shader::GetDiskPath(description.path, description.isInternalPath); // Mainly for debug purposes.
+	m_Types = types;
+	m_EntryPointStrings = ConstructEntryPointsArray(description.customEntryPoints);
+	m_Description = description;
 }
 
 void RS::DX12::DXShader::Release()

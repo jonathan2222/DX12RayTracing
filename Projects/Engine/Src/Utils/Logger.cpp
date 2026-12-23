@@ -140,9 +140,7 @@ namespace
     // the executable's name (Sandbox, Game1, Editor, ...).
     std::string MakeLogFileName()
     {
-        char modulePath[MAX_PATH] = {};
-        GetModuleFileNameA(nullptr, modulePath, MAX_PATH);
-        const std::string projectName = std::filesystem::path(modulePath).stem().string();
+        const std::string projectName = std::filesystem::path(CorePlatform::GetExecutablePath()).stem().string();
 
         const std::time_t now = std::time(nullptr);
         std::tm localTime = {};
@@ -232,23 +230,38 @@ void Logger::Init()
 
     s_FilePath = Engine::GetDebugFilePath() + "Logs/" + MakeLogFileName();
 
-    auto fileSink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(s_FilePath);
-    fileSink->set_level(spdlog::level::trace);
-    fileSink->set_pattern("%^[%T.%e] [%s:%#] [%l] %v%$");
+    // spdlog cannot make folders below one with letters outside of the PC's code page.
+    std::error_code folderError;
+    std::filesystem::create_directories(std::filesystem::path(s_FilePath).parent_path(), folderError);
+    std::shared_ptr<spdlog::sinks::basic_file_sink_mt> fileSink;
+    std::string fileError;
+    try
+    {
+        fileSink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(s_FilePath);
+        fileSink->set_level(spdlog::level::trace);
+        fileSink->set_pattern("%^[%T.%e] [%s:%#] [%l] %v%$");
+    }
+    catch (const spdlog::spdlog_ex& error)
+    {
+        fileError = error.what(); // A full or read-only disk must not stop the program.
+    }
 
     s_MultiLogger = std::shared_ptr<spdlog::logger>(new CallstackLogger("MultiLogger",
         {
             consoleSink,
-            fileSink,
 #if defined(RS_PLATFORM_WINDOWS) && defined(LOG_ENABLE_WINDOWS_DEBUGGER_LOGGING)
             msvcSink,
 #endif
             rsHookSink
         }));
+    if (fileSink)
+        s_MultiLogger->sinks().push_back(fileSink);
     s_MultiLogger->set_level(spdlog::level::trace);
     spdlog::register_logger(s_MultiLogger);
 
     spdlog::flush_every(std::chrono::seconds(LOG_FLUSH_INTERVAL));
+    if (!fileError.empty())
+        LOG_WARNING("There is no log file: {}", fileError);
 
 #if RS_REMOTE_CONTROL_ENABLED
     RegisterRemoteCommands();
