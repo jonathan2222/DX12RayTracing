@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Paper Front concept art</title>
+<meta name="claude:search" content="Concept art for Paper Front, a first-person shooter set in the First World War and played inside a hand-hatched book illustration. Shows the opening scenes, a slider that moves the camera from the book into the soldier's eyes, gameplay frames of trenches, a ruined town and a tank in black ink with red blood, and the rules of the drawing style. An illustrated game pitch or art bible.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IM+Fell+English:ital@0;1&family=Alegreya+Sans:wght@400;500;700&display=swap">
+<style>
+:root{color-scheme:dark;--paper:#f0d9ca;--ink:#0d0b0a;--blood:#a31410;--room:#15100d;--lamp:#f0d9ca}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--ink);color:var(--paper);font:17px/1.55 "Alegreya Sans",system-ui,sans-serif;overflow-x:clip}
+img{display:block;width:100%;height:auto}
+h1,h2,blockquote{font-family:"IM Fell English",Georgia,serif;font-weight:400;line-height:1.08;margin:0;text-wrap:balance}
+h1{font-size:clamp(38px,6vw,52px)}h2{font-size:clamp(30px,4.4vw,42px)}p{margin:0;max-width:64ch}
+.w{max-width:1240px;margin:auto;padding-inline:max(16px,4vw)}
+.room{background:var(--room);color:var(--lamp)}
+.room .w{padding-block:clamp(28px,4vw,56px)}
+.head{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:16px 48px;align-items:end}
+.pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:28px}
+figure{margin:0}figcaption{padding-top:12px;max-width:64ch}figcaption b{font-weight:700}
+blockquote{font-style:italic;font-size:clamp(24px,3.2vw,34px);line-height:1.3;max-width:30em;padding-top:clamp(28px,4vw,56px)}
+section{padding-block:clamp(40px,6vw,80px)}section>.w>h2+p{margin-top:12px}
+#stage{position:relative;aspect-ratio:16/9;overflow:hidden;margin-top:28px;background:var(--room)}
+#stage img{position:absolute;inset:0;height:100%;object-fit:cover;opacity:0;will-change:transform,opacity}#stage img:first-child{opacity:1}
+.ctl{display:flex;gap:16px;align-items:center;margin-top:14px;flex-wrap:wrap}
+button{font:500 17px "Alegreya Sans",system-ui,sans-serif;min-height:44px;padding:0 22px;background:var(--paper);color:var(--ink);border:0;border-radius:2px;cursor:pointer}
+input[type=range]{flex:1 1 220px;height:44px;accent-color:var(--paper);margin:0}
+:focus-visible{outline:3px solid var(--paper);outline-offset:3px}#now{flex:0 1 15em}
+.frames{display:grid;gap:clamp(36px,5vw,64px);margin-top:28px}
+.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:28px}
+.ink{background:var(--room)}
+.sw{display:grid;grid-template-columns:3fr 3fr 1fr;margin-top:28px}.sw div{min-height:150px;padding:16px;display:flex;flex-direction:column;justify-content:end;line-height:1.3}
+ul{margin:28px 0 0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:20px 48px}li b{display:block}
+@media(max-width:640px){.steps{grid-template-columns:repeat(2,minmax(0,1fr))}.sw{grid-template-columns:1fr 1fr}.sw div:last-child{grid-column:1/-1;min-height:84px}}
+</style></head><body>
+<header class="room">
+<img src="Images/study.jpg" width="1920" height="1080" alt="A lamplit study. An old man with a white beard sits in a leather wing chair by an oil lamp. A young man in a waistcoat listens.">
+<div class="w"><div class="head"><h1>Paper Front</h1><p>A First World War shooter that starts in a grandfather's study and is played inside the drawings of his old book. Working title, second round of concept art.</p></div>
+<blockquote>“You know, it wasn't all that bad. We were filled with hope and longing... It was a great war they said, so we were eager to be part of it.”</blockquote></div>
+<div class="w"><div class="pair">
+<figure><img src="Images/question.jpg" width="1920" height="1080" alt="Over the grandfather's shoulder, the young man in shirt and waistcoat sits with his hands together, eyes lowered."><figcaption><b>The question.</b> “... the great war?” He is not sure he should ask. We see him from where the grandfather sits.</figcaption></figure>
+<figure><img src="Images/shelf.jpg" width="1920" height="1080" alt="The grandfather reaches for a book. The shadow on the wall wears a soldier's helmet."><figcaption><b>The old book.</b> He hesitates, then goes to the furthest corner. His shadow is the soldier he was, which is my addition: it tells the player who the story is about before he says it.</figcaption></figure>
+</div><div style="margin-top:28px"><figure><img src="Images/book.jpg" width="1920" height="1080" alt="Old hands hold open a book with handwriting on the left page and a hatched picture of a soldier on the right."><figcaption><b>The illustration.</b> The study is painted in brown lamplight with ink lines over it, so it already belongs to the same hand as the page.</figcaption></figure>
+</div></div></header>
+<section><div class="w"><h2>Into the picture</h2><p>The opening ends in one unbroken camera move: from the table, into the drawing, up to the soldier, and out through his eyes. Drag to move the camera.</p>
+<div id="stage" role="img" aria-label="Camera move from the open book to the soldier's view"><img src="Images/book.jpg" alt=""><img src="Images/march.jpg" alt=""><img src="Images/shoulder.jpg" alt=""><img src="Images/pov.jpg" alt=""></div>
+<div class="ctl"><button id="play" type="button">Play the move</button><input id="cam" type="range" min="0" max="3" step="0.005" value="0" aria-label="Camera position"><span id="now" aria-live="polite">The book on the table</span></div></div></section>
+<section style="padding-top:0"><div class="w"><h2>What the player sees</h2><div class="frames">
+<figure><img src="Images/march.jpg" width="1920" height="1080" alt="A soldier with a pack walks through rubble toward a ruined town, with an airship in the smoke."><figcaption><b>The plate in the book.</b> The path leads the eye to the brightest part of the sky, between the smoke and the ruins.</figcaption></figure>
+<figure><img src="Images/trench.jpg" width="1920" height="1080" alt="First-person view down a dark trench with a barrel, a crate, a lantern and one waiting soldier."><figcaption><b>The trench.</b> The darkest place in the game. The strip of sky and one lantern show the way, and wood grain keeps the walls readable.</figcaption></figure>
+<figure><img src="Images/town.jpg" width="1920" height="1080" alt="First-person view up a ruined street toward a church, with blood on a wall."><figcaption><b>The ruined town.</b> The church is a landmark the player can steer by from any street.</figcaption></figure>
+<figure><img src="Images/tank.jpg" width="1920" height="1080" alt="A British heavy tank crosses broken ground while a shell bursts behind a soldier."><figcaption><b>The tank.</b> Open ground with moving cover. The tank is drawn with long, calm strokes, so its size reads against the rubble.</figcaption></figure>
+<figure><img src="Images/ruin.jpg" width="1920" height="1080" alt="First-person view from inside a broken house, looking out through a hole in the wall."><figcaption><b>Inside a ruin.</b> The room is almost black, so the hole in the wall frames what waits outside.</figcaption></figure>
+<figure><img src="Images/combat.jpg" width="1920" height="1080" alt="First-person view of enemies advancing over rubble as a shell bursts close by."><figcaption><b>No man's land.</b> An explosion is drawn as rays of ink and clods of earth. It darkens the page, where other games would flash white.</figcaption></figure>
+<figure><img src="Images/after.jpg" width="1920" height="1080" alt="A helmet hangs on a rifle planted in the mud, with red at its foot and more graves behind."><figcaption><b>Afterwards.</b> The answer to “it wasn't all that bad”. The drawings can show what the grandfather leaves out.</figcaption></figure>
+</div></div></section>
+<section class="ink"><div class="w"><h2>How a drawing is built</h2><p>The darker the place, the more strokes cross. The last step lays a thin ink wash under them, which gives the heavy blacks.</p>
+<div class="steps"><figure><img src="Images/step0.jpg" alt=""><figcaption>Outline</figcaption></figure><figure><img src="Images/step1.jpg" alt=""><figcaption>One direction, around the form</figcaption></figure><figure><img src="Images/step2.jpg" alt=""><figcaption>Crossed in the shade</figcaption></figure><figure><img src="Images/step5.jpg" alt=""><figcaption>Five layers and the wash</figcaption></figure></div>
+<div class="sw"><div style="background:#f0d9ca;color:#0d0b0a"><b>Paper</b>#F0D9CA</div><div style="background:#0d0b0a;border:1px solid #f0d9ca"><b>Ink</b>#0D0B0A</div><div style="background:#850808"><b>Blood</b>#850808</div></div>
+<ul><li><b>Strokes stick to the world</b>They must follow the surface when the camera moves. Strokes fixed to the screen would look like a dirty window.</li><li><b>Distance loses ink</b>Far things fade toward bare paper and thinner lines. That is the fog, and it keeps enemies readable against the sky.</li><li><b>Smoke makes the composition</b>Dark smoke and pale sky are the largest shapes in every frame. Place them so the player looks where the danger is.</li><li><b>The display stays small</b>Health on the left, ammunition on the right, on a soft shadow. Red is used only for blood and health.</li></ul></div></section>
+<script>{
+const im=[...document.querySelectorAll('#stage img')],cam=document.getElementById('cam'),now=document.getElementById('now'),btn=document.getElementById('play');
+const at=[[62,47,3.0],[48,38,1.8],[46,40,1.9],[50,50,1]],names=['The book on the table','The drawing','Behind the soldier','Through his eyes'];let raf=0;
+const draw=()=>{const t=+cam.value;im.forEach((e,i)=>{const d=t-i,[x,y,z]=at[i],f=Math.max(0,Math.min(1,(d+.35)/.35));e.style.opacity=i?f:1;e.style.transformOrigin=x+'% '+y+'%';e.style.transform='scale('+(d>0?Math.pow(z,Math.min(d,1)):1)+')';e.style.visibility=d>=1.01||(i&&f===0)?'hidden':'visible'});const n=names[Math.min(3,Math.floor(t+.35))];if(now.textContent!==n)now.textContent=n};
+cam.addEventListener('input',()=>{cancelAnimationFrame(raf);draw()});
+btn.addEventListener('click',()=>{cancelAnimationFrame(raf);if(matchMedia('(prefers-reduced-motion:reduce)').matches){cam.value=(+cam.value>=3?0:Math.floor(+cam.value)+1);draw();return}
+const s=performance.now();const go=n=>{const k=Math.min(1,(n-s)/9000);cam.value=3*k;draw();if(k<1)raf=requestAnimationFrame(go)};raf=requestAnimationFrame(go)});draw()}
+</script></body></html>
