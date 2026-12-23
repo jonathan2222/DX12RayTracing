@@ -11,6 +11,7 @@
 #include "Scene/Level.h"
 #include "Scene/LevelSerializer.h"
 #include "Scene/MeshRenderer.h"
+#include "Scene/Systems.h"
 
 #include <nlohmann/json.hpp>
 
@@ -579,6 +580,206 @@ TEST_CASE("Animators play animations", "[animation]")
 	CHECK(errors.GetCount() == 0);
 }
 
+TEST_CASE("Animations fade into each other", "[animation]")
+{
+	const TestRig rig;
+	Test::ErrorLogCounter errors;
+	Animations::Set(RigName, rig.MakeSet({ TestRig::MakeMove("Move", 4.f), TestRig::MakeMove("Back", -8.f), TestRig::MakeTurn() }));
+	AnimatedLevel scene({ .animation = "Move" });
+	scene.level.Start();
+	scene.level.Update(0.f);
+	scene.level.Update(0.5f);
+	REQUIRE(scene.GetX() == Catch::Approx(1.f));
+
+	SECTION("Both play on meanwhile")
+	{
+		CHECK(scene.Play("Back", { .fade = 1.f }));
+		CHECK(AnimationSystem::GetAnimation(scene.GetContext(), scene.entity) == "Back");
+		scene.level.Update(0.f);
+		CHECK(scene.GetX() == Catch::Approx(1.f));	// Nothing jumps.
+		CHECK(scene.Play("Back", { .fade = 1.f }));	// Does not start over.
+		scene.level.Update(0.5f);
+		CHECK(scene.GetX() == Catch::Approx(0.f).margin(1e-5f));	// Half-way between 2 and -2.
+		scene.level.UpdatePaused();
+		CHECK(scene.GetX() == Catch::Approx(0.f).margin(1e-5f));
+		scene.level.Update(0.5f);
+		CHECK(scene.GetX() == Catch::Approx(-4.f));
+		scene.level.Update(0.5f);
+		CHECK(scene.GetX() == Catch::Approx(-6.f));
+	}
+	SECTION("The time of a fade does not depend on the speed")
+	{
+		scene.GetAnimator().speed = 0.f;
+		CHECK(scene.Play("Back", { .fade = 1.f }));
+		scene.level.Update(0.f);
+		scene.level.Update(0.5f);
+		CHECK(scene.GetX() == Catch::Approx(0.5f));	// Between the first pose of Back and where Move stopped.
+	}
+	SECTION("A fade during a fade")
+	{
+		CHECK(scene.Play("Back", { .fade = 1.f }));
+		scene.level.Update(0.f);
+		scene.level.Update(0.25f);
+		const float x = scene.GetX();
+		CHECK(x > 0.f);
+		CHECK(x < 1.5f);
+		CHECK(scene.Play("Turn", { .loop = false, .fade = 1.f }));
+		scene.level.Update(0.f);
+		CHECK(scene.GetX() == Catch::Approx(x));
+		scene.level.Update(0.5f);
+		CHECK(scene.GetX() == Catch::Approx(x * 0.5f));
+		scene.level.Update(0.5f);
+		CHECK(scene.GetX() == Catch::Approx(0.f).margin(1e-5f));
+		CHECK(scene.IsFinished());
+
+		// Two in one frame: only the last one is seen.
+		CHECK(scene.Play("Move"));
+		CHECK(scene.Play("Back", { .fade = 1.f }));
+		scene.level.Update(0.f);
+		CHECK(scene.GetPose().matrices[1][3].x == Catch::Approx(-1.f));	// As at the end of Turn.
+	}
+	SECTION("Without a fade it changes at once, also during one")
+	{
+		CHECK(scene.Play("Turn", { .fade = 1.f }));
+		scene.level.Update(0.f);
+		scene.level.Update(0.5f);
+		CHECK(scene.Play("Back"));
+		scene.level.Update(0.f);
+		CHECK(scene.GetX() == Catch::Approx(0.f).margin(1e-5f));
+		scene.level.Update(0.5f);
+		CHECK(scene.GetX() == Catch::Approx(-2.f));
+	}
+	SECTION("Not from the bind pose")
+	{
+		AnimatedLevel other({});
+		other.level.Start();
+		other.level.Update(0.f);
+		CHECK(other.Play("Turn", { .speed = -1.f, .fade = 1.f }));
+		other.level.Update(0.f);
+		CHECK(other.GetPose().matrices[1][3].x == Catch::Approx(-1.f));
+	}
+	SECTION("The mesh gets another skeleton")
+	{
+		CHECK(scene.Play("Turn", { .fade = 1.f }));
+		scene.level.Update(0.f);
+		CHECK(scene.Play("Back", { .fade = 1.f }));	// From a pose with two joints.
+		TestRig larger;
+		larger.pSkeleton->joints.push_back(larger.pSkeleton->joints[1]);
+		Animations::Set(RigName, larger.MakeSet({ TestRig::MakeMove("Back", -8.f) }));
+		scene.level.Update(0.f);
+		CHECK(scene.GetPose().matrices.size() == 3);
+		CHECK(scene.GetX() == Catch::Approx(0.f).margin(1e-5f));
+	}
+	CHECK(errors.GetCount() == 0);
+}
+
+TEST_CASE("Entities attached to a joint", "[animation]")
+{
+	const TestRig rig;
+	Test::ErrorLogCounter errors;
+	AnimatedLevel scene({ .animation = "Turn", .loop = false });
+	Level& level = scene.level;
+	ECS::Registry& registry = level.GetRegistry();
+	registry.Get<TransformComponent>(scene.entity).position = { 10.f, 0.f, 0.f };
+	registry.Get<TransformComponent>(scene.entity).scale = glm::vec3(2.f);
+	const ECS::Entity lamp = level.CreateEntity("Lamp", scene.layer, scene.entity);
+	registry.Add<JointAttachmentComponent>(lamp).joint = "tip";
+	registry.Get<TransformComponent>(lamp).position = { 0.f, 0.5f, 0.f };
+	const ECS::Entity flame = level.CreateEntity("Flame", scene.layer, lamp);
+	registry.Get<TransformComponent>(flame).position = { 0.f, 0.5f, 0.f };
+	const auto isAt = [&](ECS::Entity entity, const glm::vec3& position)
+		{
+			const glm::vec3 actual(registry.Get<WorldTransformComponent>(entity).matrix[3]);
+			INFO(actual.x << ", " << actual.y << ", " << actual.z);
+			CHECK(glm::distance(actual, position) < 1e-3f);
+		};
+
+	SECTION("With its children")
+	{
+		level.Update(0.f);	// While editing too.
+		isAt(lamp, { 10.f, 3.f, 0.f });
+		isAt(flame, { 10.f, 4.f, 0.f });
+		level.Start();
+		level.Update(0.f);
+		level.Update(1.f);
+		isAt(lamp, { 7.f, 0.f, 0.f });
+		isAt(flame, { 6.f, 0.f, 0.f });
+		TransformSystem::UpdateSubtree(registry, lamp);
+		isAt(flame, { 6.f, 0.f, 0.f });
+		CHECK(glm::vec3(TransformSystem::GetParentMatrix(registry, lamp)[3]).x == Catch::Approx(8.f));
+
+		// Moved in the world, as by the gizmo.
+		TransformSystem::SetWorldMatrix(registry, lamp, glm::translate(glm::mat4(1.f), glm::vec3(8.f, 6.f, 0.f)));
+		isAt(lamp, { 8.f, 6.f, 0.f });
+		const TransformComponent& transform = registry.Get<TransformComponent>(lamp);
+		CHECK(transform.position.x == Catch::Approx(3.f));
+		CHECK(transform.rotation.z == Catch::Approx(-90.f));
+		CHECK(transform.scale.x == Catch::Approx(0.5f));
+		level.Update(0.f);
+		isAt(lamp, { 8.f, 6.f, 0.f });
+	}
+	SECTION("Without the joint it follows its parent")
+	{
+		registry.Get<JointAttachmentComponent>(lamp).joint = "NoSuchJoint";
+		level.Update(0.f);
+		level.Update(0.f);
+		isAt(lamp, { 10.f, 1.f, 0.f });
+		CHECK(errors.GetWarningCount() == 1);
+		registry.Get<JointAttachmentComponent>(lamp).joint.clear();
+		level.Update(0.f);
+		isAt(lamp, { 10.f, 1.f, 0.f });
+
+		registry.Get<JointAttachmentComponent>(lamp).joint = "tip";
+		level.Update(0.f);
+		isAt(lamp, { 10.f, 3.f, 0.f });
+		registry.Remove<AnimatorComponent>(scene.entity);
+		level.Update(0.f);
+		isAt(lamp, { 10.f, 1.f, 0.f });
+		level.SetParent(lamp, ECS::NullEntity);
+		isAt(lamp, { 0.f, 0.5f, 0.f });
+		CHECK(errors.GetWarningCount() == 1);
+	}
+	SECTION("In level files")
+	{
+		ComponentReflection::RegisterBuiltIns();
+		const LevelLoadResult loaded = LevelSerializer::FromJson(LevelSerializer::ToJson(level));
+		REQUIRE(loaded.pLevel);
+		CHECK(loaded.pLevel->GetRegistry().Get<JointAttachmentComponent>(loaded.pLevel->FindEntity("Lamp")).joint == "tip");
+	}
+	SECTION("Physics draws the parent between two fixed updates")
+	{
+		registry.Get<TransformComponent>(scene.entity) = {};
+		registry.Add<ColliderComponent>(scene.entity);
+		RigidBodyComponent& body = registry.Add<RigidBodyComponent>(scene.entity);
+		body.gravityScale = body.linearDamping = body.angularDamping = 0.f;
+		body.linearVelocity = { 6.f, 0.f, 0.f };
+		level.Start();
+		level.FixedUpdate(1.f / 60.f);	// Before the first Update.
+		isAt(lamp, { 0.1f, 1.5f, 0.f });
+		level.FixedUpdate(1.f / 60.f);
+		level.Update(0.f, 0.5f);
+		isAt(lamp, { 0.2f, 1.5f, 0.f });
+		const glm::vec3 drawn(GetRenderMatrix(registry, flame)[3]);
+		CHECK(drawn.x == Catch::Approx(0.15f));
+		CHECK(drawn.y == Catch::Approx(2.f));
+	}
+	SECTION("With a body of its own it moves by itself")
+	{
+		registry.Get<TransformComponent>(scene.entity) = {};
+		registry.Add<ColliderComponent>(lamp).size = glm::vec3(0.1f);
+		RigidBodyComponent& body = registry.Add<RigidBodyComponent>(lamp);
+		body.gravityScale = body.linearDamping = body.angularDamping = 0.f;
+		body.linearVelocity = { 0.f, 0.f, 6.f };
+		level.Start();
+		level.Update(0.f);
+		for (int i = 0; i < 3; ++i)
+			level.FixedUpdate(1.f / 60.f);
+		isAt(lamp, { 0.f, 1.5f, 0.3f });
+		CHECK(registry.Get<TransformComponent>(lamp).position.y == Catch::Approx(0.5f));	// Relative to the joint.
+	}
+	CHECK(errors.GetCount() == 0);
+}
+
 TEST_CASE("The soldier walks", "[animation]")
 {
 	Test::ErrorLogCounter errors;
@@ -610,6 +811,20 @@ TEST_CASE("The soldier walks", "[animation]")
 		CHECK(foot.max.y - foot.min.y > 0.03f);
 		CHECK(foot.min.y > -0.05f);
 	}
+
+	// He stops. No foot jumps on the way, also when he goes on before he stands still.
+	glm::vec3 last(AnimationSystem::GetJointMatrix(scene.GetContext(), scene.entity, "foot.L")[3]);
+	float largestStep = 0.f;
+	for (int i = 0; i < 60; ++i)
+	{
+		CHECK(scene.Play(i < 10 || i >= 30 ? "Idle_PortArms" : "Walk_PortArms", { .fade = 0.3f }));
+		scene.level.Update(1.f / 60.f);
+		const glm::vec3 foot(AnimationSystem::GetJointMatrix(scene.GetContext(), scene.entity, "foot.L")[3]);
+		largestStep = std::max(largestStep, glm::distance(foot, last));
+		last = foot;
+	}
+	CHECK(largestStep > 0.001f);
+	CHECK(largestStep < 0.08f);
 	CHECK(errors.GetCount() == 0);
 }
 

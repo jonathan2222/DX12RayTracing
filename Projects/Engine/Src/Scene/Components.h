@@ -97,6 +97,13 @@ namespace RS
 		bool		playOnStart = true;				// Else it waits in the first pose of 'animation'.
 	};
 
+	// The entity follows a joint of its parent, which has an Animator. Its own transform is relative to the joint. If there is no
+	// such joint it follows the parent itself. For the picture: a collider of the parent's body does not move with the joint.
+	struct JointAttachmentComponent
+	{
+		std::string	joint;							// By name.
+	};
+
 	enum class LightType : uint8 { Directional, Point, Spot };
 
 	// Lights the meshes of the level (Scene/Lighting.h). It shines along the entity's -Z axis, as a camera looks. Only in

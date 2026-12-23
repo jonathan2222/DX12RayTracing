@@ -159,10 +159,19 @@ Each part is tested in Debug, Release and Production before the next one starts.
 - The structure is kept while the pose stays the same. Skinning is not skipped: its buffers live for one frame, and it is cheap.
 - A structure takes 5.6 MB of video memory per soldier. It is freed 60 frames after the entity is gone.
 
-### 5. Fades and attachments
+### 5. Fades and attachments (done, December 2026)
 - `Play` with a fade, `JointAttachmentComponent`, and one function for "the matrix of the parent" that `TransformSystem`, its `SetWorldMatrix` and the editor's gizmo use.
 
 **Tests:** half-way through a fade, a fade during a fade, an attached entity and its children, a joint that does not exist (the entity follows its parent), and an entity whose body is interpolated by physics.
+
+**Built:** `AnimationParams::fade`, `JointAttachmentComponent` and `TransformSystem::GetParentMatrix`, which physics uses too.
+- The animation before it plays on while it fades out. Only a fade that is interrupted goes on from a pose that stands still.
+- A fade starts and ends slowly (smoothstep), and its time does not depend on the Animator's speed.
+- There is no fade from the bind pose: an entity that played nothing starts at once.
+- The parent of an attached entity needs an Animator. Without one there is no pose, and the entity follows the parent itself.
+- The first poses are made when the level starts, because the first fixed updates come before the first frame.
+- A collider on an attached entity stays where it would be without the joint, unless the entity has a body of its own.
+- `Stop` comes with the layers: for the whole body it would only show the bind pose.
 
 ### 6. Layers
 - The Layers field, a mask of joints per layer (made once per skeleton and joint), and `layer` in `Play`, `Stop` and `IsFinished`.

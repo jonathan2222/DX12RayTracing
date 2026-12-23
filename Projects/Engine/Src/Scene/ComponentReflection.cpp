@@ -117,6 +117,10 @@ namespace RS
 			.Field("Loop", &AnimatorComponent::loop)
 			.Field("Play On Start", &AnimatorComponent::playOnStart).Tooltip("Or else it waits in the first pose.");
 
+		Register<JointAttachmentComponent>("Joint Attachment")
+			.Field("Joint", &JointAttachmentComponent::joint)
+				.Tooltip("The name of a joint of the parent's mesh, such as hand.R. The entity follows it, and its Transform is relative to it.\nThe parent needs an Animator.");
+
 		Register<LightComponent>("Light")
 			.Enum("Type", &LightComponent::type, { {"Directional", LightType::Directional}, {"Point", LightType::Point}, {"Spot", LightType::Spot} })
 				.Tooltip("Directional: like the sun, the same everywhere.\nPoint: in every direction, like a bulb.\nSpot: a cone.\nIt shines away from the blue arrow, as a camera looks.")

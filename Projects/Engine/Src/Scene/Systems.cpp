@@ -1,6 +1,7 @@
 #include "PreCompiled.h"
 #include "Scene/Systems.h"
 
+#include "Scene/AnimationSystem.h"
 #include "Scene/Components.h"
 #include "Scene/TransformMath.h"
 #include "Core/JobSystem.h"
@@ -10,6 +11,15 @@ namespace RS
 {
 	namespace
 	{
+		// What 'child' is relative to: the parent, or one of its joints.
+		glm::mat4 AttachToJoint(const ECS::Registry& registry, ECS::Entity child, ECS::Entity parent, const glm::mat4& parentWorld)
+		{
+			const JointAttachmentComponent* pAttachment = registry.TryGet<JointAttachmentComponent>(child);
+			const SkeletalPoseComponent* pPose = pAttachment ? registry.TryGet<SkeletalPoseComponent>(parent) : nullptr;
+			const glm::mat4* pJoint = pPose ? pPose->FindJoint(pAttachment->joint) : nullptr;
+			return pJoint ? parentWorld * *pJoint : parentWorld;
+		}
+
 		void UpdateRecursive(ECS::Registry& registry, ECS::Entity entity, const glm::mat4& parentWorld)
 		{
 			glm::mat4 world = parentWorld;
@@ -24,7 +34,7 @@ namespace RS
 				for (size_t i = 0; i < pHierarchy->children.size(); ++i)
 				{
 					ECS::Entity child = pHierarchy->children[i];
-					UpdateRecursive(registry, child, world);
+					UpdateRecursive(registry, child, AttachToJoint(registry, child, entity, world));
 					pHierarchy = registry.TryGet<HierarchyComponent>(entity);
 				}
 			}
@@ -46,7 +56,7 @@ namespace RS
 			if (const HierarchyComponent* pHierarchy = registry.TryGet<HierarchyComponent>(entity))
 			{
 				for (ECS::Entity child : pHierarchy->children)
-					complete &= UpdateRecursiveNoAdd(registry, child, world);
+					complete &= UpdateRecursiveNoAdd(registry, child, AttachToJoint(registry, child, entity, world));
 			}
 			return complete;
 		}
@@ -98,13 +108,14 @@ namespace RS
 		if (!registry.IsValid(entity))
 			return;
 
-		glm::mat4 parentWorld(1.f);
-		if (const HierarchyComponent* pHierarchy = registry.TryGet<HierarchyComponent>(entity))
-		{
-			if (const WorldTransformComponent* pParentWorld = registry.TryGet<WorldTransformComponent>(pHierarchy->parent))
-				parentWorld = pParentWorld->matrix;
-		}
-		UpdateRecursive(registry, entity, parentWorld);
+		UpdateRecursive(registry, entity, GetParentMatrix(registry, entity));
+	}
+
+	glm::mat4 TransformSystem::GetParentMatrix(const ECS::Registry& registry, ECS::Entity entity)
+	{
+		const HierarchyComponent* pHierarchy = registry.TryGet<HierarchyComponent>(entity);
+		const WorldTransformComponent* pParentWorld = pHierarchy ? registry.TryGet<WorldTransformComponent>(pHierarchy->parent) : nullptr;
+		return pParentWorld ? AttachToJoint(registry, entity, pHierarchy->parent, pParentWorld->matrix) : glm::mat4(1.f);
 	}
 
 	void TransformSystem::SetWorldMatrix(ECS::Registry& registry, ECS::Entity entity, const glm::mat4& world, bool setRotation, bool setScale)
@@ -112,12 +123,9 @@ namespace RS
 		TransformComponent* pTransform = registry.TryGet<TransformComponent>(entity);
 		if (!pTransform)
 			return;
-		glm::mat4 local = world;
-		if (const HierarchyComponent* pHierarchy = registry.TryGet<HierarchyComponent>(entity))
-		{
-			if (const WorldTransformComponent* pParentWorld = registry.TryGet<WorldTransformComponent>(pHierarchy->parent))
-				local = glm::inverse(pParentWorld->matrix) * world;
-		}
+		const HierarchyComponent* pHierarchy = registry.TryGet<HierarchyComponent>(entity);
+		const bool hasParent = pHierarchy && !pHierarchy->parent.IsNull();
+		const glm::mat4 local = hasParent ? glm::inverse(GetParentMatrix(registry, entity)) * world : world;
 
 		pTransform->position = glm::vec3(local[3]);
 		if (setRotation || setScale)

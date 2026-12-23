@@ -709,7 +709,7 @@ namespace RS
 				Pose local = body.pose;
 				if (const ECS::Entity parent = level.GetParent(body.entity); !parent.IsNull())
 				{
-					const glm::mat4& parentWorld = GetWorld(parent);
+					const glm::mat4 parentWorld = TransformSystem::GetParentMatrix(registry, body.entity);
 					local.position = glm::vec3(glm::inverse(parentWorld) * glm::vec4(body.pose.position, 1.f));
 					const TransformParts parts = DecomposeTransform(parentWorld);
 					local.rotation = glm::conjugate(parts.pose.rotation) * body.pose.rotation;

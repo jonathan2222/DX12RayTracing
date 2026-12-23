@@ -33,7 +33,7 @@ namespace RS
 			return pMesh ? pMesh->mesh : std::string();
 		}
 
-		void Advance(AnimatorStateComponent& state, float seconds)
+		void Advance(AnimationPlayback& state, float seconds)
 		{
 			if (!state.pClip || !state.isRunning || state.isFinished)
 				return;
@@ -52,6 +52,72 @@ namespace RS
 				state.time = seconds > 0.f ? length : 0.f;
 				state.isFinished = true;
 			}
+		}
+
+		void EndFade(AnimatorStateComponent& state)
+		{
+			state.previous = {};
+			state.previousPose.clear();
+			state.fadeTime = state.fadeLength = 0.f;
+		}
+
+		// Before 'current' changes to another animation.
+		void BeginFade(AnimatorStateComponent& state, const SkeletalPoseComponent* pShown, float seconds)
+		{
+			// Nobody wants to see the arms come down from the bind pose: without an animation before it, there is no fade.
+			if (!(seconds > 0.f) || !state.current.pClip || !pShown || pShown->pSkeleton != state.pSkeleton)
+			{
+				EndFade(state);
+				return;
+			}
+			if (state.fadeLength > 0.f || state.current.isNew)
+			{
+				state.previousPose = pShown->joints;
+				state.previous = {};
+			}
+			else
+			{
+				state.previous = std::move(state.current);
+			}
+			state.fadeTime = 0.f;
+			state.fadeLength = seconds;
+		}
+
+		void AdvanceAll(AnimatorStateComponent& state, float seconds, float speed)
+		{
+			// The fade starts together with the animation, in the frame after the one with its first pose.
+			if (state.fadeLength > 0.f && !state.current.isNew)
+				state.fadeTime += seconds;
+			if (state.fadeTime >= state.fadeLength)
+				EndFade(state);
+			Advance(state.previous, seconds * speed * state.previous.speed);
+			Advance(state.current, seconds * speed * state.current.speed);
+		}
+
+		void Sample(const Skeleton& skeleton, const AnimationPlayback& playback, std::vector<JointPose>& pose)
+		{
+			pose.resize(skeleton.joints.size());
+			for (size_t joint = 0; joint < pose.size(); ++joint)
+				pose[joint] = skeleton.joints[joint].bindPose;
+			if (playback.pClip)
+				playback.pClip->Sample(playback.time, playback.skeletonJoints, pose);
+		}
+
+		void MakePose(const AnimatorStateComponent& state, SkeletalPoseComponent& pose)
+		{
+			pose.pSkeleton = state.pSkeleton;
+			Sample(*state.pSkeleton, state.current, pose.joints);
+			if (state.fadeLength > 0.f)
+			{
+				std::vector<JointPose> sampled;
+				if (state.previousPose.empty())
+					Sample(*state.pSkeleton, state.previous, sampled);
+				const std::vector<JointPose>& from = state.previousPose.empty() ? sampled : state.previousPose;
+				const float t = glm::smoothstep(0.f, 1.f, state.fadeTime / state.fadeLength);
+				for (size_t joint = 0; joint < pose.joints.size(); ++joint)
+					pose.joints[joint] = Blend(from[joint], pose.joints[joint], t);
+			}
+			state.pSkeleton->GetModelMatrices(pose.joints, pose.matrices);
 		}
 	}
 
@@ -82,16 +148,16 @@ namespace RS
 			LogOnce(std::format("AnimationSystem: there is no animation '{}' for the mesh '{}'. Its file has: {}.", animation, mesh, names.empty() ? "none" : names));
 			return false;
 		}
-		state.pSet = pSet;
-		state.pClip = pSet->Find(animation);
-		state.skeletonJoints = state.pClip->FindJoints(*state.pSkeleton);
+		BeginFade(state, registry.TryGet<SkeletalPoseComponent>(entity), params.fade);
 		state.animation = animation;
-		state.speed = params.speed;
-		state.loop = params.loop;
-		state.time = animator.speed * params.speed < 0.f ? state.pClip->length : 0.f;
-		state.isRunning = true;
-		state.isFinished = false;
-		state.isNew = true;
+		AnimationPlayback& current = state.current = {};
+		current.pSet = pSet;
+		current.pClip = pSet->Find(animation);
+		current.skeletonJoints = current.pClip->FindJoints(*state.pSkeleton);
+		current.speed = params.speed;
+		current.loop = params.loop;
+		current.time = animator.speed * params.speed < 0.f ? current.pClip->length : 0.f;
+		current.isRunning = true;
 		return true;
 	}
 
@@ -113,39 +179,64 @@ namespace RS
 		const std::shared_ptr<const Skeleton> pSkeleton = pMeshSet ? pMeshSet->pSkeleton : nullptr;
 		const bool hasNewSkeleton = pState->pSkeleton != pSkeleton;
 		pState->pSkeleton = pSkeleton;
+		if (hasNewSkeleton)
+			EndFade(*pState);
 
 		// A name that was wrong can be right by now: a file was added or has changed.
 		const bool isFound = pState->animation.empty() && !pState->start.empty() && pSkeleton && FindSet(GetMesh(registry, entity), *pAnimator, pState->start);
 		if (isNew || isFound || pState->start != pAnimator->animation) // Or changed in Properties.
 		{
 			pState->start = pAnimator->animation;
-			pState->pSet = nullptr;
-			pState->pClip = nullptr;
+			pState->current = {};
+			EndFade(*pState);
 			pState->animation.clear();
 			if (!pState->start.empty() && Start(registry, entity, *pState, pState->start, { .loop = pAnimator->loop }))
-				pState->isRunning = pAnimator->playOnStart && !isPreview;
+				pState->current.isRunning = pAnimator->playOnStart && !isPreview;
 		}
-		else if (!pState->animation.empty() && (hasNewSkeleton || FindSet(GetMesh(registry, entity), *pAnimator, pState->animation) != pState->pSet))
+		else if (!pState->animation.empty() && (hasNewSkeleton || FindSet(GetMesh(registry, entity), *pAnimator, pState->animation) != pState->current.pSet))
 		{
 			// The same animation of the new files, from where it was.
-			const AnimatorStateComponent before = *pState;
-			if (Start(registry, entity, *pState, before.animation, { .loop = before.loop, .speed = before.speed }))
+			const std::string animation = pState->animation;
+			const AnimationPlayback before = pState->current;
+			if (Start(registry, entity, *pState, animation, { .loop = before.loop, .speed = before.speed }))
 			{
-				pState->time = std::min(before.time, pState->pClip->length);
-				pState->isRunning = before.isRunning;
-				pState->isFinished = before.isFinished;
-				pState->isNew = before.isNew;
+				pState->current.time = std::min(before.time, pState->current.pClip->length);
+				pState->current.isRunning = before.isRunning;
+				pState->current.isFinished = before.isFinished;
+				pState->current.isNew = before.isNew;
 			}
 			else
 			{
-				pState->pSet = nullptr;
-				pState->pClip = nullptr;
+				pState->current = {};
+				EndFade(*pState);
 			}
 		}
 		return pState;
 	}
 
+	void AnimationSystem::OnStart(const ECS::SystemContext& context)
+	{
+		UpdatePoses(context, false);
+	}
+
 	void AnimationSystem::Update(const ECS::SystemContext& context)
+	{
+		UpdatePoses(context, context.isPlaying);
+	}
+
+	void AnimationSystem::CheckAttachments(const ECS::Registry& registry)
+	{
+		for (const ECS::Entity entity : registry.GetEntitiesWith<JointAttachmentComponent>())
+		{
+			const std::string& joint = registry.Get<JointAttachmentComponent>(entity).joint;
+			const HierarchyComponent* pHierarchy = registry.TryGet<HierarchyComponent>(entity);
+			const SkeletalPoseComponent* pPose = pHierarchy ? registry.TryGet<SkeletalPoseComponent>(pHierarchy->parent) : nullptr;
+			if (!joint.empty() && pPose && pPose->pSkeleton && pPose->pSkeleton->Find(joint) == Skeleton::NoJoint)
+				LogOnce(std::format("AnimationSystem: the mesh '{}' has no joint '{}' to attach an entity to.", GetMesh(registry, pHierarchy->parent), joint));
+		}
+	}
+
+	void AnimationSystem::UpdatePoses(const ECS::SystemContext& context, bool advance)
 	{
 		RS_PROFILE_SCOPE_G("Scene", "Animations", 0);
 		ECS::Registry& registry = context.registry;
@@ -184,17 +275,12 @@ namespace RS
 				{
 					AnimatorStateComponent& state = *registry.TryGet<AnimatorStateComponent>(skinned[i]);
 					SkeletalPoseComponent& pose = *registry.TryGet<SkeletalPoseComponent>(skinned[i]);
-					if (context.isPlaying)
-						Advance(state, context.deltaTime * registry.TryGet<AnimatorComponent>(skinned[i])->speed * state.speed);
-					pose.pSkeleton = state.pSkeleton;
-					pose.joints.resize(state.pSkeleton->joints.size());
-					for (size_t joint = 0; joint < pose.joints.size(); ++joint)
-						pose.joints[joint] = state.pSkeleton->joints[joint].bindPose;
-					if (state.pClip)
-						state.pClip->Sample(state.time, state.skeletonJoints, pose.joints);
-					state.pSkeleton->GetModelMatrices(pose.joints, pose.matrices);
+					if (advance)
+						AdvanceAll(state, context.deltaTime, registry.TryGet<AnimatorComponent>(skinned[i])->speed);
+					MakePose(state, pose);
 				}
 			});
+		CheckAttachments(registry);
 	}
 
 	bool AnimationSystem::Play(const ECS::SystemContext& context, ECS::Entity entity, const std::string& animation, const AnimationParams& params)
@@ -203,13 +289,14 @@ namespace RS
 		AnimatorStateComponent* pState = pSystem && context.registry.IsValid(entity) ? pSystem->Prepare(context.registry, entity, false) : nullptr;
 		if (!pState)
 			return false;
-		if (pState->pClip && pState->animation == animation && !params.restart)
+		AnimationPlayback& current = pState->current;
+		if (current.pClip && pState->animation == animation && !params.restart)
 		{
-			pState->loop = params.loop;
-			pState->speed = params.speed;
-			pState->isRunning = true;	// It may have waited for this.
+			current.loop = params.loop;
+			current.speed = params.speed;
+			current.isRunning = true;	// It may have waited for this.
 			if (params.loop)
-				pState->isFinished = false;
+				current.isFinished = false;
 			return true;
 		}
 		return pSystem->Start(context.registry, entity, *pState, animation, params);
@@ -218,7 +305,7 @@ namespace RS
 	bool AnimationSystem::IsFinished(const ECS::SystemContext& context, ECS::Entity entity)
 	{
 		const AnimatorStateComponent* pState = context.registry.TryGet<AnimatorStateComponent>(entity);
-		return pState && pState->isFinished;
+		return pState && pState->current.isFinished;
 	}
 
 	std::string AnimationSystem::GetAnimation(const ECS::SystemContext& context, ECS::Entity entity)
@@ -232,7 +319,13 @@ namespace RS
 		const WorldTransformComponent* pWorld = context.registry.TryGet<WorldTransformComponent>(entity);
 		const glm::mat4 world = pWorld ? pWorld->matrix : glm::mat4(1.f);
 		const SkeletalPoseComponent* pPose = context.registry.TryGet<SkeletalPoseComponent>(entity);
-		const uint32 index = pPose && pPose->pSkeleton ? pPose->pSkeleton->Find(joint) : Skeleton::NoJoint;
-		return index < (pPose ? pPose->matrices.size() : 0) ? world * pPose->matrices[index] : world;
+		const glm::mat4* pJoint = pPose ? pPose->FindJoint(joint) : nullptr;
+		return pJoint ? world * *pJoint : world;
+	}
+
+	const glm::mat4* SkeletalPoseComponent::FindJoint(const std::string& name) const
+	{
+		const uint32 index = pSkeleton ? pSkeleton->Find(name) : Skeleton::NoJoint;
+		return index < matrices.size() ? &matrices[index] : nullptr;
 	}
 }
