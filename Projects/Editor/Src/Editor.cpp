@@ -287,7 +287,7 @@ void RSE::Editor::Render()
         action();
 
     // The level is drawn now, with the cameras and the transforms that every window and deferred action left this frame,
-    // so the image matches the grid and gizmo drawn over it.
+    // so the image matches the gizmo and outlines drawn over it.
     std::vector<RS::SceneTarget> sceneTargets;
     for (EditorWindow* pWindow : m_EditorWindows)
         if (pWindow->GetEnable())

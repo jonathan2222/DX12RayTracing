@@ -194,6 +194,12 @@ void RSE::Canvas::AddSceneTargets(std::vector<SceneTarget>& targets)
 	target.view = m_Camera.GetSceneView(s_ClearColor);
 	target.pColor = m_pRenderTarget;
 	target.pDepth = m_pDepthTarget;
+	if (m_ShowGrid)
+	{
+		target.grid = SceneGrid{};
+		if (m_Camera.Is2D()) // The XY plane, seen along the third axis.
+			target.grid = SceneGrid{ glm::vec3(1.f, 0.f, 0.f), glm::vec3(0.f, 1.f, 0.f), false };
+	}
 	if (m_IsUI)
 	{
 		target.drawLevel = false;
@@ -269,8 +275,6 @@ void RSE::Canvas::Render()
 
 	ImDrawList* pDrawList = ImGui::GetWindowDrawList();
 	pDrawList->PushClipRect(imageMin, ImVec2(imageMin.x + imageSize.x, imageMin.y + imageSize.y), true);
-	if (m_ShowGrid)
-		DrawGrid(pDrawList);
 	Level* pShownLevel = Editor::Get()->GetLevel();
 	if (m_IsUI && pShownLevel)
 		m_UIEditing.Draw({ imageMin, m_Camera }, *pShownLevel, pDrawList);
@@ -312,6 +316,8 @@ void RSE::Canvas::Render()
 		const ImU32 color = ImGui::GetColorU32(Widgets::PlayColor(SceneManager::Get()->IsPaused()));
 		pDrawList->AddRect(imageMin, ImVec2(imageMin.x + imageSize.x, imageMin.y + imageSize.y), color, 0.f, 0, 4.f);
 	}
+	if (!m_IsUI)
+		DrawAxes(pDrawList);
 	pDrawList->PopClipRect();
 
 	DrawGizmo();
@@ -738,63 +744,90 @@ void RSE::Canvas::DrawWorldLine(ImDrawList* pDrawList, const glm::mat4& viewProj
 	WorldOverlay{ pDrawList, viewProjection, m_ImageMin, m_ImageSize }.DrawLine(a, b, color, thickness);
 }
 
-void RSE::Canvas::DrawGrid(ImDrawList* pDrawList) const
+void RSE::Canvas::DrawAxes(ImDrawList* pDrawList) const
 {
-	// Lines on the ground plane (XY in 2D, XZ in 3D) at a power of ten of world units, at least ~40 pixels apart at the
-	// focus. Every tenth line is brighter.
-	const float step = std::pow(10.f, std::ceil(std::log10(40.f / m_Camera.GetPixelsPerUnit())));
-	const glm::mat4 viewProjection = m_Camera.GetViewProjection();
-	const ImU32 minorColor = IM_COL32(255, 255, 255, 14);
-	const ImU32 majorColor = IM_COL32(255, 255, 255, 34);
-	const bool is2D = m_Camera.Is2D();
+	const ImGuizmo::Style& style = ImGuizmo::GetStyle();
+	constexpr float Length = 58.f;		// Pixels.
+	constexpr float HeadLength = 16.f;
+	constexpr float HeadRadius = 6.f;
+	constexpr float LabelDistance = 11.f;
+	constexpr float Margin = 16.f;
+	constexpr float Extent = Length + LabelDistance + Margin;
+	if (m_ImageSize.x < Extent * 2.f || m_ImageSize.y < Extent * 2.f)
+		return;
+	const ImVec2 origin(m_ImageMin.x + Extent, m_ImageMin.y + m_ImageSize.y - Extent);
 
-	// The plane's two axes in world space: (u, v) maps to u * axisU + v * axisV.
-	const glm::vec3 axisU(1.f, 0.f, 0.f);
-	const glm::vec3 axisV = is2D ? glm::vec3(0.f, 1.f, 0.f) : glm::vec3(0.f, 0.f, 1.f);
-	const auto toPlane = [&](const glm::vec3& p) { return glm::vec2(glm::dot(p, axisU), glm::dot(p, axisV)); };
-	const auto toWorld = [&](float u, float v) { return axisU * u + axisV * v; };
+	// Without perspective. In the view's space X is right, Y up and Z toward the viewer.
+	const glm::mat3 toView(m_Camera.GetView());
+	const auto toScreen = [&](const glm::vec3& p) { return ImVec2(origin.x + p.x, origin.y - p.y); };
+	int order[3] = { 0, 1, 2 };	// The one nearest to the viewer last.
+	std::sort(order, order + 3, [&](int a, int b) { return toView[a].z < toView[b].z; });
 
-	glm::vec2 gridMin, gridMax;
-	if (is2D)
+	const auto drawCenter = [&]() { pDrawList->AddCircleFilled(origin, style.CenterCircleSize * 0.6f, IM_COL32(225, 225, 225, 255)); };
+	bool isCenterDrawn = false;
+	for (const int axis : order)
 	{
-		gridMin = toPlane(m_Camera.GetRay(glm::vec2(0.f, m_ImageSize.y)).origin);
-		gridMax = toPlane(m_Camera.GetRay(glm::vec2(m_ImageSize.x, 0.f)).origin);
-	}
-	else
-	{
-		// A square around where the view meets the plane, wide enough to reach far past the target.
-		const glm::vec2 gridCenter = toPlane(GetPointOnGround(glm::vec2(m_ImageSize.x, m_ImageSize.y) * 0.5f));
-		const float halfExtent = std::min(std::max(m_Camera.distance * 4.f, step * 20.f), step * 150.f);
-		gridMin = gridCenter - glm::vec2(halfExtent);
-		gridMax = gridCenter + glm::vec2(halfExtent);
-	}
-	gridMin = glm::floor(gridMin / step) * step;
-	gridMax = glm::ceil(gridMax / step) * step;
+		const glm::vec3 direction = toView[axis];
+		if (!isCenterDrawn && direction.z >= 0.f)
+		{
+			drawCenter();
+			isCenterDrawn = true;
+		}
+		const ImVec4 styleColor = style.Colors[ImGuizmo::DIRECTION_X + axis];
+		// The gizmo's color, a bit lighter: it has to be seen against the dark canvas.
+		const glm::vec3 base = glm::mix(glm::vec3(styleColor.x, styleColor.y, styleColor.z), glm::vec3(1.f), 0.18f);
+		const auto toColor = [](const glm::vec3& c) { return ImGui::ColorConvertFloat4ToU32(ImVec4(c.r, c.g, c.b, 1.f)); };
+		const ImU32 color = toColor(base);
 
-	for (float u = gridMin.x; u <= gridMax.x; u += step)
-	{
-		const bool major = std::fmod(std::abs(std::round(u / step)), 10.f) == 0.f;
-		DrawWorldLine(pDrawList, viewProjection, toWorld(u, gridMin.y), toWorld(u, gridMax.y), major ? majorColor : minorColor);
-	}
-	for (float v = gridMin.y; v <= gridMax.y; v += step)
-	{
-		const bool major = std::fmod(std::abs(std::round(v / step)), 10.f) == 0.f;
-		DrawWorldLine(pDrawList, viewProjection, toWorld(gridMin.x, v), toWorld(gridMax.x, v), major ? majorColor : minorColor);
-	}
+		// The head is a cone: its round bottom, and a triangle from the bottom's widest line to the tip.
+		const glm::vec3 bottom = direction * (Length - HeadLength);
+		const glm::vec3 side = glm::normalize(std::abs(direction.z) < 0.99f ? glm::cross(direction, glm::vec3(0.f, 0.f, 1.f)) : glm::vec3(1.f, 0.f, 0.f));
+		const glm::vec3 otherSide = glm::cross(direction, side);
+		constexpr int BottomPoints = 20;
+		ImVec2 circle[BottomPoints];
+		for (int i = 0; i < BottomPoints; ++i)
+		{
+			const float angle = glm::two_pi<float>() * (float)i / (float)BottomPoints;
+			circle[i] = toScreen(bottom + (side * std::cos(angle) + otherSide * std::sin(angle)) * HeadRadius);
+		}
+		const ImVec2 tip[3] = { toScreen(direction * Length), toScreen(bottom + side * HeadRadius), toScreen(bottom - side * HeadRadius) };
 
-	// World axes: X red, Y green, Z blue. The axis the camera looks along in 2D (Z) is not drawn.
-	const ImU32 colorX = IM_COL32(220, 80, 80, 110);
-	const ImU32 colorY = IM_COL32(80, 220, 80, 110);
-	const ImU32 colorZ = IM_COL32(80, 120, 240, 110);
-	if (gridMin.y <= 0.f && gridMax.y >= 0.f)
-		DrawWorldLine(pDrawList, viewProjection, toWorld(gridMin.x, 0.f), toWorld(gridMax.x, 0.f), colorX);
-	if (gridMin.x <= 0.f && gridMax.x >= 0.f)
-		DrawWorldLine(pDrawList, viewProjection, toWorld(0.f, gridMin.y), toWorld(0.f, gridMax.y), is2D ? colorY : colorZ);
-	if (!is2D)
-	{
-		const float yExtent = (gridMax.x - gridMin.x) * 0.25f;
-		DrawWorldLine(pDrawList, viewProjection, glm::vec3(0.f, -yExtent, 0.f), glm::vec3(0.f, yExtent, 0.f), colorY);
+		// A dark edge around all of it, to be seen on any ground.
+		const ImU32 edgeColor = IM_COL32(0, 0, 0, 150);
+		pDrawList->AddLine(origin, toScreen(bottom), edgeColor, style.TranslationLineThickness + 2.f);
+		pDrawList->AddPolyline(circle, BottomPoints, edgeColor, ImDrawFlags_Closed, 2.5f);
+		if (glm::length(glm::vec2(direction)) * HeadLength > 1.f)
+			pDrawList->AddTriangle(tip[0], tip[1], tip[2], edgeColor, 2.5f);
+
+		const auto drawShaft = [&]() { pDrawList->AddLine(origin, toScreen(bottom), color, style.TranslationLineThickness); };
+		const auto drawBottom = [&](ImU32 bottomColor) { pDrawList->AddConvexPolyFilled(circle, BottomPoints, bottomColor); };
+		const auto drawTip = [&]()
+			{
+				if (glm::length(glm::vec2(direction)) * HeadLength > 1.f)
+					pDrawList->AddTriangleFilled(tip[0], tip[1], tip[2], color);
+			};
+		if (direction.z >= 0.f)
+		{
+			drawShaft();
+			drawBottom(color);
+			drawTip();
+		}
+		else // It points away: the bottom is what one sees.
+		{
+			drawTip();
+			drawBottom(toColor(base * 0.7f));
+			drawShaft();
+		}
+
+		const char pLabel[2] = { (char)('X' + axis), 0 };
+		const ImVec2 size = ImGui::CalcTextSize(pLabel);
+		const ImVec2 middle = toScreen(direction * (Length + LabelDistance));
+		const ImVec2 position(middle.x - size.x * 0.5f, middle.y - size.y * 0.5f);
+		pDrawList->AddText(ImVec2(position.x + 1.f, position.y + 1.f), IM_COL32(0, 0, 0, 200), pLabel);
+		pDrawList->AddText(position, IM_COL32(235, 235, 235, 255), pLabel);
 	}
+	if (!isCenterDrawn)
+		drawCenter();
 }
 
 void RSE::Canvas::DrawEntityMarkers(ImDrawList* pDrawList) const

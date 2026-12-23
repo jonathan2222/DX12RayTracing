@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Scene/Camera.h"
+#include "Scene/GridRenderer.h"
 #include "Scene/MeshRenderer.h"
 #include "Scene/SpriteRenderer.h"
 
@@ -27,6 +28,7 @@ namespace RS
 		RHI::Ref<RHI::Texture>		pDepth;		// For views that are depth sorted. Null: they are drawn without a depth test.
 		std::optional<UIView>		ui;			// None: the UI is not drawn.
 		bool						drawLevel = true;	// False: only the clear color and the UI.
+		std::optional<SceneGrid>	grid;		// Needs a view.
 	};
 
 	/*
@@ -39,6 +41,9 @@ namespace RS
 		Meshes are drawn first, into an HDR texture that is then tone mapped onto the target (Tonemap.rshader) with the level's
 		exposure. Transparent sprites and text blend over them, and the UI comes last, without a depth test. Without meshes that
 		first part is left out. The clear color, sprites, text and UI are shown as they are.
+
+		A grid is part of the world when the view is depth sorted: it comes after the sprites, and what is in front of it covers
+		it. In a view without depth, where the level has a draw order, it is behind everything.
 	*/
 	class SceneRenderer
 	{
@@ -60,6 +65,9 @@ namespace RS
 
 		MeshRenderer	m_MeshRenderer;
 		SpriteRenderer	m_SpriteRenderer;
+		GridRenderer	m_GridRenderer;		// Made when the first grid is drawn: games have none.
+		Format			m_ColorFormat = Format::UNKNOWN;
+		Format			m_DepthFormat = Format::UNKNOWN;
 		RHI::Ref<RHI::GraphicsPipeline> m_pTonemapPipeline;
 	};
 }

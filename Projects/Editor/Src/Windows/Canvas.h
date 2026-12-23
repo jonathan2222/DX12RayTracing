@@ -43,8 +43,8 @@ namespace RSE
 		3D view: perspective, with the grid on the XZ plane (Y up). Sprites are sorted by depth and depth tested. Right drag or Alt + left drag orbits,
 		Shift + right drag pans, and W/A/S/D/Q/E move the camera while the right button is held.
 
-		Render() shows an offscreen texture (it follows the window size, in Update()) and draws the grid, the selection
-		outline and the gizmo on top with ImGui. The editor draws the level into the texture (AddSceneTargets) after every
+		Render() shows an offscreen texture (it follows the window size, in Update()) and draws the selection outline, the
+		gizmo and the axes in the corner on top with ImGui. The grid is in the texture, so the level covers it. The editor draws the level into the texture (AddSceneTargets) after every
 		window and deferred edit of the frame: the image then uses the same camera and transforms as the overlays, so
 		nothing lags behind the camera or the gizmo.
 
@@ -98,7 +98,8 @@ namespace RSE
 		void DrawToolbar();
 		void HandleInput(bool hovered, bool active);
 		void HandleShortcuts();
-		void DrawGrid(ImDrawList* pDrawList) const;
+		// The directions of the world's axes, in the bottom left corner. Looks like the arrows of the gizmo.
+		void DrawAxes(ImDrawList* pDrawList) const;
 		void DrawEntityMarkers(ImDrawList* pDrawList) const;
 		// The edges of what a camera sees.
 		void DrawCameraFrustum(ImDrawList* pDrawList, RS::ECS::Entity camera, ImU32 color, float thickness) const;

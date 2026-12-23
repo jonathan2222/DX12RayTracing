@@ -1,0 +1,133 @@
+// The infinite grid of the editor's canvas, and the axis that stands on it (Scene/GridRenderer.cpp).
+// Every pixel finds where its ray meets the plane, so nothing ends at the edge of a mesh and lines are smooth at any distance.
+// The values come from GridBindings in GridRenderer.cpp. Rays are in world space: origin + direction * t, where t is the
+// depth in view space. Both change linearly over the screen: x and y of 'rayOriginX' and so on are per pixel.
+
+bindings GridBindings
+{
+}
+
+static const float3 SubColor = float3(0.45, 0.45, 0.45);
+static const float3 MainColor = float3(1.0, 1.0, 1.0);
+static const float SubOpacity = 0.4;
+static const float MainOpacity = 0.75;
+static const float AxisOpacity = 0.9;
+static const float SubWidth = 1.0;      // Pixels.
+static const float MainWidth = 1.2;
+static const float AxisWidth = 2.0;
+static const float MaxCellPixels = 50.0; // The smallest cells are between a tenth of this and this. The smaller, the fainter.
+static const float DepthBias = 1.0002;  // Something that lies on the plane covers the grid.
+
+float4 VertexMain(uint vertexId : SV_VertexID) : SV_POSITION
+{
+    // One triangle that covers the target.
+    const float2 uv = float2((vertexId << 1) & 2, vertexId & 2);
+    return float4(uv * 2.0 - 1.0, 0.0, 1.0);
+}
+
+struct PSOutput
+{
+    float4 color : SV_TARGET;
+#ifdef GRID_DEPTH // The view has a depth target.
+    float depth : SV_DEPTH;
+#endif
+};
+
+float GetDepth(float t)
+{
+    const float4 row = depthFromView; // The projection's z and w, of the view space z = -t.
+    return saturate((row.y - row.x * t) / (row.w - row.z * t));
+}
+
+// How much of a pixel a line covers, from the distance to its middle in pixels.
+float GetCoverage(float distance, float width)
+{
+    return saturate(width * 0.5 + 0.5 - distance);
+}
+
+// The lines of cells of this size, in both directions. 'unitsPerPixel' is how much each coordinate changes per pixel.
+float GetLines(float2 position, float2 unitsPerPixel, float cell, float width)
+{
+    const float2 distance = abs(position - round(position / cell) * cell);
+    const float2 cellPixels = cell / unitsPerPixel;
+    const float2 coverage = saturate(width * 0.5 + 0.5 - distance / unitsPerPixel)
+        * saturate((cellPixels - 3.0) / 5.0); // Lines this close would fill the plane.
+    return max(coverage.x, coverage.y);
+}
+
+float4 AddLine(float4 below, float3 color, float opacity, float coverage)
+{
+    return lerp(below, float4(color, opacity), coverage);
+}
+
+PSOutput PixelMain(float4 screen : SV_POSITION)
+{
+    const float3 origin = rayOrigin + rayOriginX * screen.x + rayOriginY * screen.y;
+    const float3 direction = rayDirection + rayDirectionX * screen.x + rayDirectionY * screen.y;
+    PSOutput output;
+
+    if (isUpAxis)
+    {
+        // Where the ray is nearest to the axis, seen along the axis.
+        const float2 o = float2(dot(origin, axisU), dot(origin, axisV));
+        const float2 d = float2(dot(direction, axisU), dot(direction, axisV));
+        const float lengthSquared = max(dot(d, d), 1e-12);
+        const float t = -dot(o, d) / lengthSquared;
+        if (t <= nearDepth)
+            discard;
+        const float distance = abs(o.x * d.y - o.y * d.x) / sqrt(lengthSquared);
+        const float coverage = GetCoverage(distance / (unitsPerPixelAtDepth0 + unitsPerPixelPerDepth * t), AxisWidth);
+        if (coverage <= 0.0)
+            discard;
+        output.color = float4(colorUp, AxisOpacity * coverage);
+#ifdef GRID_DEPTH
+        output.depth = GetDepth(t * DepthBias);
+#endif
+        return output;
+    }
+
+    const float3 normal = cross(axisU, axisV);
+    const float slope = dot(direction, normal);
+    const float t = -dot(origin, normal) / (slope == 0.0 ? 1e-20 : slope);
+    if (t <= nearDepth)
+        discard;
+
+    // The camera's place is added last: next to it, the offset is exact also far from the middle of the world.
+    const float3 hit = direction * t;
+    const float2 position = float2(dot(origin, axisU) + dot(hit, axisU), dot(origin, axisV) + dot(hit, axisV));
+
+    // How the place on the plane changes to the next pixel. Exact, and without the errors of ddx at the horizon.
+    const float3 changeX = (rayOriginX + rayDirectionX * t) - direction * (dot(rayOriginX + rayDirectionX * t, normal) / slope);
+    const float3 changeY = (rayOriginY + rayDirectionY * t) - direction * (dot(rayOriginY + rayDirectionY * t, normal) / slope);
+    const float2 unitsPerPixel = max(float2(length(float2(dot(changeX, axisU), dot(changeY, axisU))),
+        length(float2(dot(changeX, axisV), dot(changeY, axisV)))), 1e-12);
+
+    // The size of the cells follows the distance, in powers of ten. Between two sizes the smallest lines fade out, and
+    // what was a main line turns into one of a sub grid: late, so there are always white lines near each other.
+    const float level = log10(MaxCellPixels * (unitsPerPixelAtDepth0 + unitsPerPixelPerDepth * t));
+    const float cell = pow(10.0, floor(level));
+    const float fadeOut = smoothstep(0.0, 0.9, frac(level));
+    const float blend = smoothstep(0.75, 1.0, frac(level));
+
+    float4 color = float4(SubColor, 0.0);
+    color = AddLine(color, SubColor, SubOpacity, GetLines(position, unitsPerPixel, cell, SubWidth) * (1.0 - fadeOut));
+    color = AddLine(color, lerp(MainColor, SubColor, blend), lerp(MainOpacity, SubOpacity, blend),
+        GetLines(position, unitsPerPixel, cell * 10.0, lerp(MainWidth, SubWidth, blend)));
+    color = AddLine(color, MainColor, MainOpacity, GetLines(position, unitsPerPixel, cell * 100.0, MainWidth));
+    // The axes replace the white lines they lie on, also around their edges.
+    const float2 axisPixels = abs(position.yx) / unitsPerPixel.yx;
+    color = AddLine(color, colorU, 0.0, GetCoverage(axisPixels.x, AxisWidth + 2.0));
+    color = AddLine(color, colorU, AxisOpacity, GetCoverage(axisPixels.x, AxisWidth));
+    color = AddLine(color, colorV, 0.0, GetCoverage(axisPixels.y, AxisWidth + 2.0));
+    color = AddLine(color, colorV, AxisOpacity, GetCoverage(axisPixels.y, AxisWidth));
+
+    // It fades into the horizon.
+    color.a *= smoothstep(0.0, 0.04, abs(slope) / length(direction));
+    if (color.a < 1.0 / 255.0)
+        discard;
+    output.color = color;
+#ifdef GRID_DEPTH
+    output.depth = GetDepth(t * DepthBias);
+#endif
+    return output;
+}

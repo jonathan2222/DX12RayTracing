@@ -18,6 +18,8 @@ namespace RS
 
 	void SceneRenderer::Init(Format colorFormat, Format depthFormat)
 	{
+		m_ColorFormat = colorFormat;
+		m_DepthFormat = depthFormat;
 		m_SpriteRenderer.Init(colorFormat, depthFormat);
 		if (!m_MeshRenderer.Init(HdrFormat, depthFormat))
 			return;
@@ -45,6 +47,7 @@ namespace RS
 	{
 		m_SpriteRenderer.Release();
 		m_MeshRenderer.Release();
+		m_GridRenderer.Release();
 		m_pTonemapPipeline.reset();
 	}
 
@@ -93,6 +96,16 @@ namespace RS
 				}
 				pSprites = std::make_shared<const SpriteDrawList>(m_SpriteRenderer.Extract(*pLevel, target.view->GetViewProjection(), options));
 			}
+
+			// Copies: the pass may run after the renderer is gone.
+			const bool hasGrid = target.grid && target.view;
+			if (hasGrid && !m_GridRenderer.IsInitialized())
+				m_GridRenderer.Init(m_ColorFormat, m_DepthFormat);
+			const auto drawGrid = [grid = target.grid.value_or(SceneGrid{}), view = target.view.value_or(SceneView{}), renderer = hasGrid ? m_GridRenderer : GridRenderer{},
+				width = target.pColor->GetWidth(), height = target.pColor->GetHeight()](RHI::CommandContext& context, bool depthTest)
+				{
+					renderer.Draw(context, grid, view, width, height, depthTest);
+				};
 
 			std::shared_ptr<const SpriteDrawList> pUI;
 			if (pLevel && target.ui)
@@ -146,7 +159,7 @@ namespace RS
 					if (pUI)
 						SpriteRenderer::DeclareReads(builder, *pUI);
 				},
-				[pSprites, pUI, clearColor, pTonemapPipeline = m_pTonemapPipeline, exposure = pLevel ? std::exp2(pLevel->GetSettings().lighting.exposure) : 1.f,
+				[pSprites, pUI, clearColor, hasGrid, drawGrid, pTonemapPipeline = m_pTonemapPipeline, exposure = pLevel ? std::exp2(pLevel->GetSettings().lighting.exposure) : 1.f,
 					width = target.pColor->GetWidth(), height = target.pColor->GetHeight()](const PassData& data, RGContext& ctx)
 				{
 					RHI::CommandContext& context = ctx.GetCommandContext();
@@ -154,6 +167,12 @@ namespace RS
 					RHI::Texture* pDepth = data.depth.IsValid() ? &ctx.Get(data.depth) : nullptr;
 					const float clear[4] = { clearColor.r, clearColor.g, clearColor.b, 1.f };
 					context.ClearColor(color, clear);
+					if (hasGrid && !pDepth)
+					{
+						context.SetRenderTarget(&color, nullptr);
+						context.SetViewportAndScissor(0, 0, width, height);
+						drawGrid(context, false);
+					}
 					if (data.hdr.IsValid())
 					{
 						context.SetRenderTarget(&color, nullptr);
@@ -172,6 +191,8 @@ namespace RS
 					context.SetViewportAndScissor(0, 0, width, height);
 					if (pSprites)
 						SpriteRenderer::Draw(context, *pSprites);
+					if (hasGrid && pDepth)
+						drawGrid(context, true);
 					if (pUI && !pUI->IsEmpty())
 					{
 						context.SetRenderTarget(&color, nullptr);
