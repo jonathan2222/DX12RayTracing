@@ -121,6 +121,7 @@ Rules to remember:
 | Keys and gamepads | The Input Actions window, then `InputActions::WasPressed("Jump")` | Pause |
 | Spawn things | `GetCommands().SpawnPrefab("Enemy.prefab.json", layer, position)` | `SpawnEnemy` |
 | Another level | `SceneManager::Get()->RequestLevel("Level2.level.json")` | `MenuSystem` |
+| Another level without waiting for it | `SceneManager::Get()->PreloadLevel("Level2.level.json")` some seconds before | None: see the comment in `Scene/SceneManager.h` |
 | Text, bars and buttons | UI Element with Text, UI Progress Bar or UI Button, and `UISystem::WasClicked(context, "Play")` | `Menu.level.json` |
 | Sounds and music | The Sound component, and `SoundSystem::Play(context, entity)` | `CombatSystem` |
 | A pause menu | `SceneManager::Get()->SetTimeStopped(true)` | `MenuSystem` |

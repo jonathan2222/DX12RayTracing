@@ -70,6 +70,18 @@ namespace RS
 		return handle;
 	}
 
+	void MeshRegistry::Add(const std::string& path, std::shared_ptr<const MeshAsset> pAsset)
+	{
+		if (IsLoaded(path))
+			return;
+		const MeshHandle handle = Create(std::move(pAsset));
+		if (!handle.IsValid())
+			return;
+		m_FailedPaths.erase(path);
+		m_Slots[handle.index].path = path;
+		m_ByPath[path] = handle;
+	}
+
 	MeshHandle MeshRegistry::Create(std::shared_ptr<const MeshAsset> pAsset)
 	{
 		RS_ASSERT(m_IsInitialized, "MeshRegistry: Init was not called (the Renderer does it).");

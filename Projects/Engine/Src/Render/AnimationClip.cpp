@@ -56,12 +56,26 @@ namespace RS
 			return nullptr;
 		if (const auto it = s_Sets.find(file); it != s_Sets.end())
 			return it->second;
-		std::shared_ptr<const AnimationSet> pSet;
+		return s_Sets[file] = Read(file);
+	}
+
+	std::shared_ptr<const AnimationSet> Animations::Read(const std::string& file)
+	{
 		if (MeshAsset::IsBuiltIn(file))
-			pSet = std::make_shared<AnimationSet>();
-		else if (const std::optional<bool> isInternal = MeshAsset::FindFile(file))
-			pSet = FBXLoader::LoadAnimations(file, *isInternal);
-		return s_Sets[file] = pSet;
+			return std::make_shared<AnimationSet>();
+		if (const std::optional<bool> isInternal = MeshAsset::FindFile(file))
+			return FBXLoader::LoadAnimations(file, *isInternal);
+		return nullptr;
+	}
+
+	void Animations::Add(const std::string& file, std::shared_ptr<const AnimationSet> pSet)
+	{
+		s_Sets.try_emplace(file, std::move(pSet));
+	}
+
+	bool Animations::IsLoaded(const std::string& file)
+	{
+		return s_Sets.contains(file);
 	}
 
 	void Animations::Set(const std::string& name, std::shared_ptr<const AnimationSet> pSet)

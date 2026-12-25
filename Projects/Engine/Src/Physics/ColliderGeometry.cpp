@@ -151,6 +151,16 @@ namespace RS
 		return it != s_Meshes.end() ? it->second : s_Meshes[name] = MeshAsset::Load(name);
 	}
 
+	void ColliderMeshes::Add(const std::string& name, std::shared_ptr<const MeshAsset> pMesh)
+	{
+		s_Meshes.try_emplace(name, std::move(pMesh));
+	}
+
+	bool ColliderMeshes::IsLoaded(const std::string& name)
+	{
+		return s_Meshes.contains(name);
+	}
+
 	void ColliderMeshes::Reload(const std::string& name)
 	{
 		s_Meshes.erase(name);

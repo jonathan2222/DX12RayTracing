@@ -9,14 +9,12 @@ namespace RS
 {
 	namespace
 	{
-		// An RGBA8 texture with every mip level down to 1x1, each the average of the one before.
-		RHI::Ref<RHI::Texture> CreateWithMips(const std::string& name, uint32 width, uint32 height, const uint8* pPixels)
+		// Every level down to 1x1 after the first, each the average of the one before.
+		void AddMips(std::vector<std::vector<uint8>>& levels, uint32 width, uint32 height)
 		{
-			std::vector<std::vector<uint8>> mips;	// After the first one.
-			std::vector<RHI::TextureData> data{ { pPixels, (uint64)width * 4 } };
-			const uint8* pSource = pPixels;
 			for (uint32 w = width, h = height; w > 1 || h > 1;)
 			{
+				const uint8* pSource = levels.back().data();
 				const uint32 mipWidth = std::max(w / 2, 1u);
 				const uint32 mipHeight = std::max(h / 2, 1u);
 				std::vector<uint8> mip((size_t)mipWidth * mipHeight * 4);
@@ -34,14 +32,18 @@ namespace RS
 						}
 					}
 				}
-				mips.push_back(std::move(mip));
-				pSource = mips.back().data();
-				data.push_back({ pSource, (uint64)mipWidth * 4 });
+				levels.push_back(std::move(mip));
 				w = mipWidth;
 				h = mipHeight;
 			}
-			return RHI::GetDevice()->CreateTexture(RHI::TextureDesc::Texture2D(name + " (Mips)", width, height, Format::RGBA8_UNORM,
-				RHI::TextureUsage::ShaderResource, (uint32)data.size()), data.data(), (uint32)data.size());
+		}
+
+		RHI::Ref<RHI::Texture> CreateTexture(const TextureFile& file)
+		{
+			std::vector<RHI::TextureData> data;
+			for (size_t level = 0; level < file.levels.size(); ++level)
+				data.push_back({ file.levels[level].data(), GetFormatRowPitch(file.desc.format, std::max(file.desc.width >> level, 1u)) });
+			return RHI::GetDevice()->CreateTexture(file.desc, data.data(), (uint32)data.size());
 		}
 	}
 
@@ -69,22 +71,39 @@ namespace RS
 		return m_FilesWithMips[name] = Load(name, true);
 	}
 
-	RHI::Ref<RHI::Texture> TextureCache::Load(const std::string& name, bool withMips)
+	std::shared_ptr<TextureFile> TextureCache::Read(const std::string& name, bool withMips)
 	{
-		RHI::Ref<RHI::Texture> pTexture;
 		// The application's assets first, then the engine's.
 		const bool inProject = std::filesystem::exists(Engine::GetDataFilePath(false) + RS_TEXTURE_PATH + name);
 		const bool inEngine = !inProject && std::filesystem::exists(Engine::GetDataFilePath(true) + RS_TEXTURE_PATH + name);
 		std::unique_ptr<CorePlatform::Image> pImage;
 		if (inProject || inEngine)
 			pImage = CorePlatform::LoadImageData(name, Format::RGBA8_UNORM, CorePlatform::ImageFlag::NONE, inEngine);
-		if (pImage && pImage->pData)
-		{
-			if (withMips && pImage->format == Format::RGBA8_UNORM)
-				pTexture = CreateWithMips(name, pImage->width, pImage->height, pImage->pData);
-			else
-				pTexture = RHI::GetDevice()->CreateTexture2D(name, pImage->width, pImage->height, pImage->format, pImage->pData);
-		}
+		if (!pImage || !pImage->pData)
+			return nullptr;
+		auto pFile = std::make_shared<TextureFile>();
+		pFile->name = name;
+		pFile->withMips = withMips;
+		pFile->levels.emplace_back(pImage->pData, pImage->pData + GetFormatRowPitch(pImage->format, pImage->width) * pImage->height);
+		if (withMips && pImage->format == Format::RGBA8_UNORM)
+			AddMips(pFile->levels, pImage->width, pImage->height);
+		pFile->desc = RHI::TextureDesc::Texture2D(withMips ? name + " (Mips)" : name, pImage->width, pImage->height, pImage->format,
+			RHI::TextureUsage::ShaderResource, (uint32)pFile->levels.size());
+		return pFile;
+	}
+
+	void TextureCache::Add(const TextureFile& file)
+	{
+		if (IsLoaded(file.name, file.withMips))
+			return;
+		if (RHI::Ref<RHI::Texture> pTexture = CreateTexture(file))
+			(file.withMips ? m_FilesWithMips : m_Files)[file.name] = std::move(pTexture);
+	}
+
+	RHI::Ref<RHI::Texture> TextureCache::Load(const std::string& name, bool withMips)
+	{
+		const std::shared_ptr<TextureFile> pFile = Read(name, withMips);
+		RHI::Ref<RHI::Texture> pTexture = pFile ? CreateTexture(*pFile) : nullptr;
 		if (!pTexture)
 		{
 			RS_LOG_WARNING("Could not load the texture '{}'. It is drawn magenta.", name);

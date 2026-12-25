@@ -3,8 +3,10 @@
 #include "TestEnvironment.h"
 #include "Core/FixedTimestep.h"
 #include "Audio/SoundSystem.h"
+#include "Physics/ColliderGeometry.h"
 #include "Physics/PhysicsSystem.h"
 #include "Project/GameModule.h"
+#include "Render/AnimationClip.h"
 #include "Scene/AnimationSystem.h"
 #include "Scene/Level.h"
 #include "Scene/LevelSerializer.h"
@@ -17,9 +19,11 @@
 
 #include <process.h>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
+#include <thread>
 
 using namespace RS;
 
@@ -432,6 +436,73 @@ TEST_CASE("Level requests", "[Scene][Runtime]")
 	scenes.Update(0.1f);
 	CHECK(scenes.GetActiveLevel()->GetName() == "First");
 	CHECK(scenes.GetActiveLevelPath() == first);
+}
+
+TEST_CASE("Preloading a level", "[Scene][Runtime]")
+{
+	SceneScope scope;
+	SceneManager& scenes = *scope.pScenes;
+	const char* const ColliderFile = "Barrel.fbx";
+	const char* const AnimationFile = "WW1Soldier_LowPoly.fbx";
+	const std::string first = scope.SaveLevel("First");
+	scenes.NewLevel("Second");
+	{
+		Level& level = *scenes.GetActiveLevel();
+		const ECS::Entity entity = level.CreateEntity("Barrel", level.GetLayers().front().id);
+		level.GetRegistry().Add<ColliderComponent>(entity, ColliderComponent{ .shape = ColliderShape::Mesh, .mesh = ColliderFile });
+	}
+	const std::string second = (scope.folder / "Second.level.json").generic_string();
+	REQUIRE(scenes.SaveActiveLevel(second));
+	REQUIRE(scenes.LoadLevel(first));
+	scenes.StartPlaying();
+	// Another test may have used them.
+	ColliderMeshes::Reload(ColliderFile);
+	Animations::Reload(AnimationFile);
+
+	// A level that is not there does not keep anybody waiting.
+	scenes.PreloadLevel((scope.folder / "Missing.level.json").generic_string());
+	CHECK_FALSE(scenes.IsPreloading());
+
+	scenes.PreloadLevel(second, { AnimationFile });
+	REQUIRE(scenes.IsPreloading());
+	CHECK(scenes.GetActiveLevel()->GetName() == "First");
+
+	SECTION("The files come while the first level is played")
+	{
+		for (int i = 0; i < 2000 && scenes.IsPreloading(); ++i)
+		{
+			scenes.Update(0.01f);
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		CHECK_FALSE(scenes.IsPreloading());
+		CHECK(scenes.GetActiveLevel()->GetName() == "First");
+		CHECK(ColliderMeshes::IsLoaded(ColliderFile));
+		CHECK(Animations::IsLoaded(AnimationFile));
+		CHECK_FALSE(Animations::Get(AnimationFile)->clips.empty());
+		// There is nothing left to read.
+		scenes.PreloadLevel(second, { AnimationFile });
+		CHECK_FALSE(scenes.IsPreloading());
+	}
+	SECTION("Opening the level waits for the rest")
+	{
+		scenes.RequestLevel(second);
+		scenes.Update(0.01f);
+		CHECK(scenes.GetActiveLevel()->GetName() == "Second");
+		CHECK_FALSE(scenes.IsPreloading());
+		CHECK(ColliderMeshes::IsLoaded(ColliderFile));
+		CHECK(Animations::IsLoaded(AnimationFile));
+	}
+	SECTION("Opening another level drops it")
+	{
+		scenes.RequestLevel(first);
+		scenes.Update(0.01f);
+		CHECK_FALSE(scenes.IsPreloading());
+	}
+	SECTION("Stopping drops it")
+	{
+		scenes.StopPlaying();
+		CHECK_FALSE(scenes.IsPreloading());
+	}
 }
 
 namespace

@@ -47,5 +47,11 @@ namespace RS
 		void Set(const std::string& name, std::shared_ptr<const AnimationSet> pSet);
 		// Reads the file again the next time.
 		void Reload(const std::string& file);
+
+		// For a file that is read before it is needed: Read works on any thread, and Add gives Get what it returned. Does
+		// nothing if the file is loaded already.
+		std::shared_ptr<const AnimationSet> Read(const std::string& file);
+		void Add(const std::string& file, std::shared_ptr<const AnimationSet> pSet);
+		bool IsLoaded(const std::string& file);
 	}
 }

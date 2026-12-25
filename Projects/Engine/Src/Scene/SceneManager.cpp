@@ -352,6 +352,7 @@ void RS::SceneManager::EndPlay()
 		AudioSystem::Get()->SetGroupVolume((SoundGroup)i, m_VolumesBeforePlay[i]);
 	AudioSystem::Get()->ReleaseUnusedFiles(); // They may be changed before the next play.
 	m_RequestedLevel.reset();
+	m_Preloader.Cancel();
 	m_IsQuitRequested = false;
 	m_GameState.Clear();
 }
@@ -444,6 +445,7 @@ void RS::SceneManager::Update(float deltaTime, float fixedFraction)
 	if (m_pActiveLevel && !m_IsPaused)
 		UISystem::EndFrame(*m_pActiveLevel);
 
+	m_Preloader.Update();
 	if (m_RequestedLevel && !m_IsPaused)
 	{
 		const std::string path = std::move(*m_RequestedLevel);
@@ -453,8 +455,20 @@ void RS::SceneManager::Update(float deltaTime, float fixedFraction)
 	}
 }
 
+void RS::SceneManager::PreloadLevel(const std::string& path, const std::vector<std::string>& files)
+{
+	m_Preloader.Start(ResolveLevelPath(path), files);
+}
+
 void RS::SceneManager::LoadRequestedLevel(const std::string& path)
 {
+	if (m_Preloader.IsBusy())
+	{
+		if (!path.empty() && ResolveLevelPath(path) == m_Preloader.GetPath())
+			m_Preloader.Finish();
+		else
+			m_Preloader.Cancel();
+	}
 	if (m_IsPlaying && IsPlayedLevel(path))
 		RestorePlayedLevel();
 	else if (path.empty())

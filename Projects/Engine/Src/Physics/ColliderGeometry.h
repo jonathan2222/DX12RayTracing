@@ -18,6 +18,9 @@ namespace RS
 		std::shared_ptr<const MeshAsset> Get(const std::string& name);
 		// Reads the file again the next time.
 		void Reload(const std::string& name);
+		// Gives Get a mesh that was read from the file before. Does nothing if it is loaded already.
+		void Add(const std::string& name, std::shared_ptr<const MeshAsset> pMesh);
+		bool IsLoaded(const std::string& name);
 	}
 
 	// A collider that fits what the entity shows: its mesh or its sprite. Else a box of one unit.

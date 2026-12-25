@@ -83,6 +83,10 @@ namespace RS
 		// A built-in mesh ("@Cube", "@Sphere", "@Plane") or an FBX file in the Models folder. The same path gives the
 		// same handle. Returns an invalid handle when it cannot be loaded (logged once per path).
 		MeshHandle Load(const std::string& path);
+		// As Load, with a mesh that was read from the file before (by another thread: MeshAsset::Load). Does nothing if the file
+		// is loaded already.
+		void Add(const std::string& path, std::shared_ptr<const MeshAsset> pAsset);
+		bool IsLoaded(const std::string& path) const { return m_ByPath.contains(path); }
 		// A mesh made in code. Not cached.
 		MeshHandle Create(std::shared_ptr<const MeshAsset> pAsset);
 		void Destroy(MeshHandle handle);

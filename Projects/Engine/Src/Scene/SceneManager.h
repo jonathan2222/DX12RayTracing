@@ -2,6 +2,7 @@
 
 #include "Scene/GameState.h"
 #include "Scene/Level.h"
+#include "Scene/LevelPreloader.h"
 #include "Scene/LevelSerializer.h"
 
 #include <functional>
@@ -111,6 +112,11 @@ namespace RS
 		// loaded, that is logged and the active level goes on. Request GetActiveLevelPath() to start a level over: the one
 		// that play started with then starts as it was, with its unsaved changes, even if it has no file (an empty path).
 		void RequestLevel(const std::string& path) { m_RequestedLevel = path; }
+		// Reads what the level needs in the background, so that requesting it later does not stop the game: its meshes, textures
+		// and sounds, and those of the prefabs it names. 'files' are more of them, that only the game's code names. It takes some
+		// seconds. A request before it is done waits for the rest.
+		void PreloadLevel(const std::string& path, const std::vector<std::string>& files = {});
+		bool IsPreloading() const { return m_Preloader.IsBusy(); }
 		// What the game remembers outside its entities, across levels.
 		GameState& GetGameState() { return m_GameState; }
 		// The game wants to end: the player closes, and the editor stops playing. After this frame.
@@ -148,6 +154,7 @@ namespace RS
 		uint64 m_LevelGeneration = 0;
 		GameState m_GameState;
 		std::optional<std::string> m_RequestedLevel;
+		LevelPreloader m_Preloader;
 		bool m_IsQuitRequested = false;
 		// The level when play started.
 		struct PlayedLevel
