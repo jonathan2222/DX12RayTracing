@@ -16,6 +16,11 @@ namespace RS
 			RSE_TEXTURE_BINDING(hdr);
 			RSE_SCALAR_BINDING(float, exposure);
 		};
+
+		struct StretchBindings : public RHI::ShaderBindings
+		{
+			RSE_TEXTURE_BINDING(picture);
+		};
 	}
 
 	void SceneRenderer::Init(Format colorFormat, Format depthFormat)
@@ -51,8 +56,29 @@ namespace RS
 		m_MeshRenderer.Release();
 		m_GridRenderer.Release();
 		m_pTonemapPipeline.reset();
+		m_pStretchPipeline.reset();
 		m_PostProcesses.clear();
 		m_PostProcessVersion = 0;
+	}
+
+	void SceneRenderer::InitStretch()
+	{
+		RHI::ShaderDesc shaderDesc;
+		shaderDesc.path = "Stretch.rshader";
+		shaderDesc.bindings = &RHI::ShaderBindingLayout::Get<StretchBindings>();
+		shaderDesc.isInternalPath = true;
+		shaderDesc.typeFlags = ShaderTypeFlag::Pixel | ShaderTypeFlag::Vertex;
+		RHI::GraphicsPipelineDesc pipelineDesc;
+		pipelineDesc.name = "Stretch Pipeline";
+		pipelineDesc.shader = RHI::GetDevice()->CreateShader(shaderDesc);
+		pipelineDesc.blendState = RenderCore::BlendDisable;
+		pipelineDesc.depthStencilState = RenderCore::DepthStateDisabled;
+		pipelineDesc.rasterizerState = RenderCore::RasterizerTwoSided;
+		pipelineDesc.renderTargetFormats = { m_ColorFormat };
+		if (pipelineDesc.shader)
+			m_pStretchPipeline = RHI::GetDevice()->CreateGraphicsPipeline(pipelineDesc);
+		if (!m_pStretchPipeline)
+			RS_LOG_ERROR("SceneRenderer: failed to create the pipeline from '{}'.", shaderDesc.path);
 	}
 
 	void SceneRenderer::UpdatePostProcesses()
@@ -266,7 +292,10 @@ namespace RS
 					});
 			}
 
-			struct PassData { RGTexture color, depth, hdr; };
+			const bool hasPicture = target.pPicture && !target.drawLevel;
+			if (hasPicture && !m_pStretchPipeline)
+				InitStretch();
+			struct PassData { RGTexture color, depth, hdr, picture; };
 			graph.AddPass<PassData>(target.name, RGQueue::Graphics,
 				[&](RGBuilder& builder, PassData& data)
 				{
@@ -277,10 +306,12 @@ namespace RS
 						SpriteRenderer::DeclareReads(builder, *pSprites);
 					if (hasMeshes && !isPostProcessed)
 						data.hdr = builder.Read(meshPass.color);
+					if (hasPicture && m_pStretchPipeline)
+						data.picture = builder.Read(target.pPicture);
 					if (pUI)
 						SpriteRenderer::DeclareReads(builder, *pUI);
 				},
-				[pSprites, pUI, clearColor, hasGrid, drawGrid, isPostProcessed, exposure, pTonemapPipeline = m_pTonemapPipeline,
+				[pSprites, pUI, clearColor, hasGrid, drawGrid, isPostProcessed, exposure, pTonemapPipeline = m_pTonemapPipeline, pStretchPipeline = m_pStretchPipeline,
 					width = target.pColor->GetWidth(), height = target.pColor->GetHeight()](const PassData& data, RGContext& ctx)
 				{
 					RHI::CommandContext& context = ctx.GetCommandContext();
@@ -289,6 +320,17 @@ namespace RS
 					const float clear[4] = { clearColor.r, clearColor.g, clearColor.b, 1.f };
 					if (!isPostProcessed)
 						context.ClearColor(color, clear);
+					if (data.picture.IsValid())
+					{
+						context.SetRenderTarget(&color, nullptr);
+						context.SetViewportAndScissor(0, 0, width, height);
+						StretchBindings bindings;
+						bindings.picture = ctx.GetRef(data.picture);
+						context.SetPipeline(*pStretchPipeline);
+						context.SetPrimitiveTopology(RHI::PrimitiveTopology::TriangleList);
+						context.SetBindings(bindings);
+						context.Draw(3);
+					}
 					if (hasGrid && !pDepth)
 					{
 						context.SetRenderTarget(&color, nullptr);

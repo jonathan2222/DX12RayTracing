@@ -379,7 +379,20 @@ namespace
 			for (int i = 0; i < frames; ++i)
 			{
 				RenderGraph& graph = Renderer::Get()->GetGraph();
-				m_Renderer.Render(graph, &m_Level, { target });
+				if (m_pSmallColor)
+				{
+					SceneTarget small = target;
+					small.name = "Small";
+					small.pColor = m_pSmallColor;
+					small.pDepth = m_pSmallDepth;
+					SceneTarget full = target;
+					full.drawLevel = false;
+					full.pDepth = nullptr;
+					full.pPicture = m_pSmallColor;
+					m_Renderer.Render(graph, &m_Level, { small, full });
+				}
+				else
+					m_Renderer.Render(graph, &m_Level, { target });
 				const RGTexture color = graph.Import(m_pColor);
 				graph.AddPass("Readback", RGQueue::Graphics,
 					[&](RGBuilder& builder)
@@ -392,6 +405,12 @@ namespace
 				Renderer::Get()->SubmitFrame();
 				Renderer::Get()->Flush();
 			}
+		}
+		// The level is drawn into a texture with half as many rows, and that fills the target.
+		void DrawSmall()
+		{
+			m_pSmallColor = RHI::GetDevice()->CreateTexture(RHI::TextureDesc::RenderTarget("Small Color", Size / 2, Size / 2, Format::RGBA8_UNORM));
+			m_pSmallDepth = RHI::GetDevice()->CreateTexture(RHI::TextureDesc::ReadableDepthStencil("Small Depth", Size / 2, Size / 2, Format::D32_FLOAT));
 		}
 		// The uploads and the ray tracing structures are ready after some frames.
 		void Prepare() { Draw(0.f, 4); }
@@ -413,7 +432,7 @@ namespace
 		Level m_Level;
 		LayerId m_Layer = InvalidLayerId;
 		SceneRenderer m_Renderer;
-		RHI::Ref<RHI::Texture> m_pColor, m_pDepth;
+		RHI::Ref<RHI::Texture> m_pColor, m_pDepth, m_pSmallColor, m_pSmallDepth;
 		RHI::Ref<RHI::Buffer> m_pReadback;
 	};
 }
@@ -547,6 +566,32 @@ TEST_CASE("A game draws the meshes with its own post process", "[gpu][PostProces
 		CHECK(scene.At(4.6f, 0.f) == glm::ivec3(0, 255, 255));
 	}
 	PostProcesses::Reset();
+	Renderer::Get()->Release();
+	CHECK(errors.GetCount() == 0);
+}
+
+TEST_CASE("A level can have fewer pixels than its target", "[gpu][Lighting][renderer]")
+{
+	REQUIRE_TEST_DEVICE(pDevice);
+	Test::ErrorLogCounter errors;
+	Renderer::Get()->Init(RendererDesc{});
+	{
+		// A white plane in the upper left, on the clear color.
+		LitScene scene(pDevice);
+		scene.GetLighting().ambientIntensity = 1.f;
+		scene.AddMesh("@Plane", glm::vec3(-2.5f, 0.f, -2.5f), glm::vec3(5.f, 1.f, 5.f));
+		scene.Prepare();
+		const glm::ivec3 plane = scene.At(-2.5f, -2.5f);
+		CHECK(plane != glm::ivec3(0, 255, 255));
+
+		scene.DrawSmall();
+		scene.Prepare();
+		CHECK(scene.At(-2.5f, -2.5f) == plane);
+		CHECK(scene.At(-4.8f, -4.8f) == plane);
+		CHECK(scene.At(2.5f, -2.5f) == glm::ivec3(0, 255, 255));
+		CHECK(scene.At(-2.5f, 2.5f) == glm::ivec3(0, 255, 255));
+		CHECK(scene.At(4.8f, 4.8f) == glm::ivec3(0, 255, 255));
+	}
 	Renderer::Get()->Release();
 	CHECK(errors.GetCount() == 0);
 }

@@ -14,7 +14,7 @@ using namespace RS;
 RSE::ProjectSettings RSE::ProjectSettings::Of(const Project& project)
 {
 	return { project.name, project.company, project.icon, project.startLevel, (int)project.window.width, (int)project.window.height,
-		project.window.fullscreen, project.window.borderless, project.window.vsync };
+		project.window.fullscreen, project.window.borderless, project.window.vsync, (int)project.window.maxRenderHeight };
 }
 
 void RSE::ProjectSettings::WriteTo(Project& project) const
@@ -24,7 +24,7 @@ void RSE::ProjectSettings::WriteTo(Project& project) const
 	project.company = company;
 	project.icon = icon;
 	project.startLevel = startLevel;
-	project.window = { size(width), size(height), fullscreen, borderless, vsync };
+	project.window = { size(width), size(height), fullscreen, borderless, vsync, maxRenderHeight > 0 ? size(maxRenderHeight) : 0 };
 }
 
 const ComponentInfo& RSE::ProjectSettings::GetInfo()
@@ -46,7 +46,9 @@ const ComponentInfo& RSE::ProjectSettings::GetInfo()
 				.Field("Height", &ProjectSettings::height).Range(MinSize, MaxSize)
 				.Field("Full Screen", &ProjectSettings::fullscreen).Tooltip("The game starts in full screen. The player can change it with F11.")
 				.Field("Borderless", &ProjectSettings::borderless).Tooltip("Full screen is a window that covers the screen: switching to other programs is faster.")
-				.Field("V-Sync", &ProjectSettings::vsync).Tooltip("Show a new picture only when the screen is ready for it. Without it the picture can tear.");
+				.Field("V-Sync", &ProjectSettings::vsync).Tooltip("Show a new picture only when the screen is ready for it. Without it the picture can tear.")
+				.Field("Max Render Height", &ProjectSettings::maxRenderHeight).Range(0.f, MaxSize)
+					.Tooltip("The level is drawn with no more rows of pixels than this, and stretched to the window. The UI stays sharp.\nFor a game that costs too much in large windows. 0: always all.");
 			return info;
 		}();
 	return s_Info;

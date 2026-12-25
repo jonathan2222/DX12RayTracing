@@ -1,0 +1,46 @@
+// Draws a picture over the whole target, whatever its size (SceneTarget::pPicture in Scene/SceneRenderer.h).
+
+bindings StretchBindings
+{
+    Texture2D<float4> picture;
+}
+
+struct VSOut
+{
+    float4 position : SV_POSITION;
+    float2 uv : TEXCOORD0;
+};
+
+VSOut VertexMain(uint vertexId : SV_VertexID)
+{
+    // One triangle that covers the target.
+    VSOut output;
+    output.uv = float2((vertexId << 1) & 2, vertexId & 2);
+    output.position = float4(output.uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+    return output;
+}
+
+// Catmull-Rom: thin lines stay sharper than with a linear filter. The corners add almost nothing and are left out.
+float4 PixelMain(VSOut input) : SV_TARGET
+{
+    float2 size;
+    picture.GetDimensions(size.x, size.y);
+    const float2 position = input.uv * size;
+    const float2 center = floor(position - 0.5) + 0.5;
+    const float2 f = position - center;
+    const float2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+    const float2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    const float2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+    const float2 w3 = f * f * (-0.5 + 0.5 * f);
+    const float2 w12 = w1 + w2;
+    const float2 before = (center - 1.0) / size;
+    const float2 middle = (center + w2 / w12) / size;
+    const float2 after = (center + 2.0) / size;
+
+    float4 sum = float4(picture.SampleLevel(LinearClampSampler, middle, 0.0).rgb, 1.0) * w12.x * w12.y;
+    sum += float4(picture.SampleLevel(LinearClampSampler, float2(middle.x, before.y), 0.0).rgb, 1.0) * w12.x * w0.y;
+    sum += float4(picture.SampleLevel(LinearClampSampler, float2(middle.x, after.y), 0.0).rgb, 1.0) * w12.x * w3.y;
+    sum += float4(picture.SampleLevel(LinearClampSampler, float2(before.x, middle.y), 0.0).rgb, 1.0) * w0.x * w12.y;
+    sum += float4(picture.SampleLevel(LinearClampSampler, float2(after.x, middle.y), 0.0).rgb, 1.0) * w3.x * w12.y;
+    return float4(saturate(sum.rgb / sum.a), 1.0);
+}

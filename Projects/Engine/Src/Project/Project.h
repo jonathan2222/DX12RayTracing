@@ -12,7 +12,8 @@
 			"startLevel": "Main.level.json",// In the Levels folder of the assets. Default: none.
 			"company": "Me",				// Names the player's folder (PackagedGame::GetUserFolder). Default: none.
 			"icon": "Icon.png",				// A texture. Default: none.
-			"window": { "width": 1920, "height": 1080, "fullscreen": false, "borderless": false, "vsync": true }
+			"window": { "width": 1920, "height": 1080, "fullscreen": false, "borderless": false, "vsync": true,
+						"maxRenderHeight": 0 }
 		}
 
 	Unknown fields are ignored. The editor and the game's executable open the project given with "-project <file>", or their
@@ -51,6 +52,7 @@ namespace RS
 			bool	fullscreen = false;
 			bool	borderless = false;		// Full screen is a window without borders.
 			bool	vsync = true;
+			uint32	maxRenderHeight = 0;	// The level is drawn with no more rows than this, and stretched to the window. 0: with all.
 
 			bool operator==(const Window&) const = default;
 		};

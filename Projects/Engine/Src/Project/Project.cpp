@@ -103,6 +103,8 @@ namespace RS
 				window.fullscreen = ReadBool(*it, "fullscreen", window.fullscreen);
 				window.borderless = ReadBool(*it, "borderless", window.borderless);
 				window.vsync = ReadBool(*it, "vsync", window.vsync);
+				if (it->value("maxRenderHeight", nlohmann::json(0)) != 0)
+					window.maxRenderHeight = ReadSize(*it, "maxRenderHeight", 0);
 			}
 			return project;
 		}
@@ -153,6 +155,8 @@ namespace RS
 			target["fullscreen"] = window.fullscreen;
 			target["borderless"] = window.borderless;
 			target["vsync"] = window.vsync;
+			if (window.maxRenderHeight != 0 || target.contains("maxRenderHeight"))
+				target["maxRenderHeight"] = window.maxRenderHeight;
 		}
 		std::string error;
 		return LevelSerializer::WriteTextFile(document.dump(1, '\t') + '\n', filePath, &error) || fail(error);

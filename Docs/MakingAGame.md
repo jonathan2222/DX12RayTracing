@@ -128,6 +128,7 @@ Rules to remember:
 | Characters that move | The Animator component, and `AnimationSystem::Play` (see below) | None: see `Sandbox.level.json` of the engine |
 | Bodies that fall and collide | Rigid Body and Collider components | None: see [the plan](Plans/10-physics.md) |
 | A character that walks, with walls, steps and slopes | `PhysicsSystem::GetWorld(context).MoveCharacter(shape, position, velocity, deltaTime)` each frame | None: see the comment in `Physics/PhysicsWorld.h` |
+| Characters that find a way around things | `NavigationGrid`: `Build` once the level has started, then `FindPath` | None: see the comment in `Physics/NavigationGrid.h` |
 | A look of its own for the whole picture | The Post Process component, with a shader in the game's `Shaders` | None: see `Scene/PostProcess.h` |
 | A screenshot | `Renderer::Get()->RequestScreenshot(path, done)`, or `renderer.screenshot` in the [remote control](EngineMCP.md) | None |
 
@@ -171,7 +172,7 @@ if (AnimationSystem::IsFinished(context, soldier, 1)) ...
 
 ## 7. Give it to others
 
-1. **File > Project Settings:** the name, your company, an icon, the start level and the window.
+1. **File > Project Settings:** the name, your company, an icon, the start level and the window. If the game is too slow in large windows, set a Max Render Height: the level is drawn with fewer pixels, and the UI stays sharp.
 2. **File > Build Game,** then **Build**. It takes some minutes the first time.
 3. Press **Run** to try it, and **Show in Explorer** to find the folder. Give away the whole folder.
 

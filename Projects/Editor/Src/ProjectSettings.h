@@ -24,6 +24,7 @@ namespace RSE
 		bool		fullscreen = false;
 		bool		borderless = false;
 		bool		vsync = false;
+		int			maxRenderHeight = 0;
 
 		bool operator==(const ProjectSettings&) const = default;
 

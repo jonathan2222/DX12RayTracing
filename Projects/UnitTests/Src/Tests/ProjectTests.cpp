@@ -71,6 +71,16 @@ TEST_CASE("Project files", "[Project]")
 	CHECK(project->module.empty());
 	CHECK(project->assetFolder == root + "Assets/");
 	CHECK(project->startLevel.empty());
+	CHECK(project->window.maxRenderHeight == 0);
+
+	project = Project::Load(folder.Write("Height.rsproject", R"({"format":"RSProject","version":1,"window":{"maxRenderHeight":720}})"));
+	REQUIRE(project);
+	CHECK(project->window.maxRenderHeight == 720);
+	project->window.maxRenderHeight = 540;
+	REQUIRE(project->Save());
+	project = Project::Load(project->filePath);
+	REQUIRE(project);
+	CHECK(project->window.maxRenderHeight == 540);
 
 	project = Project::Load(folder.Write("Outside.rsproject", R"({"format":"RSProject","version":1,"assets":"../Shared/"})"));
 	REQUIRE(project);

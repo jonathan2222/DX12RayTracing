@@ -874,14 +874,17 @@ namespace RS
 		class QueryBodyFilter final : public JPH::BodyFilter
 		{
 		public:
-			QueryBodyFilter(const std::vector<std::unique_ptr<Body>>& bodies, ECS::Entity ignore) : m_Bodies(bodies), m_Ignore(ignore) {}
+			QueryBodyFilter(const std::vector<std::unique_ptr<Body>>& bodies, const PhysicsFilter& filter)
+				: m_Bodies(bodies), m_Ignore(filter.ignore), m_StaticOnly(filter.staticOnly) {}
 			virtual bool ShouldCollideLocked(const JPH::Body& body) const override
 			{
-				return m_Ignore.IsNull() || m_Bodies[(size_t)body.GetUserData()]->entity != m_Ignore;
+				const Body& other = *m_Bodies[(size_t)body.GetUserData()];
+				return (m_Ignore.IsNull() || other.entity != m_Ignore) && (!m_StaticOnly || other.kind == BodyKind::Static);
 			}
 		private:
 			const std::vector<std::unique_ptr<Body>>& m_Bodies;
 			ECS::Entity m_Ignore;
+			bool m_StaticOnly;
 		};
 	}
 
@@ -978,7 +981,7 @@ namespace RS
 		JPH::RayCastSettings settings;
 		settings.mTreatConvexAsSolid = false;
 		JPH::ClosestHitPerBodyCollisionCollector<JPH::CastRayCollector> collector;
-		m_pImpl->system.GetNarrowPhaseQueryNoLock().CastRay(ray, settings, collector, {}, QueryLayerFilter(filter), QueryBodyFilter(m_pImpl->bodies, filter.ignore));
+		m_pImpl->system.GetNarrowPhaseQueryNoLock().CastRay(ray, settings, collector, {}, QueryLayerFilter(filter), QueryBodyFilter(m_pImpl->bodies, filter));
 		collector.Sort();
 		for (const JPH::RayCastResult& result : collector.mHits)
 		{
@@ -1007,7 +1010,7 @@ namespace RS
 		{
 			JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
 			system.GetNarrowPhaseQueryNoLock().CollideShape(&shape, JPH::Vec3::sReplicate(1.f), JPH::RMat44::sRotationTranslation(ToJolt(pose.rotation), ToJolt(pose.position)),
-				JPH::CollideShapeSettings(), ToJolt(pose.position), collector, {}, QueryLayerFilter(filter), QueryBodyFilter(bodies, filter.ignore));
+				JPH::CollideShapeSettings(), ToJolt(pose.position), collector, {}, QueryLayerFilter(filter), QueryBodyFilter(bodies, filter));
 			std::map<uint64, ECS::Entity> found; // In order, each once.
 			for (const JPH::CollideShapeResult& result : collector.mHits)
 			{
@@ -1058,7 +1061,7 @@ namespace RS
 		settings.mMaxStrength = 0.f; // It pushes nothing.
 
 		const QueryLayerFilter layers(filter);
-		const QueryBodyFilter bodies(m_pImpl->bodies, filter.ignore);
+		const QueryBodyFilter bodies(m_pImpl->bodies, filter);
 		JPH::PhysicsSystem& system = m_pImpl->system;
 		JPH::TempAllocator& allocator = m_pImpl->tempAllocator;
 		const JPH::Ref<JPH::CharacterVirtual> pCharacter = new JPH::CharacterVirtual(&settings, ToJolt(position), JPH::Quat::sIdentity(), 0, &system);

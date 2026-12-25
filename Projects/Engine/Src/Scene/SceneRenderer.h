@@ -30,6 +30,8 @@ namespace RS
 												// Post processes need TextureUsage::ShaderResource.
 		std::optional<UIView>		ui;			// None: the UI is not drawn.
 		bool						drawLevel = true;	// False: only the clear color and the UI.
+		RHI::Ref<RHI::Texture>		pPicture;	// Without drawLevel: fills the target instead of the clear color. It may be the color
+												// of an earlier target of the same call that is smaller, so the level costs less than the UI is sharp.
 		std::optional<SceneGrid>	grid;		// Needs a view.
 	};
 
@@ -67,6 +69,7 @@ namespace RS
 	private:
 		// Makes the pipelines of the post processes if they changed.
 		void UpdatePostProcesses();
+		void InitStretch();
 		// Null if the level has none.
 		RHI::Ref<RHI::GraphicsPipeline> FindPostProcess(const Level& level, const PostProcessComponent*& pOutComponent) const;
 
@@ -78,6 +81,7 @@ namespace RS
 		Format			m_ColorFormat = Format::UNKNOWN;
 		Format			m_DepthFormat = Format::UNKNOWN;
 		RHI::Ref<RHI::GraphicsPipeline> m_pTonemapPipeline;
+		RHI::Ref<RHI::GraphicsPipeline> m_pStretchPipeline;	// Of SceneTarget::pPicture. Made when it is used first.
 		std::unordered_map<std::string, RHI::Ref<RHI::GraphicsPipeline>> m_PostProcesses;	// By the name of the effect.
 		uint32			m_PostProcessVersion = 0;	// PostProcesses::GetVersion of m_PostProcesses.
 	};

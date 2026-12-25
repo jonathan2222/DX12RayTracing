@@ -7,6 +7,7 @@
 #include "Core/Remote/RemoteControl.h"
 #include "Physics/ColliderGeometry.h"
 #include "Physics/CollisionLayers.h"
+#include "Physics/NavigationGrid.h"
 #include "Physics/PhysicsSystem.h"
 #include "Scene/Camera.h"
 #include "Scene/ComponentReflection.h"
@@ -655,7 +656,7 @@ TEST_CASE_METHOD(PhysicsFixture, "Physics: characters walk", "[physics]")
 	const CharacterMove standing = walk({ { 0.f, 1.f, 0.f } }, {}, 60);
 	CHECK(standing.isGrounded);
 	CHECK(standing.ground == ground);
-	IsNear(standing.position, { 0.f, 0.f, 0.f }, 0.04f);
+	CHECK(IsNear(standing.position, { 0.f, 0.f, 0.f }, 0.04f));
 
 	// In front of a wall it stops, and goes along it.
 	const CharacterMove atWall = walk(standing, { 3.f, 0.f, 1.f }, 180);
@@ -685,6 +686,76 @@ TEST_CASE_METHOD(PhysicsFixture, "Physics: characters walk", "[physics]")
 	CHECK_FALSE(jump.isGrounded);
 	CHECK(jump.position.y > 0.05f);
 	CHECK_FALSE(walk(standing, {}, 30, { .ignore = ground }).isGrounded);
+}
+
+TEST_CASE_METHOD(PhysicsFixture, "Physics: finding a way", "[physics][navigation]")
+{
+	AddGround();
+	const auto addBox = [&](const char* name, const glm::vec3& position, const glm::vec3& size)
+		{
+			const ECS::Entity box = Add(name, position);
+			registry.Get<TransformComponent>(box).scale = size;
+			return box;
+		};
+	// A wall with a gap at Z = 6, a low step in it, and a room without a door.
+	addBox("Wall 1", { 0.f, 1.f, -3.f }, { 0.5f, 2.f, 16.f });
+	addBox("Wall 2", { 0.f, 1.f, 9.f }, { 0.5f, 2.f, 4.f });
+	addBox("Step", { 0.f, 0.1f, 6.f }, { 1.f, 0.2f, 1.8f });
+	addBox("Room 1", { 7.f, 1.f, -6.f }, { 4.f, 2.f, 0.5f });
+	addBox("Room 2", { 7.f, 1.f, -10.f }, { 4.f, 2.f, 0.5f });
+	addBox("Room 3", { 5.f, 1.f, -8.f }, { 0.5f, 2.f, 4.f });
+	addBox("Room 4", { 9.f, 1.f, -8.f }, { 0.5f, 2.f, 4.f });
+	addBox("Crate", { -6.f, 0.5f, 0.f }, { 1.f, 1.f, 1.f });
+	const ECS::Entity moving = AddDynamic("Moving", { -3.f, 0.5f, 4.f });
+	Run(1);
+	CHECK(World().Raycast({ -3.f, 5.f, 4.f }, { 0.f, -1.f, 0.f }, 10.f)->entity == moving);
+	CHECK(World().Raycast({ -3.f, 5.f, 4.f }, { 0.f, -1.f, 0.f }, 10.f, { .staticOnly = true })->entity != moving);
+
+	NavigationGrid grid;
+	CHECK(grid.FindPath({}, { 1.f, 0.f, 0.f }).empty());
+	grid.Build(World(), { .size = { 22.f, 10.f, 22.f } });
+	CHECK(grid.IsWalkable({ -3.f, 0.f, 4.f })); // What moves is not in it.
+	CHECK_FALSE(grid.CanWalkStraight({ -1.f, 0.f, 0.f }, { 0.f, 0.f, 0.f })); // The top of the wall is a place of its own.
+	CHECK_FALSE(grid.IsWalkable({ -6.f, 1.f, 0.f }));
+	CHECK_FALSE(grid.IsWalkable({ 50.f, 0.f, 0.f }));
+
+	// Nothing is in the way.
+	const glm::vec3 start(-3.f, 0.f, -4.f);
+	CHECK(grid.CanWalkStraight(start, { -3.f, 0.f, 5.f }));
+	CHECK(grid.FindPath(start, { -3.f, 0.f, 5.f }).size() == 1);
+
+	// Through the gap: who follows the way gets there.
+	const glm::vec3 goal(3.f, 0.f, -3.f);
+	CHECK_FALSE(grid.CanWalkStraight(start, goal));
+	const std::vector<glm::vec3> path = grid.FindPath(start, goal);
+	REQUIRE(path.size() >= 3);
+	CHECK(path.size() < 10);
+	CHECK(IsNear(path.back(), goal, 0.1f));
+	CharacterMove move{ start };
+	size_t next = 0;
+	for (int i = 0; i < 1200 && next < path.size(); ++i)
+	{
+		glm::vec3 to = path[next] - move.position;
+		to.y = 0.f;
+		if (glm::length(to) < 0.2f)
+		{
+			++next;
+			continue;
+		}
+		move = World().MoveCharacter({}, move.position, glm::normalize(to) * 3.f - glm::vec3(0.f, 1.f, 0.f), s_Step, { .ignore = moving });
+	}
+	CHECK(next == path.size());
+
+	// No way into the room, but one to its wall.
+	const glm::vec3 room(7.f, 0.f, -8.f);
+	CHECK(grid.IsWalkable(room));
+	CHECK(grid.FindPath(start, room, 1.f).empty());
+	const std::optional<glm::vec3> outside = grid.FindNearest(room, 4.f, &start);
+	REQUIRE(outside);
+	CHECK_FALSE(grid.FindPath(start, *outside).empty());
+	CHECK_FALSE(grid.FindNearest({ -6.f, 0.f, 0.f }, 0.1f)); // The crate is too small.
+	REQUIRE(grid.FindNearest({ -6.f, 0.f, 0.f }, 2.f));
+	CHECK(grid.IsWalkable(*grid.FindNearest({ -6.f, 0.f, 0.f }, 2.f)));
 }
 
 TEST_CASE_METHOD(PhysicsFixture, "Physics: collision layers", "[physics]")

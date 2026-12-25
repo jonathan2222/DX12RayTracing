@@ -112,6 +112,7 @@ namespace
 		SceneRenderer			m_SceneRenderer;
 		RHI::Ref<RHI::Texture>	m_pColorTarget;
 		RHI::Ref<RHI::Texture>	m_pDepthTarget;
+		RHI::Ref<RHI::Texture>	m_pSmallTarget;		// The level, if it has fewer pixels than the window.
 		bool					m_HasCamera = true;
 	};
 
@@ -135,6 +136,7 @@ namespace
 		m_SceneRenderer.Release();
 		m_pColorTarget.reset();
 		m_pDepthTarget.reset();
+		m_pSmallTarget.reset();
 	}
 
 	void GameApp::Tick(const FrameStats& frameStats)
@@ -162,8 +164,13 @@ namespace
 		if (!m_pColorTarget || m_pColorTarget->GetWidth() != width || m_pColorTarget->GetHeight() != height)
 		{
 			m_pColorTarget = RHI::GetDevice()->CreateTexture(RHI::TextureDesc::RenderTarget("Game Color", width, height, ColorFormat));
-			m_pDepthTarget = RHI::GetDevice()->CreateTexture(RHI::TextureDesc::ReadableDepthStencil("Game Depth", width, height, DepthFormat, 0.f));
-			if (!m_pColorTarget || !m_pDepthTarget)
+			const uint32 maxHeight = Project::GetActive() ? Project::GetActive()->window.maxRenderHeight : 0;
+			const bool isSmall = maxHeight > 0 && maxHeight < height;
+			const uint32 levelHeight = isSmall ? maxHeight : height;
+			const uint32 levelWidth = isSmall ? std::max(1u, (uint32)((uint64)width * maxHeight / height)) : width;
+			m_pSmallTarget = isSmall ? RHI::GetDevice()->CreateTexture(RHI::TextureDesc::RenderTarget("Game Level Color", levelWidth, levelHeight, ColorFormat)) : nullptr;
+			m_pDepthTarget = RHI::GetDevice()->CreateTexture(RHI::TextureDesc::ReadableDepthStencil("Game Depth", levelWidth, levelHeight, DepthFormat, 0.f));
+			if (!m_pColorTarget || !m_pDepthTarget || (isSmall && !m_pSmallTarget))
 				RS_LOG_ERROR("Failed to create the game's render targets ({}x{}).", width, height);
 		}
 		if (!m_pColorTarget)
@@ -181,7 +188,21 @@ namespace
 			RS_LOG_WARNING("The level '{}' has no active camera, so nothing is drawn.", pLevel->GetName());
 		m_HasCamera = !pLevel || target.view.has_value();
 
-		m_SceneRenderer.Render(Renderer::Get()->GetGraph(), pLevel, { target });
+		if (m_pSmallTarget && target.view)
+		{
+			// The UI goes over it with all pixels.
+			SceneTarget window;
+			window.name = "Game Window";
+			window.pColor = m_pColorTarget;
+			window.ui = target.ui;
+			window.drawLevel = false;
+			window.pPicture = m_pSmallTarget;
+			target.pColor = m_pSmallTarget;
+			target.ui.reset();
+			m_SceneRenderer.Render(Renderer::Get()->GetGraph(), pLevel, { target, window });
+		}
+		else
+			m_SceneRenderer.Render(Renderer::Get()->GetGraph(), pLevel, { target });
 		Renderer::Get()->Present(m_pColorTarget);
 	}
 

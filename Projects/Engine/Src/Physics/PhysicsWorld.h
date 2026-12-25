@@ -45,6 +45,7 @@ namespace RS
 		uint32			layers = CollisionLayers::AllMask;	// CollisionLayers::GetMask({ "Ground", "Enemy" }).
 		bool			triggers = false;					// Also triggers.
 		ECS::Entity		ignore;								// A body.
+		bool			staticOnly = false;					// Only bodies that never move.
 	};
 
 	struct RaycastHit
