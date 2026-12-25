@@ -204,7 +204,8 @@ namespace RS
 		current.skeletonJoints = current.pClip->FindJoints(*state.pSkeleton);
 		current.speed = params.speed;
 		current.loop = params.loop;
-		current.time = animator.speed * params.speed < 0.f ? current.pClip->length : 0.f;
+		const float skipped = glm::clamp(params.time, 0.f, current.pClip->length);
+		current.time = animator.speed * params.speed < 0.f ? current.pClip->length - skipped : skipped;
 		current.isRunning = true;
 		return true;
 	}

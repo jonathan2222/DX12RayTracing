@@ -151,6 +151,9 @@ The cyan lines on a selected character are its joints. Without code it plays its
 
 // In Update. Playing what plays already does nothing, so it can be called every time.
 AnimationSystem::Play(context, soldier, isMoving ? "Walk_PortArms" : "Idle_PortArms", { .fade = 0.2f });
+
+// Go on with the same movement in another version of it.
+AnimationSystem::Play(context, rifle, "Aim_Shoot", { .fade = 0.1f, .loop = false, .time = secondsSinceTheShot });
 ```
 
 **Only a part of the body.** Choose a joint under **Layers**, such as `spine_01`. That joint and all below it become layer 1, which plays over the rest of the body: the soldier aims or reloads while the legs walk on.

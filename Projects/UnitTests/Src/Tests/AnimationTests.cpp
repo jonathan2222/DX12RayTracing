@@ -462,6 +462,19 @@ TEST_CASE("Animators play animations", "[animation]")
 		scene.level.Update(3.f);
 		CHECK(scene.GetX() == Catch::Approx(0.f));
 		CHECK(scene.IsFinished());
+
+		// From somewhere in the middle.
+		CHECK(scene.Play("Move", { .loop = false, .restart = true, .time = 0.5f }));
+		scene.level.Update(0.f);
+		CHECK(scene.GetX() == Catch::Approx(1.f));
+		scene.level.Update(1.f);
+		CHECK(scene.GetX() == Catch::Approx(3.f));
+		CHECK(scene.Play("Move", { .loop = false, .speed = -1.f, .restart = true, .time = 0.5f }));
+		scene.level.Update(0.f);
+		CHECK(scene.GetX() == Catch::Approx(3.f));
+		CHECK(scene.Play("Move", { .loop = false, .restart = true, .time = 9.f }));
+		scene.level.Update(0.f);
+		CHECK(scene.GetX() == Catch::Approx(4.f));
 	}
 
 	SECTION("Games choose what plays")

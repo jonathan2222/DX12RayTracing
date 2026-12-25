@@ -20,6 +20,7 @@ namespace RS
 		bool	loop = true;		// Else layer 0 stays in the last pose, and other layers fade out again, in the time of 'fade'.
 		float	speed = 1.f;		// Multiplied with that of the Animator. Below 0: from the end to the start.
 		bool	restart = false;	// Also if it is the one that plays.
+		float	time = 0.f;			// Seconds in the animation that it leaves out. Backwards, they are those at its end.
 	};
 
 	struct AnimationStopParams
