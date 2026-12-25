@@ -1,5 +1,7 @@
 # Runestone Engine
 
+<img src="Assets/Editor/Logo.png" alt="The Runestone logo: a stone with a glowing rune" width="640">
+
 A game engine for Windows, written in C++20 with DirectX 12. It has an editor, ray-traced shadows, physics, audio and game UI, and it packages finished games. It began as a sandbox project for me to learn about DirectX 12.
 
 The `RS` prefix in the code stands for **R**une**s**tone.

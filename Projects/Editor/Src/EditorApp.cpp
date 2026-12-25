@@ -3,6 +3,7 @@
 
 #include "RSEngine.h"
 #include "Editor.h"
+#include "EditorStyle.h"
 #include "Core/CorePlatform.h"
 #include "Project/Project.h"
 
@@ -37,6 +38,7 @@ int RSE::RunEditor(int argc, char* argv[], const EditorAppDesc& desc)
     displayDesc.Title = pProject ? pProject->name + " - Editor" : "Editor";
     displayDesc.LoadFromConfig();
     RS::Display::Get()->Init(displayDesc);
+    RSE::EditorStyle::ApplyToTitleBar();
     RS::Input::Get()->Init();
 
     RS::ImGuiRenderer::Get()->additionalResizeFunction = [](uint32 width, uint32 height) { RSE::Editor::Get()->Resize(width, height); };
@@ -66,6 +68,7 @@ int RSE::RunEditor(int argc, char* argv[], const EditorAppDesc& desc)
         });
 
     pEngineLoop->Init(); // Creates the graphics device.
+    RSE::EditorStyle::LoadIcons();
     RS::ImGuiRenderer::Get()->Init();
 
     // The window layout belongs to the project. ImGui keeps only the pointer, and reads the file in the first frame.
@@ -85,6 +88,7 @@ int RSE::RunEditor(int argc, char* argv[], const EditorAppDesc& desc)
 
     RS::Display::Get()->RemoveOnSizeChangeCallback("EngineLoop SizeChangeCallback");
     RSE::Editor::Get()->Release();
+    RSE::EditorStyle::Release();
     RS::ImGuiRenderer::Get()->Release();
     pEngineLoop->Release();
 

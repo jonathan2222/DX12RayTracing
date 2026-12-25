@@ -478,7 +478,7 @@ namespace
 		std::optional<std::string> dropped = list.element.type == FieldType::Asset ? RSE::AssetWidgets::DropTarget(list.element.assetKind) : std::nullopt;
 		ImGui::SameLine();
 		ImGui::SetCursorPosX(buttonX);
-		const bool add = ImGui::Button(ICON_FA_PLUS, ImVec2(buttonSize, 0));
+		const bool add = ImGui::Button(ICON_FA_CIRCLE_PLUS, ImVec2(buttonSize, 0));
 		if (list.element.type == FieldType::Asset && !dropped)
 			dropped = RSE::AssetWidgets::DropTarget(list.element.assetKind);
 		ImGui::SetItemTooltip(list.element.type == FieldType::Asset ? "Add an element, or drag one here from the Assets window" : "Add an element");

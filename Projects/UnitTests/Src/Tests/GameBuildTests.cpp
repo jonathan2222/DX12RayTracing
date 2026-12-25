@@ -3,6 +3,7 @@
 #include "TestEnvironment.h"
 #include "Assets/AssetFiles.h"
 #include "Core/AppIcon.h"
+#include "Core/ImageScaling.h"
 #include "Core/CorePlatform.h"
 #include "Core/Process.h"
 #include "Graphics/RHI/ShaderPack.h"
@@ -347,6 +348,14 @@ TEST_CASE("Icons", "[Build]")
 		CHECK(pixel(0.2f, 0.05f)[3] == 0); // The border.
 	}
 	CHECK(AppIcon::MakeImages(nullptr, 0, 0).empty());
+
+	// One that keeps its proportions fills the new size.
+	const std::vector<uint8> small = ScaleImage(pixels.data(), 200, 100, 20, 10);
+	REQUIRE(small.size() == 20 * 10 * 4);
+	CHECK(small[0] == 255);
+	CHECK(small[3] == 255);
+	CHECK(small[19 * 4 + 3] == 0);
+	CHECK(ScaleImage(nullptr, 0, 0, 2, 2) == std::vector<uint8>(16, 0));
 
 	// This test's own executable, as a file that is one.
 	BuildScope scope;

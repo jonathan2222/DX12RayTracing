@@ -156,7 +156,7 @@ void RSE::PhysicsWindow::DrawLayers(std::vector<CollisionLayer>& layers)
 	}
 
 	ImGui::BeginDisabled(count >= CollisionLayers::MaxCount);
-	if (ImGui::Button(ICON_FA_PLUS " Layer"))
+	if (ImGui::Button(ICON_FA_CIRCLE_PLUS " Layer"))
 	{
 		std::string name = "Layer";
 		for (int number = 2; HasLayer(layers, name); ++number)

@@ -71,6 +71,19 @@ namespace RS
 
 		ImTextureID GetImTextureID(const RHI::Ref<RHI::Texture>& pTexture);
 
+		// A picture in the place of an icon of the icon font, in its own colors: it follows only the alpha of the text.
+		struct IconPicture
+		{
+			ImWchar				icon = 0;
+			uint32				width = 0;
+			uint32				height = 0;
+			std::vector<uint8>	pixels;		// RGBA. Larger than it is shown, so it is sharp in large windows too.
+		};
+		// Before Init.
+		void SetIconPictures(std::vector<IconPicture> pictures) { m_IconPictures = std::move(pictures); }
+		// Before Init. The other icons go from one color to the other, multiplied with the color of the text.
+		void SetIconColors(const glm::vec3& top, const glm::vec3& bottom) { m_IconColorTop = top; m_IconColorBottom = bottom; }
+
 		std::function<void(uint32, uint32)> additionalResizeFunction;
 
 	private:
@@ -85,6 +98,7 @@ namespace RS
 		void ReScale(uint32 width, uint32 height);
 
 		bool CreatePipeline(Format targetFormat);
+		void BuildFont(ImFont* pFont);
 		void CreateFontsTexture();
 		void SetupRenderState(const FrameData& frame, RHI::CommandContext& context);
 
@@ -98,6 +112,11 @@ namespace RS
 		uint32									m_OldHeight = 0;
 
 		ImGuiConfigFlags						m_ImGuiConfigFlags = 0;
+
+		std::vector<IconPicture>				m_IconPictures;
+		std::vector<int>						m_IconPictureRects;		// In the font atlas, as m_IconPictures.
+		glm::vec3								m_IconColorTop = glm::vec3(1.f);
+		glm::vec3								m_IconColorBottom = glm::vec3(1.f);
 
 		// Render thread only (created when first drawn, released in Release).
 		RHI::Ref<RHI::Shader>					m_pShader;

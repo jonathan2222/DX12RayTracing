@@ -3,9 +3,8 @@
 
 #include "Assets/AssetLibrary.h"
 #include "Core/CorePlatform.h"
+#include "Core/ImageScaling.h"
 
-#include <algorithm>
-#include <cmath>
 #include <filesystem>
 
 namespace RS::AppIcon
@@ -74,44 +73,7 @@ namespace RS::AppIcon
 			return images;
 		for (const uint32 size : Sizes)
 		{
-			Image& image = images.emplace_back();
-			image.size = size;
-			image.pixels.resize(size_t(size) * size * 4, 0);
-			// The picture's pixels in one of the icon's.
-			const float scale = (float)std::max(width, height) / (float)size;
-			const float left = ((float)width - scale * (float)size) * 0.5f;
-			const float top = ((float)height - scale * (float)size) * 0.5f;
-			for (uint32 y = 0; y < size; ++y)
-			{
-				for (uint32 x = 0; x < size; ++x)
-				{
-					// The mean of what is below the pixel. Colors count as much as they are visible.
-					const float x0 = left + scale * (float)x, x1 = x0 + scale;
-					const float y0 = top + scale * (float)y, y1 = y0 + scale;
-					float sum[4] = {};
-					for (int sy = std::max(0, (int)std::floor(y0)); sy < std::min((int)height, (int)std::ceil(y1)); ++sy)
-					{
-						const float coverY = std::min(y1, (float)sy + 1.f) - std::max(y0, (float)sy);
-						for (int sx = std::max(0, (int)std::floor(x0)); sx < std::min((int)width, (int)std::ceil(x1)); ++sx)
-						{
-							const float cover = coverY * (std::min(x1, (float)sx + 1.f) - std::max(x0, (float)sx));
-							if (cover <= 0.f)
-								continue;
-							const uint8* pSource = pPixels + (size_t(sy) * width + sx) * 4;
-							const float alpha = cover * (float)pSource[3];
-							for (int channel = 0; channel < 3; ++channel)
-								sum[channel] += alpha * (float)pSource[channel];
-							sum[3] += alpha;
-						}
-					}
-					if (sum[3] <= 0.f)
-						continue;
-					uint8* pTarget = &image.pixels[(size_t(y) * size + x) * 4];
-					for (int channel = 0; channel < 3; ++channel)
-						pTarget[channel] = (uint8)std::clamp(sum[channel] / sum[3] + 0.5f, 0.f, 255.f);
-					pTarget[3] = (uint8)std::clamp(sum[3] / (scale * scale) + 0.5f, 0.f, 255.f);
-				}
-			}
+			images.push_back({ .size = size, .pixels = ScaleImage(pPixels, width, height, size, size) });
 		}
 		return images;
 	}

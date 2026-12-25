@@ -22,7 +22,7 @@ Run them from this folder. In Git Bash: `cmd //c "Tools\\Build.bat Debug"`.
 
 ## Where things are
 - `Projects/Engine/Src/`: the engine, a static library. `ECS/`, `Scene/` (levels, components, prefabs, UI and the level's renderers), `Graphics/RHI/` (the graphics API's interface), `DX12/` (its implementation), `Render/` (render graph, materials, fonts), `Physics/` (Jolt), `Audio/`, `Core/` (loop, input, config, jobs, remote control), `Project/` (game projects, Build Game, New Game).
-- `Projects/Editor/Src/`: the editor (ImGui). `Windows/Canvas.cpp` is the level view.
+- `Projects/Editor/Src/`: the editor (ImGui). `Windows/Canvas.cpp` is the level view. `EditorStyle.cpp` has its colors and icons: use those, and `ICON_FA_CIRCLE_PLUS` for a plus. The pictures in `Assets/Editor/` are made by `Assets/ConceptArt/CutIcons.py`.
 - `Projects/UnitTests/Src/Tests/`: Catch2 tests, also of Game1's rules.
 - `Projects/Games/Game1`: the example game. `Tools/GameTemplate`: what New Game copies.
 - `Assets/Shaders/`: the engine's shaders. `.rshader` is HLSL with bindings from a C++ struct (`Graphics/RHI/RHIShaderBindings.h`).

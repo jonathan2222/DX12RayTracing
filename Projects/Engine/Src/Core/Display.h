@@ -65,6 +65,8 @@ namespace RS
 
 		// Pictures of several sizes: Windows takes the ones that fit.
 		void SetIcon(const std::vector<AppIcon::Image>& images);
+		// Of the title bar and the window's edge. Windows 10 only makes the title bar dark.
+		void SetTitleBarColors(const glm::vec3& background, const glm::vec3& text, const glm::vec3& border);
 
 		void ToggleFullscreen();
 		bool IsFullscreen();

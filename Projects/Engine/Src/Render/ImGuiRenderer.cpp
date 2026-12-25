@@ -4,6 +4,7 @@
 #include "GUI/ImGuiAdapter.h"
 #include "Core/Display.h"
 #include "Core/Console.h"
+#include "Core/ImageScaling.h"
 #include "Graphics/RenderCore.h"
 #include "Profiler/Profiler.h"
 
@@ -304,7 +305,7 @@ void RS::ImGuiRenderer::InternalInit()
 
 	// Default font with the Font Awesome icons merged in.
 	float pixelSize = 13.f;
-	io.Fonts->AddFontDefault();
+	ImFont* pFont = io.Fonts->AddFontDefault();
 	static const ImWchar icons_ranges[] = { ICON_MIN_FA, ICON_MAX_FA, 0 }; // Must stay in scope, it is not copied.
 	ImFontConfig config;
 	config.MergeMode = true;
@@ -314,7 +315,59 @@ void RS::ImGuiRenderer::InternalInit()
 	std::string faSolid900 = Engine::GetDataFilePath(true) + RS_FONT_PATH FONT_ICON_FILE_NAME_FAS;
 	if (!io.Fonts->AddFontFromFileTTF(faSolid900.c_str(), pixelSize, &config, icons_ranges))
 		RS_LOG_ERROR("ImGuiRenderer: could not load the icon font '{}'.", faSolid900);
-	io.Fonts->Build();
+	BuildFont(pFont);
+}
+
+void RS::ImGuiRenderer::BuildFont(ImFont* pFont)
+{
+	// The icon keeps the room it had in the text. The picture is a little larger, and covers a part of the space around it.
+	constexpr float Advance = 13.f, Size = 15.f, Offset = -1.f;
+	ImFontAtlas& atlas = *ImGui::GetIO().Fonts;
+	// The text is scaled with the window, but the pictures have the pixels that are shown.
+	const int pixels = std::max((int)std::lround(Size * m_Scale), 1);
+	m_IconPictureRects.clear();
+	for (const IconPicture& picture : m_IconPictures)
+		m_IconPictureRects.push_back(atlas.AddCustomRectFontGlyph(pFont, picture.icon, pixels, pixels, Advance));
+	atlas.Build();
+
+	unsigned char* pAtlasPixels = nullptr;
+	int width = 0, height = 0;
+	atlas.GetTexDataAsRGBA32(&pAtlasPixels, &width, &height);
+
+	// The icon font's own, also of the icons that get a picture: those are not seen.
+	for (const ImFontGlyph& glyph : pFont->Glyphs)
+	{
+		if (glyph.Codepoint < ICON_MIN_FA || glyph.Codepoint > ICON_MAX_FA || glyph.Y1 <= glyph.Y0)
+			continue;
+		const int x0 = (int)std::lround(glyph.U0 * width), x1 = (int)std::lround(glyph.U1 * width);
+		const int y0 = (int)std::lround(glyph.V0 * height), y1 = (int)std::lround(glyph.V1 * height);
+		for (int y = y0; y < y1; ++y)
+		{
+			const glm::vec3 color = glm::mix(m_IconColorTop, m_IconColorBottom, ((float)(y - y0) + 0.5f) / (float)(y1 - y0)) * 255.f;
+			for (int x = x0; x < x1; ++x)
+			{
+				unsigned char* pPixel = pAtlasPixels + (size_t(y) * width + x) * 4;
+				for (int channel = 0; channel < 3; ++channel)
+					pPixel[channel] = (unsigned char)(color[channel] + 0.5f);
+			}
+		}
+	}
+
+	for (size_t i = 0; i < m_IconPictures.size(); ++i)
+	{
+		const IconPicture& picture = m_IconPictures[i];
+		const ImFontAtlasCustomRect* pRect = atlas.GetCustomRectByIndex(m_IconPictureRects[i]);
+		ImFontGlyph* pGlyph = const_cast<ImFontGlyph*>(pFont->FindGlyphNoFallback(picture.icon));
+		if (!pRect->IsPacked() || !pGlyph)
+			continue;
+		const std::vector<uint8> scaled = ScaleImage(picture.pixels.data(), picture.width, picture.height, (uint32)pixels, (uint32)pixels);
+		for (int y = 0; y < pixels; ++y)
+			std::memcpy(pAtlasPixels + (size_t(pRect->Y + y) * width + pRect->X) * 4, &scaled[size_t(y) * pixels * 4], size_t(pixels) * 4);
+		pGlyph->Colored = true;
+		pGlyph->Visible = true;
+		pGlyph->X0 = pGlyph->Y0 = Offset;
+		pGlyph->X1 = pGlyph->Y1 = Offset + Size;
+	}
 }
 
 void RS::ImGuiRenderer::InternalResize()

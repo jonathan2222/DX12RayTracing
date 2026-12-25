@@ -6,6 +6,9 @@
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
 
+#include <dwmapi.h>
+#pragma comment(lib, "dwmapi.lib")
+
 using namespace RS;
 
 void DisplayDescription::LoadFromConfig()
@@ -176,6 +179,17 @@ void RS::Display::SetIcon(const std::vector<AppIcon::Image>& images)
 	for (const AppIcon::Image& image : images)
 		pictures.push_back({ (int)image.size, (int)image.size, const_cast<unsigned char*>(image.pixels.data()) });
 	glfwSetWindowIcon(m_pWindow, (int)pictures.size(), pictures.empty() ? nullptr : pictures.data());
+}
+
+void RS::Display::SetTitleBarColors(const glm::vec3& background, const glm::vec3& text, const glm::vec3& border)
+{
+	const auto set = [this](DWORD attribute, DWORD value) { DwmSetWindowAttribute(GetHWND(), attribute, &value, sizeof(value)); };
+	const auto toColor = [](const glm::vec3& color) { return (DWORD)RGB(color.r * 255.f + 0.5f, color.g * 255.f + 0.5f, color.b * 255.f + 0.5f); };
+	// Older versions of Windows do not know them all, and answer with an error that does not matter.
+	set(DWMWA_USE_IMMERSIVE_DARK_MODE, TRUE);
+	set(DWMWA_CAPTION_COLOR, toColor(background));
+	set(DWMWA_TEXT_COLOR, toColor(text));
+	set(DWMWA_BORDER_COLOR, toColor(border));
 }
 
 void Display::ToggleFullscreen()

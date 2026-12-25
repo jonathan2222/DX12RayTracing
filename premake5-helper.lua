@@ -96,6 +96,7 @@ function EditorExecutable(name, sourceFiles, libraries, projectFile)
 	objdir ("%{wks.location}/Build/obj/" .. outputdir .. "/%{prj.name}")
 
 	files(sourceFiles)
+	files { "%{wks.location}/Projects/Editor/Resources/Editor.rc" } -- The icon.
 	includedirs { "%{wks.location}/Projects/Editor/Src" }
 
 	links { "EditorLib" }

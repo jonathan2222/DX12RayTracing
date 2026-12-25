@@ -6,6 +6,7 @@
 #include "EditorWidgets.h"
 #include "Audio/AudioSystem.h"
 #include "Core/CorePlatform.h"
+#include "../EditorStyle.h"
 #include "GUI/IconsFontAwesome6.h"
 #include "GUI/ImGuiNotify.h"
 #include "Render/Material.h"
@@ -178,7 +179,7 @@ void RSE::AssetsWindow::DrawToolbar()
 {
 	const bool canAdd = !m_Location.isEngine && CanChange();
 	ImGui::BeginDisabled(!canAdd);
-	if (ImGui::Button(ICON_FA_PLUS " New"))
+	if (ImGui::Button(ICON_FA_CIRCLE_PLUS " New"))
 		ImGui::OpenPopup("New");
 	if (ImGui::BeginPopup("New"))
 	{
@@ -495,10 +496,8 @@ void RSE::AssetsWindow::DrawItem(const Item& item, const ImVec2& size)
 	const ImVec2 pictureMax(max.x - padding, min.y + size.x - padding);
 	if (item.isFolder)
 	{
-		const float fontSize = (pictureMax.y - pictureMin.y) * 0.6f;
-		const ImVec2 textSize = ImGui::GetFont()->CalcTextSizeA(fontSize, FLT_MAX, 0.f, ICON_FA_FOLDER);
-		pDrawList->AddText(ImGui::GetFont(), fontSize, ImVec2((min.x + max.x - textSize.x) * 0.5f, (pictureMin.y + pictureMax.y - textSize.y) * 0.5f),
-			ImGui::GetColorU32(ImVec4(0.72f, 0.62f, 0.42f, 1.f)), ICON_FA_FOLDER);
+		EditorStyle::DrawIcon(pDrawList, ICON_FA_FOLDER, ImVec2((min.x + max.x) * 0.5f, (pictureMin.y + pictureMax.y) * 0.5f),
+			(pictureMax.y - pictureMin.y) * 0.85f, ImGui::GetColorU32(ImGuiCol_Text));
 	}
 	else
 	{
@@ -543,7 +542,7 @@ void RSE::AssetsWindow::DrawItemMenu(const Item& item)
 	}
 	else if (item.id.kind == AssetKind::Sound && ImGui::MenuItem(ICON_FA_PLAY " Play"))
 		Open(item);
-	if (!item.isFolder && item.id.kind != AssetKind::Level && item.id.kind != AssetKind::Material && ImGui::MenuItem(ICON_FA_PLUS " Add to Level"))
+	if (!item.isFolder && item.id.kind != AssetKind::Level && item.id.kind != AssetKind::Material && ImGui::MenuItem(ICON_FA_CIRCLE_PLUS " Add to Level"))
 		pEditor->Defer([pEditor, asset = item.id]() { pEditor->PlaceAsset(asset); });
 	ImGui::Separator();
 	if (ImGui::MenuItem(ICON_FA_PEN " Rename...", "F2", false, canChange))

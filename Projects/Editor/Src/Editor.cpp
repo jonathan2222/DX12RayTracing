@@ -1,5 +1,6 @@
 #include "PreCompiled.h"
 #include "Editor.h"
+#include "EditorStyle.h"
 
 #include "Core/CorePlatform.h"
 #include "Core/Console.h"
@@ -273,6 +274,7 @@ void RSE::Editor::Render()
     HandleGlobalShortcuts();
     RenderUnsavedChangesPopup();
     RenderNewGamePopup();
+    RenderAboutPopup();
     if (const RS::Display::DroppedFiles dropped = RS::Display::Get()->TakeDroppedFiles(); !dropped.paths.empty() && m_pAssets && !m_PendingLevelChange)
         m_pAssets->DropFiles(dropped.paths, dropped.position);
 
@@ -306,7 +308,7 @@ void RSE::Editor::Render()
 
     // Notifications last so they are drawn on top of every other window.
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 5.f);
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(43.f / 255.f, 43.f / 255.f, 43.f / 255.f, 100.f / 255.f));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.12f, 0.1f, 0.17f, 0.85f));
     ImGui::RenderNotifications();
     ImGui::PopStyleVar(1);
     ImGui::PopStyleColor(1);
@@ -352,6 +354,7 @@ void RSE::Editor::Resize(uint32 /*width*/, uint32 /*height*/)
 {
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+    EditorStyle::Apply(RS::ImGuiRenderer::Get()->GetGuiScale());
 }
 
 void RSE::Editor::RenderMenuBar()
@@ -360,7 +363,7 @@ void RSE::Editor::RenderMenuBar()
     {
         if (ImGui::BeginMenu("File"))
         {
-            if (ImGui::MenuItem("New Level", "Ctrl+N"))
+            if (ImGui::MenuItemEx("New Level", ICON_FA_FILE, "Ctrl+N"))
                 NewLevel();
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("An empty level of the same kind (2D or 3D) as the open one.");
@@ -372,7 +375,7 @@ void RSE::Editor::RenderMenuBar()
                     NewLevel(RS::LevelDimension::ThreeD);
                 ImGui::EndMenu();
             }
-            if (ImGui::MenuItem("Open Level...", "Ctrl+O"))
+            if (ImGui::MenuItemEx("Open Level...", ICON_FA_FOLDER_OPEN, "Ctrl+O"))
                 OpenLevel();
             if (ImGui::MenuItem("Open Prefab..."))
             {
@@ -415,17 +418,17 @@ void RSE::Editor::RenderMenuBar()
             ImGui::Separator();
 
             const bool canSave = !RS::SceneManager::Get()->IsPlaying();
-            if (ImGui::MenuItem("Save Level", "Ctrl+S", false, canSave))
+            if (ImGui::MenuItemEx("Save Level", ICON_FA_FLOPPY_DISK, "Ctrl+S", false, canSave))
                 Defer([this]() { SaveLevel(); });
             if (ImGui::MenuItem("Save Level As...", "Ctrl+Shift+S", false, canSave))
                 Defer([this]() { SaveLevelAs(); });
             ImGui::Separator();
 
-            if (ImGui::MenuItem("New Game...", nullptr, false, !m_BuildJob.IsRunning()))
+            if (ImGui::MenuItemEx("New Game...", ICON_FA_GEM, nullptr, false, !m_BuildJob.IsRunning()))
                 m_OpenNewGamePopup = true;
-            if (ImGui::MenuItem("Project Settings"))
+            if (ImGui::MenuItemEx("Project Settings", ICON_FA_GEAR))
                 ShowWindow(ProjectWindow::Name);
-            if (ImGui::MenuItem("Build Game..."))
+            if (ImGui::MenuItemEx("Build Game...", ICON_FA_SCREWDRIVER_WRENCH))
                 ShowWindow(BuildWindow::Name);
             ImGui::Separator();
 
@@ -436,7 +439,7 @@ void RSE::Editor::RenderMenuBar()
             if (ImGui::MenuItem("Flag: PassthruCentralNode", "", (m_DockspaceFlags & ImGuiDockNodeFlags_PassthruCentralNode) != 0)) { m_DockspaceFlags ^= ImGuiDockNodeFlags_PassthruCentralNode; }
             ImGui::Separator();
 
-            if (ImGui::MenuItem("Close", NULL, false))
+            if (ImGui::MenuItemEx("Close", ICON_FA_POWER_OFF))
                 RequestClose();
             ImGui::EndMenu();
         }
@@ -490,6 +493,13 @@ void RSE::Editor::RenderMenuBar()
             ImGui::EndMenu();
         }
 
+        if (ImGui::BeginMenu("Help"))
+        {
+            if (ImGui::MenuItemEx("About Runestone", ICON_FA_CIRCLE_INFO))
+                m_OpenAboutPopup = true;
+            ImGui::EndMenu();
+        }
+
         ImGui::HelpMarker(
             "When docking is enabled, you can ALWAYS dock MOST window into another! Try it now!" "\n"
             "- Drag from window title bar or their tab to dock/undock." "\n"
@@ -504,10 +514,53 @@ void RSE::Editor::RenderMenuBar()
         RenderLevelStatus();
 
         ImGui::EndMenuBar();
+
+        const ImRect bar = ImGui::GetCurrentWindow()->MenuBarRect();
+        const float bottom = std::floor(bar.Max.y);
+        ImDrawList* pDrawList = ImGui::GetWindowDrawList();
+        pDrawList->PushClipRectFullScreen();
+        EditorStyle::DrawGlowLine(pDrawList, ImVec2(bar.Min.x, bottom - 1.f), ImVec2(bar.Max.x, bottom));
+        pDrawList->PopClipRect();
     }
 
     m_PersistentData["Windows"][m_sImGuiDemoWindowName]["Active"] = m_ShowImGuiDemoWindow;
     m_PersistentData["Windows"][m_sToastDemoWindowName]["Active"] = m_ShowToastDemoWindow;
+}
+
+void RSE::Editor::RenderAboutPopup()
+{
+    if (std::exchange(m_OpenAboutPopup, false))
+        ImGui::OpenPopup(s_AboutPopupName);
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    bool isOpen = true;
+    if (!ImGui::BeginPopupModal(s_AboutPopupName, &isOpen, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar))
+        return;
+
+    const auto centered = [](const std::string& text, bool isDim)
+        {
+            ImGui::SetCursorPosX((ImGui::GetWindowWidth() - ImGui::CalcTextSize(text.c_str()).x) * 0.5f);
+            if (isDim)
+                ImGui::TextDisabled("%s", text.c_str());
+            else
+                ImGui::TextUnformatted(text.c_str());
+        };
+    EditorStyle::DrawLogo(std::round(ImGui::GetFontSize() * 46.f));
+    centered("A game engine for Windows with DirectX 12, and its editor.", false);
+    ImGui::Spacing();
+#if defined(RS_CONFIG_DEBUG)
+    const std::string config = "Debug";
+#elif defined(RS_CONFIG_RELEASE)
+    const std::string config = "Release";
+#else
+    const std::string config = "Production";
+#endif
+    centered(config + " build of " __DATE__, true);
+    ImGui::Spacing();
+    const float width = ImGui::GetFontSize() * 8.f;
+    ImGui::SetCursorPosX((ImGui::GetWindowWidth() - width) * 0.5f);
+    if (ImGui::Button("Close", ImVec2(width, 0.f)))
+        ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
 }
 
 void RSE::Editor::RenderPlayControls()

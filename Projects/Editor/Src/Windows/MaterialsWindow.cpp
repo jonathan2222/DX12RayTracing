@@ -124,7 +124,7 @@ void RSE::MaterialsWindow::Render()
 		ImGui::End();
 		return;
 	}
-	if (ImGui::Button(ICON_FA_PLUS " Material"))
+	if (ImGui::Button(ICON_FA_CIRCLE_PLUS " Material"))
 	{
 		m_NewName.clear();
 		m_CopySelected = false;

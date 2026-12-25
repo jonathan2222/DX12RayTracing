@@ -148,7 +148,7 @@ void RSE::InputWindow::Render()
 		if (m_RemovedAction < actions.size())
 			actions.erase(actions.begin() + m_RemovedAction);
 		m_RemovedAction = None;
-		if (ImGui::Button(ICON_FA_PLUS " Action"))
+		if (ImGui::Button(ICON_FA_CIRCLE_PLUS " Action"))
 		{
 			actions.push_back({ MakeUniqueName(actions) });
 			m_OpenAction = actions.size() - 1;
@@ -338,7 +338,7 @@ void RSE::InputWindow::DrawBindings(InputAction& action, size_t actionIndex)
 		Listen(actionIndex, action.bindings.size());
 	ImGui::SetItemTooltip("Add a binding by pressing a key or a button, or by moving a stick.");
 	ImGui::SameLine();
-	if (ImGui::Button(ICON_FA_PLUS " Binding"))
+	if (ImGui::Button(ICON_FA_CIRCLE_PLUS " Binding"))
 	{
 		if (is2D)
 			ImGui::OpenPopup("AddBinding");

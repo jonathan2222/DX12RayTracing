@@ -57,11 +57,11 @@ void RSE::Hierarchy::Render()
 	}
 
 	// Toolbar
-	if (ImGui::Button(ICON_FA_PLUS " Sprite"))
+	if (ImGui::Button(ICON_FA_CIRCLE_PLUS " Sprite"))
 		pEditor->Defer([pEditor]() { pEditor->AddEntity("Sprite", true); });
 	ImGui::SetItemTooltip("Add a sprite to the selected layer.");
 	ImGui::SameLine();
-	if (ImGui::Button(ICON_FA_PLUS " Entity"))
+	if (ImGui::Button(ICON_FA_CIRCLE_PLUS " Entity"))
 		pEditor->Defer([pEditor]() { pEditor->AddEntity("Entity", false); });
 	ImGui::SetItemTooltip("Add an empty entity (a transform only) to the selected layer.");
 	ImGui::SameLine();

@@ -24,7 +24,7 @@ namespace
 	constexpr size_t s_MaxEntries = 1000;	// Those that were not shown for a while are forgotten when there are more.
 	// Meshes are uploaded in the frame after they were loaded.
 	constexpr int s_DrawFrames = 4;
-	const glm::vec3 s_ClearColor(0.17f, 0.17f, 0.19f);
+	const glm::vec3 s_ClearColor(0.15f, 0.14f, 0.19f);
 
 	// Every pixel is the average of those it covers.
 	std::vector<uint8> ScaleDown(const uint8* pPixels, uint32 width, uint32 height, uint32 newWidth, uint32 newHeight)

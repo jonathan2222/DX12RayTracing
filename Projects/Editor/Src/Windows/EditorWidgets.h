@@ -58,7 +58,7 @@ namespace RSE::Widgets
 	}
 
 	// The color that shows that a level is playing or paused.
-	inline ImVec4 PlayColor(bool paused) { return paused ? ImVec4(0.16f, 0.36f, 0.62f, 1.f) : ImVec4(0.72f, 0.33f, 0.06f, 1.f); }
+	inline ImVec4 PlayColor(bool paused) { return paused ? ImVec4(0.27f, 0.22f, 0.38f, 1.f) : ImVec4(0.42f, 0.2f, 0.82f, 1.f); }
 
 	// The color of a level name with unsaved changes.
 	inline ImVec4 UnsavedChangesColor() { return ImVec4(1.f, 0.72f, 0.25f, 1.f); }

@@ -264,6 +264,7 @@ namespace RSE
 		// the game loses the input, and locked again when it gets it back.
 		void UpdateGameInput();
 		void RenderMenuBar();
+		void RenderAboutPopup();
 		void RenderLevelStatus();
 		void RenderUnsavedChangesPopup();
 		void RenderNewGamePopup();
@@ -341,6 +342,7 @@ namespace RSE
 		bool m_IsBuildOfEditor = false;
 		bool m_WasBuilding = false;
 		bool m_OpenNewGamePopup = false;
+		bool m_OpenAboutPopup = false;
 		std::string m_NewGameName;
 		std::string m_PlayedLevelPath;				// The file of the level when play started.
 		std::string m_LevelBeforePrefab;			// The file of the level that LeavePrefab opens.
@@ -357,6 +359,7 @@ namespace RSE
 		std::vector<std::string> m_RecentLevels;	// Most recent first.
 		inline static const char* s_UnsavedChangesPopupName = "Unsaved Changes";
 		inline static const char* s_NewGamePopupName = "New Game";
+		inline static const char* s_AboutPopupName = "About Runestone";
 		static constexpr size_t s_MaxRecentLevels = 8;
 		std::vector<std::function<void()>> m_DeferredActions;
 		uint32 m_CreatedEntityCount = 0;	// Gives new sprites different colors.

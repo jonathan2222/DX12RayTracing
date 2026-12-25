@@ -1,0 +1,2 @@
+// The icon of every editor's program. GLFW gives its window the one with this name.
+GLFW_ICON ICON "../../../Assets/Editor/Editor.ico"

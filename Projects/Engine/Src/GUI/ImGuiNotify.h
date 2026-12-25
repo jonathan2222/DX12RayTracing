@@ -581,7 +581,7 @@ namespace ImGui
 					if (!IMGUI_NOTIFY_NULL_OR_EMPTY(icon))
 						SameLine();
 
-					Text(title); // Render title text
+					TextColored(text_color, "%s", title); // Render title text
 					was_title_rendered = true;
 				}
 				else if (!IMGUI_NOTIFY_NULL_OR_EMPTY(default_title))
@@ -589,7 +589,7 @@ namespace ImGui
 					if (!IMGUI_NOTIFY_NULL_OR_EMPTY(icon))
 						SameLine();
 
-					Text(default_title); // Render default title text (ImGuiToastType_Success -> "Success", etc...)
+					TextColored(text_color, "%s", default_title); // Render default title text (ImGuiToastType_Success -> "Success", etc...)
 					was_title_rendered = true;
 				}
 

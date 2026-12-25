@@ -30,7 +30,7 @@ using namespace RS;
 
 namespace
 {
-	const glm::vec3 s_ClearColor(0.13f, 0.13f, 0.15f);
+	const glm::vec3 s_ClearColor(0.12f, 0.11f, 0.15f);
 	const float s_MarkerPickRadius = 8.f;	// Pixels.
 	const float s_CameraPickRadius = 12.f;
 	const float s_CameraHeight2D = 1000.f;	// Where AlignCameraToView puts a camera above the XY plane.
@@ -383,7 +383,7 @@ void RSE::Canvas::DrawToolbar()
 		return;
 	}
 
-	if (ImGui::Button(ICON_FA_PLUS " Sprite"))
+	if (ImGui::Button(ICON_FA_CIRCLE_PLUS " Sprite"))
 	{
 		const glm::vec3 position = m_Camera.GetFocus();
 		pEditor->Defer([pEditor, position]() { pEditor->AddEntity("Sprite", true, ECS::NullEntity, position); });
@@ -737,7 +737,7 @@ void RSE::Canvas::DrawUIContextItems()
 	ImGui::PopID();
 	ImGui::Separator();
 	if (!selected.IsNull() && !pEditor->GetSelection().HasSeveral() &&
-		ImGui::BeginMenu((ICON_FA_PLUS " Add to \"" + pEditor->GetLevel()->GetEntityName(selected) + "\"###AddChild").c_str()))
+		ImGui::BeginMenu((ICON_FA_CIRCLE_PLUS " Add to \"" + pEditor->GetLevel()->GetEntityName(selected) + "\"###AddChild").c_str()))
 	{
 		pEditor->DrawAddUIItems(selected, m_ContextMenuUI);
 		ImGui::EndMenu();

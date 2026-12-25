@@ -400,7 +400,7 @@ void RSE::Properties::DrawEntities(Level& level, const std::vector<ECS::Entity>&
 	ImGui::Spacing();
 	const float buttonWidth = std::min(200.f, ImGui::GetContentRegionAvail().x);
 	ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (ImGui::GetContentRegionAvail().x - buttonWidth) * 0.5f);
-	if (ImGui::Button(ICON_FA_PLUS " Add Component", ImVec2(buttonWidth, 0)))
+	if (ImGui::Button(ICON_FA_CIRCLE_PLUS " Add Component", ImVec2(buttonWidth, 0)))
 		ImGui::OpenPopup("AddComponent");
 	if (ImGui::BeginPopup("AddComponent"))
 	{

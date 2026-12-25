@@ -2,6 +2,7 @@
 #include "AssetWidgets.h"
 
 #include "../Editor.h"
+#include "../EditorStyle.h"
 #include "GUI/IconsFontAwesome6.h"
 
 #include <imgui_internal.h>
@@ -42,10 +43,8 @@ void RSE::AssetWidgets::DrawThumbnail(ImDrawList* pDrawList, const AssetId& asse
 		return;
 	}
 	const char* pIcon = GetIcon(asset.kind);
-	const float fontSize = std::max(size.y * 0.5f, std::min(ImGui::GetFontSize(), size.y));
-	const ImVec2 textSize = ImGui::GetFont()->CalcTextSizeA(fontSize, FLT_MAX, 0.f, pIcon);
-	pDrawList->AddText(ImGui::GetFont(), fontSize, ImVec2(min.x + (size.x - textSize.x) * 0.5f, min.y + (size.y - textSize.y) * 0.5f),
-		ImGui::GetColorU32(ImGuiCol_TextDisabled), pIcon);
+	const float iconSize = std::max(size.y * 0.5f, std::min(ImGui::GetFontSize(), size.y));
+	EditorStyle::DrawIcon(pDrawList, pIcon, ImVec2(min.x + size.x * 0.5f, min.y + size.y * 0.5f), iconSize, ImGui::GetColorU32(ImGuiCol_TextDisabled));
 }
 
 void RSE::AssetWidgets::DragSource(const Dragged& dragged)
